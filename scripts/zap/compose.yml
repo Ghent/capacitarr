@@ -1,0 +1,45 @@
+# Throwaway stack for `make security:zap`. It has an empty in-memory database and
+# no route out, so attack traffic cannot reach real data, *arr apps, or the LAN.
+name: capacitarr-zap
+services:
+  app:
+    build:
+      context: ../..
+      args:
+        APP_VERSION: ${APP_VERSION:-zap-scan}
+        COMMIT_SHA: ${COMMIT_SHA:-unknown}
+    environment:
+      # ZAP shares this network namespace. Trusting loopback lets hook.py vary
+      # X-Forwarded-For so rate limits do not hide endpoints from the scan.
+      - TRUSTED_PROXIES=127.0.0.1,::1
+    tmpfs: [/config]
+    networks: [isolated]
+
+  radarr:
+    image: capacitarr-zap-scanner
+    build: &scanner
+      # Add-ons are installed at build time because the scan itself is offline.
+      dockerfile_inline: |
+        FROM ghcr.io/zaproxy/zaproxy:stable
+        RUN zap.sh -cmd -addonupdate -addoninstall pscanrulesBeta -addoninstall graaljs
+    entrypoint: [python3, /scan/fake_radarr.py]
+    healthcheck: # replaces the image's own check, which expects ZAP to be running
+      test: [CMD, curl, -fsS, "http://localhost:7878/"]
+      interval: 2s
+      retries: 15
+    volumes: [".:/scan:ro"]
+    networks: [isolated]
+
+  zap:
+    image: capacitarr-zap-scanner
+    build: *scanner
+    profiles: [scan]
+    network_mode: service:app
+    volumes:
+      - .:/scan:ro
+      - ../../docs/reference/api/openapi.yaml:/scan-spec/openapi.yaml:ro
+      - ../../zap-out:/zap/wrk
+
+networks:
+  isolated:
+    internal: true

@@ -176,9 +176,11 @@ Semgrep scans all Go and Vue/TypeScript source files (every file tracked by git 
 
 In addition to static analysis, Capacitarr is tested with [OWASP ZAP](https://www.zaproxy.org/) — the industry-standard open-source DAST tool. ZAP makes real HTTP requests with attack payloads against a running instance, testing for the OWASP Top 10 and 50+ additional vulnerability categories.
 
-Run locally: `make build && make security:zap`. Follow [`docs/security/zap-scan.md`](docs/security/zap-scan.md) to interpret and record the results.
+Run locally: `make security:zap`. It logs in to a throwaway build with seeded data, attacks every operation in the OpenAPI spec, and fails if an operation was missed or returned a server error. Follow [`docs/security/zap-scan.md`](docs/security/zap-scan.md) to interpret and record the results.
 
-**Latest baseline (2026-05-29, routine hygiene scan, post v3.3.5):** 119 rules tested (53 active + 66 passive), **118 PASS, 0 FAIL, 1 WARN**
+**Latest baseline (2026-12-23, before v3.5.0):** 120 rules, **120 PASS, 0 FAIL, 0 WARN**, with 82 of 87 API operations attacked. The other five are listed with reasons in `scripts/zap/check_coverage.py`.
+
+Baselines before 2026-12-23 did not log in or load the OpenAPI spec, so they covered little of the API.
 
 | Category | Tests | Result |
 |----------|-------|--------|
@@ -194,11 +196,11 @@ Run locally: `make build && make security:zap`. Follow [`docs/security/zap-scan.
 | Information Disclosure | 12 | ✅ All PASS |
 | Transport Security | 5 | ✅ All PASS |
 | Passive Authentication & Session | 5 | ✅ All PASS |
-| Known Vulnerabilities & Miscellaneous | 18 | ✅ All PASS |
+| Known Vulnerabilities & Miscellaneous | 20 | ✅ All PASS |
 | Cross-Site & Redirect Attacks (Passive) | 8 | ✅ All PASS |
-| Unexpected Content-Type (SPA fallback) | 1 | ⚠️ WARN (expected) |
+| Unexpected Content-Type | 1 | Excluded outside `/api/v1/` (SPA fallback) |
 
-The full test-by-test breakdown with rule IDs is in [`docs/security/zap-baseline-20260529.md`](docs/security/zap-baseline-20260529.md). Previous baselines: [2026-04-06](docs/security/zap-baseline-20260406.md), [2026-03-24](docs/security/zap-baseline-20260324.md), [2026-03-23](docs/security/zap-baseline-20260323.md), [2026-03-16](docs/security/zap-baseline-20260316.md), [2026-03-10](docs/security/zap-baseline-20260310.md).
+The full test-by-test breakdown with rule IDs is in [`docs/security/zap-baseline-20261223.md`](docs/security/zap-baseline-20261223.md). Previous baselines: [2026-05-29](docs/security/zap-baseline-20260529.md), [2026-04-06](docs/security/zap-baseline-20260406.md), [2026-03-24](docs/security/zap-baseline-20260324.md), [2026-03-23](docs/security/zap-baseline-20260323.md), [2026-03-16](docs/security/zap-baseline-20260316.md), [2026-03-10](docs/security/zap-baseline-20260310.md).
 
 **Testing cadence:** Run DAST scanning (`make security:zap`) before each release, after significant code changes affecting HTTP handlers or authentication, and periodically as part of routine security hygiene. The baseline should be updated in this document after each scan.
 
