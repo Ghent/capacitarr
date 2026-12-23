@@ -15,9 +15,13 @@ import (
 // mockApprovalUpserter implements ApprovalReturnerUpserter for intake tests.
 type mockApprovalUpserter struct {
 	items []db.ApprovalQueueItem
+	err   error
 }
 
 func (m *mockApprovalUpserter) UpsertPending(item db.ApprovalQueueItem) (bool, error) {
+	if m.err != nil {
+		return false, m.err
+	}
 	m.items = append(m.items, item)
 	return true, nil
 }
@@ -435,6 +439,31 @@ func TestQueueManual_RoutesToApprovalQueue(t *testing.T) {
 	}
 }
 
+func TestQueueManual_ReportsApprovalSaveFailure(t *testing.T) {
+	svc := newTestDeletionService(newTestBus(t), NewAuditLogService(setupTestDB(t)))
+	dgID := uint(5)
+	svc.SetDependencies(DeletionDeps{
+		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeApproval, deletionQueueDelaySeconds: 300},
+		Engine:        &mockEngineStatsWriter{},
+		Metrics:       &mockDeletionStatsWriter{},
+		Approval:      &mockApprovalReturner{},
+		Snoozer:       &mockApprovalSnoozer{},
+		DiskGroups:    &mockDiskGroupModeReader{mode: db.ModeApproval, diskGroupID: &dgID},
+		Clients:       &mockClientResolver{deleter: &mockIntegration{}},
+		SunsetCleaner: &mockSunsetQueueCleaner{},
+	})
+
+	result, err := svc.QueueManual([]approval.ManualDeleteRequest{
+		{MediaName: "Serenity", MediaType: "movie", IntegrationID: 1},
+	}, &mockApprovalUpserter{err: errors.New("constraint failed")})
+	if err != nil {
+		t.Fatalf("QueueManual returned error: %v", err)
+	}
+	if result.Queued != 0 || result.Failed != 1 {
+		t.Errorf("got queued=%d failed=%d, want queued=0 failed=1", result.Queued, result.Failed)
+	}
+}
+
 func TestQueueManual_ClientFailureSkipsItem(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)
@@ -463,6 +492,9 @@ func TestQueueManual_ClientFailureSkipsItem(t *testing.T) {
 
 	if result.Queued != 0 {
 		t.Errorf("expected 0 queued (client failed), got %d", result.Queued)
+	}
+	if result.Failed != 1 {
+		t.Errorf("expected 1 failed (client failed), got %d", result.Failed)
 	}
 	if svc.QueueLen() != 0 {
 		t.Error("expected empty queue after client failure")

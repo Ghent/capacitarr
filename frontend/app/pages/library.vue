@@ -341,6 +341,10 @@ async function handleDelete(selectedItems: EvaluatedItem[]) {
 
     const result = await api.POST('/delete', { body });
 
+    const failed = result.failed ?? 0;
+    if (failed > 0) {
+      toast.error(t('library.deleteFailed', { failed, total: result.total }));
+    }
     if ((result.queueFullSkipped ?? 0) > 0) {
       toast.warning(
         t('library.deleteQueueFull', {
@@ -348,7 +352,7 @@ async function handleDelete(selectedItems: EvaluatedItem[]) {
           skipped: result.queueFullSkipped,
         }),
       );
-    } else {
+    } else if (failed === 0 || (result.queued ?? 0) > 0) {
       const mode = result.mode ?? '';
       const toastMessages: Record<string, string> = {
         auto: t('library.deleteSuccessAuto', { count: result.queued }),

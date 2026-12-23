@@ -336,3 +336,24 @@ func (s *stubIntegration) GetMediaItems() ([]integrations.MediaItem, error) { re
 func (s *stubIntegration) DeleteMediaItem(_ integrations.MediaItem, _ integrations.DeleteOptions) error {
 	return nil
 }
+
+// ---------- POST /api/delete ----------
+
+func TestManualDelete_RejectsInvalidItems(t *testing.T) {
+	for name, body := range map[string]string{
+		"unknown media type": `[{"mediaName": "Serenity", "mediaType": "invalid", "integrationId": 1, "externalId": "1"}]`,
+		"missing name":       `[{"mediaType": "movie", "integrationId": 1, "externalId": "1"}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := testutil.SetupTestServer(t, testutil.SetupTestDB(t))
+			req := testutil.AuthenticatedRequest(t, http.MethodPost, "/api/delete", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("got %d, want 400: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}

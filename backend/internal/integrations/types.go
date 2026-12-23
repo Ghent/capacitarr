@@ -273,6 +273,15 @@ const (
 	MediaTypeBook MediaType = "book"
 )
 
+// Valid reports whether t is one of the known media types.
+func (t MediaType) Valid() bool {
+	switch t {
+	case MediaTypeMovie, MediaTypeShow, MediaTypeSeason, MediaTypeEpisode, MediaTypeArtist, MediaTypeBook:
+		return true
+	}
+	return false
+}
+
 // NameValue is a simple label/value pair used for rule value options.
 type NameValue struct {
 	Value string `json:"value"`

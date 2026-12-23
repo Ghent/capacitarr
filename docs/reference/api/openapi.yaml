@@ -1559,8 +1559,12 @@ paths:
                     type: integer
                     description: Items not queued because the in-memory deletion queue was full
                     example: 0
+                  failed:
+                    type: integer
+                    description: Items not queued because of an error, which is logged
+                    example: 0
         "400":
-          description: Invalid request body or no items provided
+          description: Invalid request body, no items, or an item without a name or valid media type
           content:
             application/json:
               schema:

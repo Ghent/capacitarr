@@ -440,6 +440,7 @@
   "library.deleteDesc": "These items will be queued for deletion:",
   "library.deleteTotal": "Total: {size}",
   "library.deleteSuccess": "{count} items queued",
+  "library.deleteFailed": "{total}개 중 {failed}개 항목을 대기열에 추가하지 못했습니다. 자세한 내용은 로그를 확인하세요.",
   "library.deleteError": "Failed to queue deletion",
   "library.protectedTooltip": "Protected by an always_keep rule — cannot be deleted",
   "library.sortTitle": "Title",

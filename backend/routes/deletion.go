@@ -6,6 +6,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 
+	"capacitarr/internal/integrations"
 	"capacitarr/internal/services"
 )
 
@@ -113,6 +114,9 @@ func handleManualDelete(reg *services.Registry) echo.HandlerFunc {
 		// Convert request items to ManualDeleteRequest
 		deleteItems := make([]services.ManualDeleteRequest, 0, len(items))
 		for _, item := range items {
+			if item.MediaName == "" || !integrations.MediaType(item.MediaType).Valid() {
+				return apiError(c, http.StatusBadRequest, "Each item needs a mediaName and a valid mediaType")
+			}
 			deleteItems = append(deleteItems, services.ManualDeleteRequest{
 				MediaName:     item.MediaName,
 				MediaType:     item.MediaType,
