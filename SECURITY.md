@@ -14,7 +14,7 @@ Only the latest stable release receives security fixes. Pre-release versions (al
 
 | Version | Supported |
 |---------|-----------|
-| Latest stable (3.x) | ✅ |
+| Latest stable (4.x) | ✅ |
 | Pre-release (RC, beta) | ❌ |
 
 ## Reporting a Vulnerability
@@ -178,7 +178,7 @@ In addition to static analysis, Capacitarr is tested with [OWASP ZAP](https://ww
 
 Run locally: `make security:zap`. It logs in to a throwaway build with seeded data, attacks every operation in the OpenAPI spec, and fails if an operation was missed or returned a server error. Follow [`docs/security/zap-scan.md`](docs/security/zap-scan.md) to interpret and record the results.
 
-**Latest baseline (2026-12-23, before v3.5.0):** 120 rules, **120 PASS, 0 FAIL, 0 WARN**, with 83 of 89 API operations attacked. The other six are listed with reasons in `scripts/zap/check_coverage.py`. OIDC was not configured, so its sign-in flow is covered by Go tests instead.
+**Latest baseline (2026-12-23, before v4.0.0):** 120 rules, **120 PASS, 0 FAIL, 0 WARN**, with 83 of 89 API operations attacked. The other six are listed with reasons in `scripts/zap/check_coverage.py`. OIDC was not configured, so its sign-in flow is covered by Go tests instead.
 
 Baselines before 2026-12-23 did not log in or load the OpenAPI spec, so they covered little of the API.
 

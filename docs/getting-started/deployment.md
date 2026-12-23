@@ -183,7 +183,7 @@ The login rate limit counts attempts per connecting address, so everyone behind 
 
 ### Upgrading from `AUTH_HEADER`
 
-Version 3.5.0 removed `AUTH_HEADER`, which signed you in from a header sent by the proxy. Capacitarr ignores the variable and logs a warning if it is still set.
+Version 4.0.0 removed `AUTH_HEADER`, which signed you in from a header sent by the proxy. Capacitarr ignores the variable and logs a warning if it is still set.
 
 Capacitarr has one account. Earlier versions also created one for each name that the proxy sent. The upgrade keeps your own account and removes those, along with any API keys generated while the proxy had signed you in. Generate a new key under **Settings** → **Security** if an app stops connecting.
 

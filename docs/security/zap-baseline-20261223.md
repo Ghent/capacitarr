@@ -5,7 +5,7 @@
 **Scan type:** Logged-in API scan with the OpenAPI specification and seeded data
 **Target:** Throwaway build in an isolated network (`make security:zap`)
 **OpenAPI spec:** `docs/reference/api/openapi.yaml`
-**Context:** Pre-release scan for v3.5.0, the finished single login and OIDC work (#117), before merging
+**Context:** Pre-release scan for v4.0.0, the finished single login and OIDC work (#117), before merging
 
 ## Summary
 
