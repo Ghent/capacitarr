@@ -3,10 +3,12 @@ package notifications
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 )
@@ -45,7 +47,7 @@ func sendWebhookRequest(webhookURL string, body []byte) error {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, webhookURL, bytes.NewReader(body))
 		if err != nil {
 			cancel()
-			return fmt.Errorf("create webhook request: %w", err)
+			return fmt.Errorf("create webhook request: %w", withoutURL(err))
 		}
 		req.Header.Set("Content-Type", "application/json")
 
@@ -53,7 +55,7 @@ func sendWebhookRequest(webhookURL string, body []byte) error {
 		if err != nil {
 			cancel()
 			if attempt == maxRetries {
-				return fmt.Errorf("webhook request failed after %d attempts: %w", maxRetries+1, err)
+				return fmt.Errorf("webhook request failed after %d attempts: %w", maxRetries+1, withoutURL(err))
 			}
 			continue
 		}
@@ -96,4 +98,14 @@ func sendWebhookRequest(webhookURL string, body []byte) error {
 	}
 
 	return fmt.Errorf("webhook failed after %d attempts", maxRetries+1)
+}
+
+// withoutURL drops the request URL from a net/http or net/url error. Webhook URLs
+// carry their secret in the path, so no part of them is safe to log or return.
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
 }

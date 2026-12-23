@@ -83,7 +83,7 @@ func DoAPIRequestWithHeaderMap(url string, headers map[string]string) ([]byte, e
 
 	req, err := http.NewRequestWithContext(context.Background(), "GET", url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("create request for %s: %w", sanitizedURL, err)
+		return nil, fmt.Errorf("create request for %s: %w", sanitizedURL, logger.SanitizeURLError(err))
 	}
 	for key, value := range headers {
 		req.Header.Set(key, value)
@@ -91,6 +91,7 @@ func DoAPIRequestWithHeaderMap(url string, headers map[string]string) ([]byte, e
 
 	resp, err := sharedHTTPClient.Do(req) //nolint:gosec // G704: URL is from admin-configured integration settings
 	if err != nil {
+		err = logger.SanitizeURLError(err)
 		slog.Error("Integration API request failed", "component", "integrations",
 			"url", sanitizedURL, "error", err, "duration", time.Since(start).String())
 		return nil, fmt.Errorf("connection failed: %w", err)
@@ -136,7 +137,7 @@ func DoAPIRequestWithBody(method, url string, body []byte, headerKey, headerValu
 
 	req, err := http.NewRequestWithContext(context.Background(), method, url, bodyReader)
 	if err != nil {
-		return fmt.Errorf("create %s request for %s: %w", method, sanitizedURL, err)
+		return fmt.Errorf("create %s request for %s: %w", method, sanitizedURL, logger.SanitizeURLError(err))
 	}
 	if body != nil && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -147,6 +148,7 @@ func DoAPIRequestWithBody(method, url string, body []byte, headerKey, headerValu
 
 	resp, err := sharedHTTPClient.Do(req) //nolint:gosec // G704: URL is from admin-configured integration settings
 	if err != nil {
+		err = logger.SanitizeURLError(err)
 		slog.Error("Integration API request failed", "component", "integrations",
 			"method", method, "url", sanitizedURL, "error", err, "duration", time.Since(start).String())
 		return fmt.Errorf("connection failed: %w", err)
@@ -189,7 +191,7 @@ func DoMultipartUpload(url string, imageData []byte, fieldName, fileName string,
 
 	req, err := http.NewRequestWithContext(context.Background(), "POST", url, &buf)
 	if err != nil {
-		return fmt.Errorf("create multipart request: %w", err)
+		return fmt.Errorf("create multipart request: %w", logger.SanitizeURLError(err))
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	for k, v := range extraHeaders {
@@ -198,6 +200,7 @@ func DoMultipartUpload(url string, imageData []byte, fieldName, fileName string,
 
 	resp, err := sharedHTTPClient.Do(req) //nolint:gosec // G704: URL is from admin-configured integration settings
 	if err != nil {
+		err = logger.SanitizeURLError(err)
 		slog.Error("Integration multipart upload failed", "component", "integrations",
 			"url", sanitizedURL, "error", err, "duration", time.Since(start).String())
 		return fmt.Errorf("connection failed: %w", err)
@@ -232,7 +235,7 @@ func DoAPIRequestWithHeaders(method, url string, body []byte, headers map[string
 
 	req, err := http.NewRequestWithContext(context.Background(), method, url, bodyReader)
 	if err != nil {
-		return err
+		return logger.SanitizeURLError(err)
 	}
 	if body != nil && headers["Content-Type"] == "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -243,6 +246,7 @@ func DoAPIRequestWithHeaders(method, url string, body []byte, headers map[string
 
 	resp, err := sharedHTTPClient.Do(req) //nolint:gosec // G704: URL is from admin-configured integration settings
 	if err != nil {
+		err = logger.SanitizeURLError(err)
 		slog.Error("Integration API request failed", "component", "integrations",
 			"method", method, "url", sanitizedURL, "error", err, "duration", time.Since(start).String())
 		return fmt.Errorf("connection failed: %w", err)
