@@ -5,7 +5,7 @@
 **Scan type:** Logged-in API scan with the OpenAPI specification and seeded data
 **Target:** Throwaway build in an isolated network (`make security:zap`)
 **OpenAPI spec:** `docs/reference/api/openapi.yaml`
-**Context:** Pre-release scan for v3.5.0, `main` at `ded133f` plus #113, #114, and #115
+**Context:** Pre-release scan for v3.5.0, the finished single login and OIDC work (#117), before merging
 
 ## Summary
 
@@ -22,17 +22,20 @@ This is the first baseline that covers the API. See [Comparison](#comparison-wit
 
 | Metric | Count |
 |--------|-------|
-| Operations in the OpenAPI spec | 87 |
+| Operations in the OpenAPI spec | 89 |
 | Answered a valid request | 82 |
-| Attacked | 82 |
+| Attacked | 83 |
 | Accepted at least one attack | 36 |
-| Attack requests | 53,868 |
+| Attack requests | 55,215 |
 | Server errors, malformed SQL, or panics in the app log | 0 |
 | Protected operations that answered an anonymous request | 0 |
 
 An operation can reject every attack because its only input is an ID or a
 strictly validated value. `scripts/zap/check_coverage.py` lists the operations
 that are left out of either check, with the reason for each.
+
+OIDC was not configured, so the two OIDC operations only returned 404. Go tests
+against a fake provider cover that sign-in flow.
 
 ## Passive Scan Results
 
@@ -264,5 +267,5 @@ New rules: 20020 and 100043. Rule 100001 is no longer counted.
 
 ## How to Reproduce
 
-Run `make security:zap`. It takes about 11 minutes after the images are built, and
+Run `make security:zap`. It takes about 12 minutes after the images are built, and
 writes its reports to `zap-out/`. See [`zap-scan.md`](zap-scan.md).
