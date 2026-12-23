@@ -1,6 +1,10 @@
 package logger
 
-import "testing"
+import (
+	"errors"
+	"strings"
+	"testing"
+)
 
 func TestSanitizeURL(t *testing.T) {
 	tests := []struct {
@@ -67,5 +71,19 @@ func TestSanitizeURL(t *testing.T) {
 				t.Errorf("SanitizeURL(%q) = %q, want %q", tc.input, result, tc.expected)
 			}
 		})
+	}
+}
+
+func TestSanitizeURL_MasksPassword(t *testing.T) {
+	got := SanitizeURL("http://admin:secret123@plex.example.com/identity?X-Plex-Token=abc")
+	if strings.Contains(got, "secret123") || !strings.Contains(got, "plex.example.com/identity") {
+		t.Errorf("SanitizeURL() = %q, want the password masked and the path kept", got)
+	}
+}
+
+func TestSanitizeURLError_LeavesOtherErrors(t *testing.T) {
+	err := errors.New("unauthorized")
+	if got := SanitizeURLError(err); !errors.Is(got, err) {
+		t.Errorf("SanitizeURLError() = %v, want it unchanged", got)
 	}
 }
