@@ -56,9 +56,9 @@ Capacitarr uses a layered architecture with clear separation of concerns:
 
 For the full architecture documentation with diagrams, see [docs/reference/architecture.md](docs/reference/architecture.md).
 
-### Internal plans
+### Plans
 
-Active design work lives in `docs/plans/00-active/`. Completed plans go to a private archive and must not be added back onto `main`. Product code and published docs should state still-true constraints directly; they must not cite plan file paths.
+Large or multi-session work is planned in a GitHub issue. Older plan files remain in `docs/plans/00-active/` until they are moved; do not add new ones. Completed plan files go to a private archive and must not be added back onto `main`. Product code and published docs should state still-true constraints directly; they must not cite plan file paths.
 
 ### Code Standards
 
