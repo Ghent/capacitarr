@@ -60,9 +60,8 @@
 - *(integrations)* Keep API keys out of logs and errors ([c1cb2e5](https://github.com/Ghent/capacitarr/commit/c1cb2e561b44193ef79e34160db9e3c325248b33))
 - *(deletion)* Report manual deletes that could not be queued ([4295b33](https://github.com/Ghent/capacitarr/commit/4295b33ee70d13f608170d29c6f4aecf0e92c54a))
 - *(api)* Return client errors for invalid input ([a01ff00](https://github.com/Ghent/capacitarr/commit/a01ff00d3de31eb1c1e1a6d4c0ae322a67900b8d))
-
-### 💼 Other
-
+- *(deletion)* Keep the pace when queued items are cancelled ([191197e](https://github.com/Ghent/capacitarr/commit/191197e17f4d55ed9e24819beeab87ce16016fa4))
+- *(deletion)* Keep cancelled sunset items out of the queue after a restart ([b51104c](https://github.com/Ghent/capacitarr/commit/b51104c9b7acdf9ba14b543d62acab28f4180cfe))
 
 ## [3.4.0] - 2026-06-01
 
