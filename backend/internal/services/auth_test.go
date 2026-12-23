@@ -361,6 +361,20 @@ func TestAuthService_ValidateAPIKey(t *testing.T) {
 	}
 }
 
+func TestAuthService_Login_RejectsProxyPlaceholderPassword(t *testing.T) {
+	database := setupTestDB(t)
+	svc := NewAuthService(database, newTestBus(t), testConfig())
+
+	if err := svc.EnsureProxyUser("proxyuser"); err != nil {
+		t.Fatalf("EnsureProxyUser error: %v", err)
+	}
+
+	// Literal on purpose: accounts created by earlier versions store this hash.
+	if token, err := svc.Login("proxyuser", "proxy-auth-placeholder"); err == nil || token != "" {
+		t.Fatal("proxy-created user must not be able to log in with the placeholder password")
+	}
+}
+
 func TestAuthService_EnsureProxyUser(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)

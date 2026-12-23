@@ -30,6 +30,10 @@ var (
 // resistance while keeping hashing under ~250ms on typical hardware.
 const BcryptCost = 12
 
+// proxyAuthPlaceholder is hashed into accounts created from a proxy auth
+// header. It is public, so Login must always reject it.
+const proxyAuthPlaceholder = "proxy-auth-placeholder"
+
 // AuthService manages authentication, password changes, username changes, and API keys.
 type AuthService struct {
 	db  *gorm.DB
@@ -44,6 +48,12 @@ func NewAuthService(database *gorm.DB, bus *events.EventBus, cfg *config.Config)
 
 // Login verifies credentials and returns a JWT token on success.
 func (s *AuthService) Login(username, password string) (string, error) {
+	// Checked here rather than by changing the stored hash so that proxy accounts
+	// created by earlier versions are covered too.
+	if password == proxyAuthPlaceholder {
+		return "", fmt.Errorf("invalid credentials")
+	}
+
 	var auth db.AuthConfig
 	if err := s.db.Where("username = ?", username).First(&auth).Error; err != nil {
 		return "", fmt.Errorf("invalid credentials")
@@ -195,14 +205,15 @@ func (s *AuthService) ValidateAPIKey(plaintextKey string) (*db.AuthConfig, error
 }
 
 // EnsureProxyUser creates a user record for a proxy-auth header user if one
-// doesn't already exist. The created user has an unusable password hash.
+// doesn't already exist. The created user has a placeholder password
+// that Login rejects.
 func (s *AuthService) EnsureProxyUser(username string) error {
 	var auth db.AuthConfig
 	if err := s.db.Where("username = ?", username).First(&auth).Error; err == nil {
 		return nil // user already exists
 	}
 
-	placeholder, _ := bcrypt.GenerateFromPassword([]byte("proxy-auth-placeholder"), BcryptCost)
+	placeholder, _ := bcrypt.GenerateFromPassword([]byte(proxyAuthPlaceholder), BcryptCost)
 	auth = db.AuthConfig{
 		Username: username,
 		Password: string(placeholder),
