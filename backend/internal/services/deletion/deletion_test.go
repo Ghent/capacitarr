@@ -213,6 +213,31 @@ func drainBatchEvent(t *testing.T, ch chan events.Event) *events.DeletionBatchCo
 	}
 }
 
+// runSingleJobBatch processes job as a batch of one and returns once the worker
+// is idle again. It subscribes before enqueueing because the bus does not replay
+// events to late subscribers. It then waits for the drain to end because
+// DeletionBatchCompleteEvent is published before the worker resets the batch
+// counter, clears the in-flight entry, and flushes deferred audit entries.
+func runSingleJobBatch(t *testing.T, svc *DeletionService, bus *events.EventBus, job deleteJob) {
+	t.Helper()
+	ch := bus.Subscribe()
+	defer bus.Unsubscribe(ch)
+
+	svc.SignalBatchSize(1)
+	if err := svc.enqueue(job); err != nil {
+		t.Fatalf("enqueue returned error: %v", err)
+	}
+	drainBatchEvent(t, ch)
+
+	deadline := time.Now().Add(testEventTimeout)
+	for svc.processing.Load() {
+		if time.Now().After(deadline) {
+			t.Fatal("timeout waiting for deletion worker to become idle")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestDeletionService_SignalBatchSize_Zero(t *testing.T) {
 	bus := newTestBus(t)
 	auditLog := NewAuditLogService(setupTestDB(t))
@@ -992,21 +1017,13 @@ func TestDeletionService_UpsertAudit_UsesUpsertSemantics(t *testing.T) {
 
 	// Queue the same item twice with UpsertAudit=true — should produce only 1 audit entry
 	for i := 0; i < 2; i++ {
-		svc.SignalBatchSize(1)
-		job := deleteJob{
+		runSingleJobBatch(t, svc, bus, deleteJob{
 			Client:      nil, // Dry-run with nil client
 			Item:        integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 1024 * 1024 * 200},
 			Score:       float64(i+1) * 0.5,
 			ForceDryRun: true,
 			UpsertAudit: true,
-		}
-		if err := svc.enqueue(job); err != nil {
-			t.Fatalf("enqueue returned error: %v", err)
-		}
-		// Wait for processing
-		ch := bus.Subscribe()
-		drainBatchEvent(t, ch)
-		bus.Unsubscribe(ch)
+		})
 	}
 
 	// Verify: only 1 audit entry (upsert semantics)
@@ -1048,20 +1065,13 @@ func TestDeletionService_UpsertAudit_False_AppendsMultiple(t *testing.T) {
 
 	// Queue the same item twice with UpsertAudit=false — should produce 2 audit entries
 	for i := 0; i < 2; i++ {
-		svc.SignalBatchSize(1)
-		job := deleteJob{
+		runSingleJobBatch(t, svc, bus, deleteJob{
 			Client:      nil,
 			Item:        integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 1024 * 1024 * 100},
 			Score:       float64(i+1) * 0.3,
 			ForceDryRun: true,
 			UpsertAudit: false,
-		}
-		if err := svc.enqueue(job); err != nil {
-			t.Fatalf("enqueue returned error: %v", err)
-		}
-		ch := bus.Subscribe()
-		drainBatchEvent(t, ch)
-		bus.Unsubscribe(ch)
+		})
 	}
 
 	// Verify: 2 audit entries (append-only semantics)
