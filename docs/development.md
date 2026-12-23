@@ -4,6 +4,8 @@
 
 Execution mode (dry-run, approval, auto, sunset) is configured **per-disk-group** on the Rules page. Each disk group has its own `Mode` field that governs how the engine acts on candidates within that group.
 
+The four modes are presets of one shared machine, not four engines. Every group measures disk, then scores, filters, and expands collections the same way. The preset only chooses the sink: simulate, approval hold, live delete, or sunset hold.
+
 The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template for newly auto-discovered disk groups**. When the poller discovers a new mount path and creates a `DiskGroup` record, the group inherits the current `DefaultDiskGroupMode` value. After creation, the group's mode is independent of the global preference.
 
 ### Key invariants
@@ -15,6 +17,20 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
   3. Backup/restore compatibility
 - The worker stats API returns `diskGroupModes` (a JSON map of group ID → mode) rather than a single global mode string.
 - SSE events (`engine_start`, `engine_complete`) carry `diskGroupModes` for real-time UI updates.
+- Dry-run and the other presets must be able to select the same candidates for the same library, weights, and rules. Preview is not dry-run: preview scores the library for the UI, while dry-run admits only after the group is at its evaluate threshold.
+- Hold identity is `(disk_group_id, integration_id, external_id)`, never title plus type.
+- Approval reconcile and below-threshold clearing must keep `user_initiated` holds and active snoozes. Engine-queued pending/rejected items may be dismissed.
+- Manual delete follows the group's authorization: approval creates a `user_initiated` hold, sunset creates a sunset hold, auto deletes live, dry-run simulates.
+- A mode change runs exit compensation, then the next engine run admits under the new preset. Exit never converts holds into live deletes.
+- Leaving sunset cancels that group's sunset holds and restores labels and posters. Leaving approval dismisses engine-queued pending/rejected items and keeps `user_initiated` holds and snoozes.
+- Sunset keeps existing holds when usage falls below the sunset threshold. Escalation happens only at the critical threshold.
+- Approval and sunset stay in separate tables. Do not add a fifth mode pill.
+
+## Scale and failure visibility
+
+- SQLite uses one connection (`SetMaxOpenConns(1)`). Do not raise this; it avoids `database is locked`.
+- Silent skip is forbidden. A full deletion queue, a truncated preview, or a failed fetch must be visible to the caller or UI.
+- `GET /preview` may return a capped page with `truncated` and `totalItems`. The UI must not present that slice as the whole library.
 
 ## Frontend composition
 

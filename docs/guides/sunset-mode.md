@@ -51,6 +51,12 @@ Sunset mode is configured per disk group:
 
 The sunset threshold defines when the countdown queue begins filling. For example, with `sunsetPct` at 70% and `targetPct` at 80%, the engine starts queuing items when usage crosses 70% and deletes expired items to bring usage below 80%.
 
+If usage later falls back below the sunset threshold, existing sunset holds stay. The countdown promise is kept unless usage reaches the critical threshold or a person cancels the hold.
+
+A manual delete on a sunset-mode disk group creates a sunset hold with the same countdown. It does not delete the title immediately. If the title is already held, the manual delete leaves that hold in place.
+
+Changing a disk group out of sunset cancels that group's sunset holds and restores labels and posters. It does not convert those holds into live deletions.
+
 ## Sunset Queue
 
 The sunset queue holds all items that are scheduled for future deletion. Each item has a `deletionDate` calculated from the time it entered the queue plus the configured `sunsetDays` countdown.

@@ -83,7 +83,7 @@ flowchart LR
 | **Backend** | Go, Echo, GORM | REST API, authentication, integration clients, scheduling |
 | **Service Layer** | Go (custom) | Business logic, event publishing, dependency injection |
 | **Event System** | Go (custom) | Typed event bus, activity persistence, SSE broadcast, notification dispatch |
-| **Database** | SQLite | Configuration, approval queue, audit log, engine statistics |
+| **Database** | SQLite | Configuration, approval queue, audit log, engine statistics. One connection (`SetMaxOpenConns(1)`). |
 | **Container** | Alpine Linux, multi-stage Docker build | Minimal runtime image (~30 MB) |
 
 ## Backend Architecture
@@ -390,6 +390,7 @@ Active approval queue items with a state machine (`pending` → `approved`/`reje
 | `integration_id` | INTEGER | FK to `integration_configs` (required) |
 | `external_id` | TEXT | External ID in the integration |
 | `status` | TEXT | `pending`, `approved`, `rejected` |
+| `user_initiated` | BOOLEAN | True when a person queued the item. Reconcile and threshold clearing keep these rows. |
 | `snoozed_until` | DATETIME | When snooze expires (rejected items) |
 | `created_at` | DATETIME | Row creation |
 | `updated_at` | DATETIME | Last state transition |
