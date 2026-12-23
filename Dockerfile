@@ -48,13 +48,16 @@ RUN apk add --no-cache ca-certificates tzdata su-exec \
 
 COPY --from=backend-builder /app/backend/capacitarr /app/capacitarr
 COPY entrypoint.sh /app/entrypoint.sh
-RUN chmod +x /app/entrypoint.sh
+COPY healthcheck.sh /app/healthcheck.sh
+RUN chmod +x /app/entrypoint.sh /app/healthcheck.sh
 
 RUN mkdir -p /config
 
-# Healthcheck uses busybox wget (always available in Alpine, no extra package).
+# HEALTHCHECK runs in a separate process that inherits container env (BASE_URL,
+# PORT) and does not see exports from entrypoint.sh. healthcheck.sh builds the
+# prefixed URL from those variables.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD wget -qO /dev/null "${CAPACITARR_HEALTH_URL:-http://localhost:2187/api/v1/health}" || exit 1
+    CMD ["/app/healthcheck.sh"]
 
 VOLUME /config
 EXPOSE 2187

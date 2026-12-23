@@ -1,3 +1,5 @@
+import { cookiePathFromBaseURL } from '~/utils/cookiePath';
+
 /**
  * useAuthCookie — thin wrapper around useCookie('authenticated') that includes
  * the correct cookie path for subdirectory (BASE_URL) deployments.
@@ -15,6 +17,6 @@
 export function useAuthCookie() {
   const config = useRuntimeConfig();
   return useCookie('authenticated', {
-    path: config.app.baseURL || '/',
+    path: cookiePathFromBaseURL(config.app.baseURL),
   });
 }

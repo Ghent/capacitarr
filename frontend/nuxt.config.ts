@@ -62,7 +62,7 @@ export default defineNuxtConfig({
         },
       ],
       noscript: [{ innerHTML: '<style>#capacitarr-splash{display:none}</style>' }],
-      link: [{ rel: 'icon', type: 'image/svg+xml', href: 'favicon.svg' }],
+      link: [{ rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
     },
   },
 
@@ -153,7 +153,9 @@ export default defineNuxtConfig({
     langDir: '../app/locales',
     strategy: 'no_prefix',
     detectBrowserLanguage: {
-      useCookie: true,
+      // @nuxtjs/i18n writes capacitarr-locale with path "/". Capacitarr persists
+      // the locale itself so the cookie path can follow runtime BASE_URL.
+      useCookie: false,
       cookieKey: 'capacitarr-locale',
       fallbackLocale: 'en',
     },

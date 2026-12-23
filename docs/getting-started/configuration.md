@@ -7,7 +7,7 @@ Capacitarr is configured entirely through environment variables. All variables a
 | Variable | Default | Required | Description |
 |----------|---------|----------|-------------|
 | `PORT` | `2187` | No | HTTP listen port for the Capacitarr server. |
-| `BASE_URL` | `/` | No | Base URL path for reverse proxy subdirectory deployments. Must start and end with `/`. Example: `/capacitarr/`. |
+| `BASE_URL` | `/` | No | Base URL path for reverse proxy subdirectory deployments. Must start and end with `/`. Example: `/capacitarr/`. The app, healthcheck, cookies, and icon follow this prefix. |
 | `DB_PATH` | `/config/capacitarr.db` | No | File path for the SQLite database. The directory must exist and be writable. |
 | `DEBUG` | `false` | No | Enable debug logging. Set to `true` for verbose output. In debug mode, CORS defaults to `*` (allow all origins) and a static JWT secret is used. |
 
@@ -56,7 +56,7 @@ services:
     volumes:
       - capacitarr-config:/config
     healthcheck:
-      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:2187/api/v1/health"]
+      test: ["CMD", "/app/healthcheck.sh"]
       interval: 30s
       timeout: 5s
       start_period: 15s
@@ -87,9 +87,9 @@ environment:
   - SECURE_COOKIES=true
 ```
 
-Only `BASE_URL` is needed — the frontend HTML is automatically rewritten at startup to use the correct asset paths, API base URL, and Vue Router base path.
+Only `BASE_URL` is needed. The frontend HTML is rewritten at startup to use the correct asset paths, API base URL, Vue Router base path, and icon href. Auth and locale cookies are scoped to `BASE_URL`. The container healthcheck reads `BASE_URL` and probes `http://localhost:2187${BASE_URL}api/v1/health`.
 
-See the [Deployment Guide](deployment.md) for full reverse proxy configuration examples.
+See the [Deployment Guide](deployment.md) for full reverse proxy configuration examples. Healthchecks must use the prefixed path; probing `/api/v1/health` fails when `BASE_URL` is not `/`.
 
 ## Example: Proxy Authentication
 

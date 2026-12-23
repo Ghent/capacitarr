@@ -8,6 +8,8 @@ Capacitarr is a single-container application that bundles a Go backend, a Nuxt 4
 
 The Docker container runs a Go backend that serves the embedded Nuxt frontend. Communication flows through REST API calls and real-time Server-Sent Events.
 
+`BASE_URL` mounts the same image at `/` or a subdirectory. At startup the backend rewrites the built HTML so asset paths, Vue Router, the API base URL, and the icon follow that prefix. API routes, healthchecks, and cookies use the same prefix. Reverse proxies must forward the full prefixed path.
+
 ```mermaid
 flowchart TB
     FRONTEND["Nuxt 4 Frontend<br/>Vue 3 + Tailwind CSS 4 + shadcn-vue"]

@@ -9,16 +9,20 @@ import (
 
 // sampleHTML mirrors the structure of a real Nuxt-generated index.html.
 // It contains all the patterns that rewriteHTML must handle, including
-// inline scripts that require CSP nonce injection.
+// inline scripts that require CSP nonce injection, i18n runtime config,
+// prefetch links, and the favicon href.
 const sampleHTML = `<!DOCTYPE html><html><head>` +
 	`<script type="importmap">{"imports":{"#entry":"/_assets/BZLeI64h.js"}}</script>` +
 	`<script type="text/javascript">(function(){var t=localStorage.getItem('capacitarr:theme')})()</script>` +
 	`<link rel="stylesheet" href="/_assets/entry.DeJAGcQG.css" crossorigin>` +
+	`<link rel="preload" as="style" crossorigin href="/_assets/pages.BqTvrJko.css">` +
 	`<link rel="modulepreload" as="script" crossorigin href="/_assets/BZLeI64h.js">` +
 	`<script type="module" src="/_assets/BZLeI64h.js" crossorigin></script>` +
+	`<link rel="icon" type="image/svg+xml" href="/favicon.svg">` +
+	`<template data-nuxt-prefetch><link rel="prefetch" as="script" crossorigin href="/_assets/DgBPGBHr.js"></template>` +
 	`</head><body>` +
 	`<div id="__nuxt"></div>` +
-	`<script>window.__NUXT__={};window.__NUXT__.config={public:{apiBaseUrl:""},app:{baseURL:"/",buildId:"test-build",buildAssetsDir:"/_assets/",cdnURL:""}}</script>` +
+	`<script>window.__NUXT__={};window.__NUXT__.config={public:{apiBaseUrl:"",i18n:{detectBrowserLanguage:{cookieKey:"capacitarr-locale",useCookie:false}}},app:{baseURL:"/",buildId:"test-build",buildAssetsDir:"/_assets/",cdnURL:""}}</script>` +
 	`<script type="application/json" data-nuxt-data="nuxt-app" id="__NUXT_DATA__">[{}]</script>` +
 	`</body></html>`
 
@@ -38,9 +42,22 @@ func TestRewriteHTML_SubdirectoryPath(t *testing.T) {
 	// buildAssetsDir should NOT be rewritten — Nuxt treats it as relative to baseURL
 	assertContains(t, result, `buildAssetsDir:"/_assets/"`)
 
+	// Prefetch and icon paths should follow BASE_URL
+	assertContains(t, result, `href="/capacitarr/_assets/DgBPGBHr.js"`)
+	assertContains(t, result, `href="/capacitarr/favicon.svg"`)
+	assertContains(t, result, `cookieKey:"capacitarr-locale"`)
+
 	// Original root paths should NOT be present
 	assertNotContains(t, result, `"/_assets/entry.DeJAGcQG.css"`)
+	assertNotContains(t, result, `href="/favicon.svg"`)
 	assertNotContains(t, result, `baseURL:"/"`)
+}
+
+func TestRewriteHTML_RelativeFavicon(t *testing.T) {
+	html := []byte(`<link rel="icon" type="image/svg+xml" href="favicon.svg">`)
+	result := string(rewriteHTML(html, "/capacitarr/"))
+	assertContains(t, result, `href="/capacitarr/favicon.svg"`)
+	assertNotContains(t, result, `href="favicon.svg"`)
 }
 
 func TestRewriteHTML_NestedSubdirectory(t *testing.T) {
@@ -70,6 +87,9 @@ func TestRewriteHTML_RootPath_NoOp(t *testing.T) {
 
 	// apiBaseUrl should be empty string (no prefix needed)
 	assertContains(t, result, `apiBaseUrl:""`)
+
+	// Icon stays at the host root when BASE_URL is /
+	assertContains(t, result, `href="/favicon.svg"`)
 }
 
 func TestRewriteHTML_NormalizesBaseURL(t *testing.T) {

@@ -76,9 +76,13 @@ services:
       - BASE_URL=/capacitarr/
       - JWT_SECRET=your-secret-here
       - SECURE_COOKIES=true
+    healthcheck:
+      test: ["CMD", "/app/healthcheck.sh"]
 ```
 
-Only `BASE_URL` is needed — the frontend HTML is automatically rewritten at startup to use the correct asset paths, API base URL, and Vue Router base path.
+Only `BASE_URL` is needed. The frontend HTML is rewritten at startup to use the correct asset paths, API base URL, Vue Router base path, and icon href. Authentication cookies and the `capacitarr-locale` cookie are scoped to `BASE_URL`. The container healthcheck talks to the container itself and must use the prefixed health path, for example `http://localhost:2187/capacitarr/api/v1/health`. The image healthcheck script reads `BASE_URL` at runtime.
+
+Reverse proxies must forward the full prefixed path. Do not strip the prefix.
 
 #### Traefik (Docker labels)
 
@@ -93,17 +97,19 @@ labels:
 
 ```
 example.com {
-    handle /capacitarr/* {
+    @capacitarr path /capacitarr /capacitarr/*
+    handle @capacitarr {
         reverse_proxy capacitarr:2187
     }
 }
 ```
 
-> **Note:** Use `handle` (not `handle_path`). The `handle_path` directive strips the prefix before forwarding, but Capacitarr expects to receive the full prefixed path when `BASE_URL` is set.
+> **Note:** Match both `/capacitarr` and `/capacitarr/`. `handle /capacitarr/*` does not match `/capacitarr` without a trailing slash. Use `handle` (not `handle_path`). The `handle_path` directive strips the prefix before forwarding, but Capacitarr expects to receive the full prefixed path when `BASE_URL` is set.
 
 #### nginx
 
 ```nginx
+# /capacitarr without a trailing slash is redirected to /capacitarr/
 location /capacitarr/ {
     proxy_pass http://127.0.0.1:2187/capacitarr/;
     proxy_set_header Host $host;
