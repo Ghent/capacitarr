@@ -28,7 +28,7 @@ func jwtCookieValue(t *testing.T, rec *httptest.ResponseRecorder) string {
 }
 
 func TestAuthStatus_NoUser(t *testing.T) {
-	e := testutil.SetupTestServer(t, testutil.SetupTestDB(t))
+	e := testutil.SetupUninitializedTestServer(t, testutil.SetupTestDB(t))
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/auth/status", nil)
 	rec := httptest.NewRecorder()
@@ -49,7 +49,7 @@ func TestAuthStatus_NoUser(t *testing.T) {
 
 func TestAuthStatus_AfterUserCreated(t *testing.T) {
 	database := testutil.SetupTestDB(t)
-	e := testutil.SetupTestServer(t, database)
+	e := testutil.SetupUninitializedTestServer(t, database)
 
 	// Bootstrap a user via login
 	body := testLoginBody
@@ -80,7 +80,7 @@ func TestAuthStatus_AfterUserCreated(t *testing.T) {
 }
 
 func TestLoginHandler_FirstUserBootstrap(t *testing.T) {
-	e := testutil.SetupTestServer(t, testutil.SetupTestDB(t))
+	e := testutil.SetupUninitializedTestServer(t, testutil.SetupTestDB(t))
 
 	body := testLoginBody
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/auth/login", strings.NewReader(body))
@@ -112,7 +112,7 @@ func TestLoginHandler_FirstUserBootstrap(t *testing.T) {
 
 func TestLoginHandler_SuccessfulLogin(t *testing.T) {
 	database := testutil.SetupTestDB(t)
-	e := testutil.SetupTestServer(t, database)
+	e := testutil.SetupUninitializedTestServer(t, database)
 
 	// Bootstrap first user
 	body := testLoginBody
@@ -188,7 +188,7 @@ func TestLoginHandler_MissingFields(t *testing.T) {
 
 func TestPasswordChange(t *testing.T) {
 	database := testutil.SetupTestDB(t)
-	e := testutil.SetupTestServer(t, database)
+	e := testutil.SetupUninitializedTestServer(t, database)
 
 	// Bootstrap user
 	body := testLoginBody
@@ -227,7 +227,7 @@ func TestPasswordChange(t *testing.T) {
 
 func TestPasswordChange_ShortPassword(t *testing.T) {
 	database := testutil.SetupTestDB(t)
-	e := testutil.SetupTestServer(t, database)
+	e := testutil.SetupUninitializedTestServer(t, database)
 
 	// Bootstrap user
 	body := testLoginBody
@@ -253,7 +253,7 @@ func TestPasswordChange_ShortPassword(t *testing.T) {
 
 func TestAPIKeyGeneration(t *testing.T) {
 	database := testutil.SetupTestDB(t)
-	e := testutil.SetupTestServer(t, database)
+	e := testutil.SetupUninitializedTestServer(t, database)
 
 	// Bootstrap user
 	body := testLoginBody

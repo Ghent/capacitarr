@@ -47,7 +47,7 @@ Capacitarr is designed as a **self-hosted, single-instance** application for hom
 ### Authentication
 
 - **Password authentication:** bcrypt-hashed passwords (cost factor 12)
-- **JWT sessions:** HMAC-SHA256 signed tokens with 24-hour expiry. Set `JWT_SECRET` for persistent sessions across restarts
+- **JWT sessions:** HMAC-SHA256 signed tokens with 24-hour expiry. Changing the password or username ends all existing sessions. Set `JWT_SECRET` for persistent sessions across restarts
 - **API keys:** SHA-256 hashed before storage; plaintext shown once on generation and never stored
 - **Reverse proxy auth:** Optional trusted header authentication (`AUTH_HEADER`) for SSO integration (Authelia, Authentik, Organizr)
 
