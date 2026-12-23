@@ -2,7 +2,9 @@ package deletion
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sort"
 
 	"capacitarr/internal/db"
@@ -49,7 +51,7 @@ func (s *DeletionService) worker() {
 		case <-s.notify:
 			// Something happened — check if grace period has expired and we should drain
 			if !s.graceActive.Load() && s.queueLen() > 0 {
-				s.drainAll()
+				s.drainRecovering()
 			}
 		}
 	}
@@ -192,6 +194,7 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 	defer s.currentlyDeleting.Store("")
 	defer s.clearInFlight(job)
 	defer s.checkBatchComplete()
+	defer s.recoverJob(job, s.processed.Load()+s.failed.Load())
 
 	// Marshal score factors early so all code paths (including cancellation)
 	// can include the score breakdown in the audit log entry. The deleteJob
@@ -296,6 +299,49 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 	}
 
 	s.executeDeletion(job, factorsJSON)
+}
+
+// drainRecovering runs drainAll and keeps the worker alive if it panics outside
+// processJob, which recovers its own panics. Each panic consumes a job, so
+// retrying the rest of the queue terminates.
+func (s *DeletionService) drainRecovering() {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("Panic recovered while draining deletion queue", "component", "services",
+				"panic", r, "stack", string(debug.Stack()))
+			// The abandoned job would otherwise block the same item from being
+			// queued again. Only this goroutine puts jobs in flight.
+			s.queuedMu.Lock()
+			clear(s.inFlight)
+			s.queuedMu.Unlock()
+			s.poke()
+		}
+	}()
+	s.drainAll()
+}
+
+// recoverJob turns a panic in processJob into a failed deletion so the remaining
+// queue is still processed. If the job was already counted, the media operation
+// had finished and only the cleanup after it panicked.
+func (s *DeletionService) recoverJob(job deleteJob, countedBefore int64) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	slog.Error("Panic recovered while processing deletion", "component", "services",
+		"media", job.Item.Title, "panic", r, "stack", string(debug.Stack()))
+	if s.processed.Load()+s.failed.Load() != countedBefore {
+		return
+	}
+	s.failed.Add(1)
+	s.batchFailed.Add(1)
+	s.bus.Publish(events.DeletionFailedEvent{
+		MediaName:     job.Item.Title,
+		MediaType:     string(job.Item.Type),
+		IntegrationID: job.Item.IntegrationID,
+		Error:         fmt.Sprintf("internal error: %v", r),
+	})
+	s.publishProgress()
 }
 
 // publishProgress publishes a DeletionProgressEvent with the current batch
