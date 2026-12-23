@@ -62,6 +62,7 @@ type (
 var (
 	NewDeletionService   = deletion.NewDeletionService
 	ErrDeletionQueueFull = deletion.ErrDeletionQueueFull
+	ErrDeletionNotQueued = deletion.ErrDeletionNotQueued
 
 	NewApprovalService        = approval.NewApprovalService
 	ErrApprovalNotFound       = approval.ErrApprovalNotFound
@@ -71,6 +72,8 @@ var (
 
 	NewBackupService      = backup.NewBackupService
 	ErrUnsupportedVersion = backup.ErrUnsupportedVersion
+	ErrInvalidImport      = backup.ErrInvalidImport
 
-	NewSettingsService = settings.NewSettingsService
+	NewSettingsService     = settings.NewSettingsService
+	ErrInvalidOverlayStyle = settings.ErrInvalidOverlayStyle
 )

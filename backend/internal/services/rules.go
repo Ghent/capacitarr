@@ -88,7 +88,7 @@ func (s *RulesService) GetEnabledRules() ([]db.CustomRule, error) {
 	return rules, nil
 }
 
-// validateRule checks required fields and effect validity.
+// validateRule checks required fields, effect validity, and that the integration exists.
 // Called by both Create() and Update() to maintain invariants.
 func (s *RulesService) validateRule(rule db.CustomRule) error {
 	if rule.IntegrationID == nil {
@@ -102,6 +102,13 @@ func (s *RulesService) validateRule(rule db.CustomRule) error {
 	}
 	if !db.ValidEffects[rule.Effect] {
 		return fmt.Errorf("%w: effect must be one of: %s", ErrRuleValidation, db.FormatValidKeys(db.ValidEffects))
+	}
+	var count int64
+	if err := s.db.Model(&db.IntegrationConfig{}).Where("id = ?", *rule.IntegrationID).Count(&count).Error; err != nil {
+		return fmt.Errorf("failed to look up integration: %w", err)
+	}
+	if count == 0 {
+		return fmt.Errorf("%w: integration %d does not exist", ErrRuleValidation, *rule.IntegrationID)
 	}
 	return nil
 }

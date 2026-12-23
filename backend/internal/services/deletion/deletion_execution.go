@@ -217,19 +217,19 @@ func determineDryRunReason(deletionsEnabled, forceDryRun bool) string {
 // SnoozeDeletionItem encapsulates the multi-step snooze workflow: look up the
 // queued item for its integration ID, cancel the deletion, read the snooze
 // duration from preferences, and create a snoozed entry in the approval queue.
-// Returns the snoozedUntil time on success.
+// Returns the snoozedUntil time on success, or ErrDeletionNotQueued if the item
+// is not in the queue.
 func (s *DeletionService) SnoozeDeletionItem(mediaName, mediaType string) (*time.Time, error) {
 	// Look up the item in the queue to get integration ID and disk group
 	queuedItem := s.FindQueuedItem(mediaName, mediaType)
-	var integrationID uint
-	var diskGroupID *uint
-	if queuedItem != nil {
-		integrationID = queuedItem.IntegrationID
-		diskGroupID = queuedItem.DiskGroupID
+	if queuedItem == nil {
+		return nil, ErrDeletionNotQueued
 	}
 
-	// Remove from deletion queue
-	s.CancelDeletion(mediaName, mediaType)
+	// Remove from deletion queue. This fails if the item was processed since the lookup.
+	if !s.CancelDeletion(mediaName, mediaType) {
+		return nil, ErrDeletionNotQueued
+	}
 
 	// Get snooze duration from preferences
 	prefs, err := s.settings.GetPreferences()
@@ -238,7 +238,7 @@ func (s *DeletionService) SnoozeDeletionItem(mediaName, mediaType string) (*time
 	}
 
 	// Create snoozed entry in approval queue
-	snoozedUntil, err := s.approvalSnoozer.CreateSnoozedEntry(mediaName, mediaType, integrationID, diskGroupID, prefs.SnoozeDurationHours)
+	snoozedUntil, err := s.approvalSnoozer.CreateSnoozedEntry(mediaName, mediaType, queuedItem.IntegrationID, queuedItem.DiskGroupID, prefs.SnoozeDurationHours)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create snoozed entry: %w", err)
 	}

@@ -13,6 +13,9 @@ import (
 // ErrUnsupportedVersion is returned when an import envelope has an unsupported version.
 var ErrUnsupportedVersion = errors.New("unsupported export version")
 
+// ErrInvalidImport is returned when an import payload holds a missing or invalid value.
+var ErrInvalidImport = errors.New("invalid import")
+
 // =============================================================================
 // Export envelope types
 // =============================================================================

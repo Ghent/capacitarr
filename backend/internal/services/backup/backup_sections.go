@@ -68,13 +68,13 @@ func (s *BackupService) importRules(tx *gorm.DB, rules []RuleExport, syncMode bo
 	// Validate all rules before importing any
 	for i, r := range rules {
 		if r.Field == "" || r.Operator == "" || r.Value == "" {
-			return 0, 0, 0, fmt.Errorf("rule %d: field, operator, and value are required", i)
+			return 0, 0, 0, fmt.Errorf("%w: rule %d: field, operator, and value are required", ErrInvalidImport, i)
 		}
 		if r.Effect == "" {
-			return 0, 0, 0, fmt.Errorf("rule %d: effect is required", i)
+			return 0, 0, 0, fmt.Errorf("%w: rule %d: effect is required", ErrInvalidImport, i)
 		}
 		if !db.ValidEffects[r.Effect] {
-			return 0, 0, 0, fmt.Errorf("rule %d: invalid effect %q", i, r.Effect)
+			return 0, 0, 0, fmt.Errorf("%w: rule %d: invalid effect %q", ErrInvalidImport, i, r.Effect)
 		}
 	}
 
@@ -245,13 +245,13 @@ func (s *BackupService) importIntegrations(tx *gorm.DB, integrations []Integrati
 	// Validate all integrations before importing any
 	for i, ie := range integrations {
 		if ie.Name == "" {
-			return 0, 0, fmt.Errorf("integration %d: name is required", i)
+			return 0, 0, fmt.Errorf("%w: integration %d: name is required", ErrInvalidImport, i)
 		}
 		if ie.URL == "" {
-			return 0, 0, fmt.Errorf("integration %d (%s): url is required", i, ie.Name)
+			return 0, 0, fmt.Errorf("%w: integration %d (%s): url is required", ErrInvalidImport, i, ie.Name)
 		}
 		if !db.ValidIntegrationTypes[ie.Type] {
-			return 0, 0, fmt.Errorf("integration %d (%s): invalid type %q", i, ie.Name, ie.Type)
+			return 0, 0, fmt.Errorf("%w: integration %d (%s): invalid type %q", ErrInvalidImport, i, ie.Name, ie.Type)
 		}
 	}
 
@@ -441,10 +441,10 @@ func (s *BackupService) importNotificationChannels(tx *gorm.DB, channels []Notif
 	// Validate all channels before importing any
 	for i, ne := range channels {
 		if ne.Name == "" {
-			return 0, 0, fmt.Errorf("notification channel %d: name is required", i)
+			return 0, 0, fmt.Errorf("%w: notification channel %d: name is required", ErrInvalidImport, i)
 		}
 		if !db.ValidNotificationChannelTypes[ne.Type] {
-			return 0, 0, fmt.Errorf("notification channel %d (%s): invalid type %q", i, ne.Name, ne.Type)
+			return 0, 0, fmt.Errorf("%w: notification channel %d (%s): invalid type %q", ErrInvalidImport, i, ne.Name, ne.Type)
 		}
 	}
 
@@ -553,13 +553,13 @@ func (s *BackupService) importRulesWithOverrides(tx *gorm.DB, rules []RuleExport
 			continue
 		}
 		if r.Field == "" || r.Operator == "" || r.Value == "" {
-			return 0, 0, 0, fmt.Errorf("rule %d: field, operator, and value are required", i)
+			return 0, 0, 0, fmt.Errorf("%w: rule %d: field, operator, and value are required", ErrInvalidImport, i)
 		}
 		if r.Effect == "" {
-			return 0, 0, 0, fmt.Errorf("rule %d: effect is required", i)
+			return 0, 0, 0, fmt.Errorf("%w: rule %d: effect is required", ErrInvalidImport, i)
 		}
 		if !db.ValidEffects[r.Effect] {
-			return 0, 0, 0, fmt.Errorf("rule %d: invalid effect %q", i, r.Effect)
+			return 0, 0, 0, fmt.Errorf("%w: rule %d: invalid effect %q", ErrInvalidImport, i, r.Effect)
 		}
 	}
 
@@ -580,6 +580,9 @@ func (s *BackupService) importRulesWithOverrides(tx *gorm.DB, rules []RuleExport
 		if ov, ok := overrideMap[i]; ok {
 			if ov.Skip {
 				continue
+			}
+			if err := checkOverrideIntegration(tx, i, ov.IntegrationID); err != nil {
+				return 0, 0, 0, err
 			}
 			// Use user-chosen integration ID
 			newRule := db.CustomRule{
@@ -685,4 +688,19 @@ func (s *BackupService) importRulesWithOverrides(tx *gorm.DB, rules []RuleExport
 	}
 
 	return imported, unmatched, deleted, nil
+}
+
+// checkOverrideIntegration verifies that the integration chosen for a rule exists.
+func checkOverrideIntegration(tx *gorm.DB, index int, id *uint) error {
+	if id == nil {
+		return nil
+	}
+	var count int64
+	if err := tx.Model(&db.IntegrationConfig{}).Where("id = ?", *id).Count(&count).Error; err != nil {
+		return fmt.Errorf("failed to look up integration %d: %w", *id, err)
+	}
+	if count == 0 {
+		return fmt.Errorf("%w: rule %d: integration %d does not exist", ErrInvalidImport, index, *id)
+	}
+	return nil
 }
