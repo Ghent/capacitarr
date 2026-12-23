@@ -477,6 +477,48 @@ func TestDeletionService_Stop_ReleasesQueueDuringGracePeriod(t *testing.T) {
 	}
 }
 
+// Cancelling or snoozing marks the item in memory only. If shutdown unclaimed it,
+// the next sunset scan would queue it for deletion again.
+func TestDeletionService_Stop_KeepsCancelledSunsetItemsClaimed(t *testing.T) {
+	svc := newTestDeletionService(newTestBus(t), NewAuditLogService(setupTestDB(t)))
+	cleaner := &mockSunsetQueueCleaner{}
+	svc.SetDependencies(DeletionDeps{
+		Settings:      &mockSettingsReader{deletionsEnabled: true},
+		Engine:        &mockEngineStatsWriter{},
+		Metrics:       &mockDeletionStatsWriter{},
+		Approval:      &mockApprovalReturner{},
+		Snoozer:       &mockApprovalSnoozer{},
+		DiskGroups:    &mockDiskGroupModeReader{},
+		Clients:       &mockClientResolver{},
+		SunsetCleaner: cleaner,
+	})
+	svc.SetTestPace(rate.NewLimiter(rate.Inf, 1), time.Hour)
+	svc.Start()
+
+	client := &mockIntegration{}
+	jobs := []deleteJob{
+		{Client: client, Score: 0.9, Item: integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 100}, SunsetQueueItemID: 41},
+		{Client: client, Score: 0.5, Item: integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 100}, SunsetQueueItemID: 42},
+	}
+	for _, job := range jobs {
+		if err := svc.enqueue(job); err != nil {
+			t.Fatalf("enqueue returned error: %v", err)
+		}
+	}
+	if !svc.CancelDeletion("Serenity", "movie") {
+		t.Fatal("expected the queued item to be cancelled")
+	}
+
+	svc.Stop()
+
+	if client.deleteCalls != 0 {
+		t.Errorf("Stop deleted %d item(s) still in their grace period", client.deleteCalls)
+	}
+	if len(cleaner.unclaimedIDs) != 1 || cleaner.unclaimedIDs[0] != 42 {
+		t.Errorf("unclaimed sunset IDs = %v, want only the uncancelled [42]", cleaner.unclaimedIDs)
+	}
+}
+
 func TestDeletionService_ProgressEvent_DryRun(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)
