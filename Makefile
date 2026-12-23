@@ -87,10 +87,10 @@ lint\:ci:
 ## Run all tests (same Docker images + commands as CI pipeline)
 test\:ci:
 	@echo "═══ CI Test Stage ═══"
-	@echo "→ [test:go] go test (Docker: golang:1.26.12-alpine)..."
+	@echo "→ [test:go] go test (Docker: golang:1.26.12)..."
 	mkdir -p backend/frontend/dist && touch backend/frontend/dist/.gitkeep
 	docker run --rm --pull missing -v $(CURDIR)/backend:/app $(GO_CACHE_VOLS) -w /app \
-		golang:1.26.12-alpine sh -c "cd /app && go test -v ./... -count=1"
+		golang:1.26.12 sh -c "cd /app && go test -race -v ./... -count=1"
 	@echo "→ [test:frontend] vitest (Docker: node:24-alpine)..."
 	docker run --rm --pull missing -e CI=true -v $(CURDIR)/frontend:/app -v /app/node_modules $(NODE_CACHE_VOLS) -w /app \
 		node:24-alpine sh -c "\
