@@ -79,6 +79,11 @@ func (s *DeletionService) releaseQueue() {
 		if job.SunsetQueueItemID == 0 {
 			continue
 		}
+		// The skip-list is only in memory, so an unclaimed item that the user
+		// cancelled would be queued again after the restart.
+		if s.IsCancelled(job.Item.Title, string(job.Item.Type)) {
+			continue
+		}
 		if err := s.sunsetCleaner.UnclaimExpired(job.SunsetQueueItemID); err != nil {
 			slog.Error("Failed to unclaim sunset item during shutdown",
 				"component", "services", "sunsetItemID", job.SunsetQueueItemID, "error", err)
