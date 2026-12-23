@@ -25,4 +25,6 @@ zap-out/
 .DS_Store
 .vscode/
 .idea/
+.cursor/
+.claude/
 docker-compose.yml
