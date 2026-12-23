@@ -9,7 +9,7 @@ Capacitarr is configured entirely through environment variables. All variables a
 | `PORT` | `2187` | No | HTTP listen port for the Capacitarr server. |
 | `BASE_URL` | `/` | No | Base URL path for reverse proxy subdirectory deployments. Must start and end with `/`. Example: `/capacitarr/`. The app, healthcheck, cookies, and icon follow this prefix. |
 | `DB_PATH` | `/config/capacitarr.db` | No | File path for the SQLite database. The directory must exist and be writable. |
-| `DEBUG` | `false` | No | Enable debug logging. Set to `true` for verbose output. In debug mode, CORS defaults to `*` (allow all origins) and a static JWT secret is used. |
+| `DEBUG` | `false` | No | Enable debug logging. Set to `true` for verbose output. In debug mode, CORS defaults to `*` (allow all origins). |
 
 ## Authentication
 

@@ -48,12 +48,9 @@ func TestLoad_Defaults(t *testing.T) {
 	if cfg.AuthHeader != "" {
 		t.Errorf("expected empty authHeader, got %s", cfg.AuthHeader)
 	}
-	// JWT secret should be auto-generated (non-empty, not the debug value)
+	// JWT secret should be auto-generated
 	if cfg.JWTSecret == "" {
 		t.Error("expected auto-generated JWT secret, got empty string")
-	}
-	if cfg.JWTSecret == "development_secret_do_not_use_in_production" {
-		t.Error("expected random JWT secret in non-debug mode, got debug value")
 	}
 }
 
@@ -97,10 +94,10 @@ func TestLoad_JWTSecret_Debug(t *testing.T) {
 	t.Setenv("DEBUG", "true")
 	t.Setenv("JWT_SECRET", "")
 
-	cfg := Load()
-
-	if cfg.JWTSecret != "development_secret_do_not_use_in_production" {
-		t.Errorf("expected debug JWT secret, got %s", cfg.JWTSecret)
+	// Debug mode must not fall back to a fixed, publicly known secret.
+	first, second := Load().JWTSecret, Load().JWTSecret
+	if len(first) != 64 || first == second {
+		t.Error("expected a random 32-byte JWT secret on each load in debug mode")
 	}
 }
 
