@@ -656,6 +656,7 @@
   "library.deleteDesc": "These items will be queued for deletion:",
   "library.deleteTotal": "Total: {size}",
   "library.deleteSuccess": "{count} items queued",
+  "library.deleteFailed": "{failed} of {total} items could not be queued. Check the logs for details.",
   "library.deleteSuccessAuto": "{count} items queued for deletion",
   "library.deleteSuccessApproval": "{count} items added to approval queue",
   "library.deleteSuccessDryRun": "{count} items queued for dry-run",

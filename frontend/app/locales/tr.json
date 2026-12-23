@@ -440,6 +440,7 @@
   "library.deleteDesc": "These items will be queued for deletion:",
   "library.deleteTotal": "Total: {size}",
   "library.deleteSuccess": "{count} items queued",
+  "library.deleteFailed": "{total} öğeden {failed} tanesi kuyruğa eklenemedi. Ayrıntılar için günlüklere bakın.",
   "library.deleteError": "Failed to queue deletion",
   "library.protectedTooltip": "Protected by an always_keep rule — cannot be deleted",
   "library.sortTitle": "Title",

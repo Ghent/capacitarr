@@ -613,6 +613,7 @@ type ManualDeleteResult struct {
 	Total            int    `json:"total"`
 	Mode             string `json:"mode"`
 	QueueFullSkipped int    `json:"queueFullSkipped,omitempty"`
+	Failed           int    `json:"failed,omitempty"` // not queued because of an error; see the log
 }
 
 // ApprovalReturnerUpserter is the subset of ApprovalService needed by QueueManual

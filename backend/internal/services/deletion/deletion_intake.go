@@ -198,7 +198,7 @@ func (s *DeletionService) QueueManual(items []approval.ManualDeleteRequest, appr
 		return approval.ManualDeleteResult{}, fmt.Errorf("deletion service not fully wired")
 	}
 
-	var queuedCount, approvalCount, queueFullSkipped int
+	var queuedCount, approvalCount, queueFullSkipped, failed int
 	var firstResolvedMode string
 
 	prefs, err := s.settings.GetPreferences()
@@ -239,6 +239,7 @@ func (s *DeletionService) QueueManual(items []approval.ManualDeleteRequest, appr
 				}); upsertErr != nil {
 					slog.Error("Failed to upsert manual delete as pending",
 						"component", "services", "media", item.MediaName, "error", upsertErr)
+					failed++
 					continue
 				}
 			}
@@ -251,6 +252,7 @@ func (s *DeletionService) QueueManual(items []approval.ManualDeleteRequest, appr
 			if s.sunsetHolds == nil || diskGroupID == nil {
 				slog.Error("Failed to queue manual sunset hold — missing hold creator or disk group",
 					"component", "services", "media", item.MediaName)
+				failed++
 				continue
 			}
 			deletionDate := time.Now().UTC().AddDate(0, 0, prefs.SunsetDays)
@@ -270,6 +272,7 @@ func (s *DeletionService) QueueManual(items []approval.ManualDeleteRequest, appr
 			if holdErr != nil {
 				slog.Error("Failed to queue manual sunset hold",
 					"component", "services", "media", item.MediaName, "error", holdErr)
+				failed++
 				continue
 			}
 			approvalCount++
@@ -281,6 +284,7 @@ func (s *DeletionService) QueueManual(items []approval.ManualDeleteRequest, appr
 		if clientErr != nil {
 			slog.Error("Failed to resolve client for manual delete",
 				"component", "services", "media", item.MediaName, "error", clientErr)
+			failed++
 			continue
 		}
 
@@ -326,6 +330,10 @@ func (s *DeletionService) QueueManual(items []approval.ManualDeleteRequest, appr
 		}); queueErr != nil {
 			if errors.Is(queueErr, ErrDeletionQueueFull) {
 				queueFullSkipped++
+			} else {
+				slog.Error("Failed to queue manual delete",
+					"component", "services", "media", item.MediaName, "error", queueErr)
+				failed++
 			}
 			continue
 		}
@@ -343,5 +351,6 @@ func (s *DeletionService) QueueManual(items []approval.ManualDeleteRequest, appr
 		Total:            len(items),
 		Mode:             reportedMode,
 		QueueFullSkipped: queueFullSkipped,
+		Failed:           failed,
 	}, nil
 }

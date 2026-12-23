@@ -4456,10 +4456,15 @@ export interface operations {
                          * @example 0
                          */
                         queueFullSkipped?: number;
+                        /**
+                         * @description Items not queued because of an error, which is logged
+                         * @example 0
+                         */
+                        failed?: number;
                     };
                 };
             };
-            /** @description Invalid request body or no items provided */
+            /** @description Invalid request body, no items, or an item without a name or valid media type */
             400: {
                 headers: {
                     [name: string]: unknown;
