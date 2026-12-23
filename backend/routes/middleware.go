@@ -105,6 +105,12 @@ func RequireAuth(reg *services.Registry) echo.MiddlewareFunc {
 				return apiError(c, http.StatusUnauthorized, "Unauthorized")
 			}
 
+			// A missing claim fails validation, which also retires older tokens.
+			binding, _ := claims[services.SessionBindingClaim].(string)
+			if err := reg.Auth.ValidateSession(sub, binding); err != nil {
+				return apiError(c, http.StatusUnauthorized, "Unauthorized")
+			}
+
 			c.Set("user", sub)
 			return next(c)
 		}

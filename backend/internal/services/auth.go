@@ -1,6 +1,7 @@
 package services
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -64,8 +65,9 @@ func (s *AuthService) Login(username, password string) (string, error) {
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub": username,
-		"exp": time.Now().Add(24 * time.Hour).Unix(),
+		"sub":               username,
+		"exp":               time.Now().Add(24 * time.Hour).Unix(),
+		SessionBindingClaim: SessionBinding(s.cfg.JWTSecret, auth.Password),
 	})
 
 	tokenString, err := token.SignedString([]byte(s.cfg.JWTSecret))
@@ -75,6 +77,31 @@ func (s *AuthService) Login(username, password string) (string, error) {
 
 	s.bus.Publish(events.LoginEvent{Username: username})
 	return tokenString, nil
+}
+
+// SessionBindingClaim is the JWT claim that ties a session to the password it
+// was issued under.
+const SessionBindingClaim = "pwb"
+
+// SessionBinding derives the SessionBindingClaim value from the stored password
+// hash. It is keyed because JWT claims are readable by the client.
+func SessionBinding(jwtSecret, passwordHash string) string {
+	mac := hmac.New(sha256.New, []byte(jwtSecret))
+	mac.Write([]byte("session-binding:" + passwordHash))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// ValidateSession rejects sessions issued before the user's last password or
+// username change.
+func (s *AuthService) ValidateSession(username, binding string) error {
+	auth, err := s.GetByUsername(username)
+	if err != nil {
+		return err
+	}
+	if !hmac.Equal([]byte(binding), []byte(SessionBinding(s.cfg.JWTSecret, auth.Password))) {
+		return errors.New("session is no longer valid")
+	}
+	return nil
 }
 
 // ChangePassword verifies the current password and sets a new one.

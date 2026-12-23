@@ -124,7 +124,7 @@ func TestSecurityHeaders_NoHSTS_WithoutSecureCookies(t *testing.T) {
 // (prevents JavaScript access, mitigates XSS token theft).
 func TestLogin_ReturnsHttpOnlyCookie(t *testing.T) {
 	database := testutil.SetupTestDB(t)
-	e := testutil.SetupTestServer(t, database)
+	e := testutil.SetupUninitializedTestServer(t, database)
 
 	// Bootstrap a user via login
 	body := `{"username":"Firefly","password":"Serenity123!"}`
@@ -157,7 +157,7 @@ func TestLogin_ReturnsHttpOnlyCookie(t *testing.T) {
 // needs to read it), but IS SameSite=Lax.
 func TestLogin_ReturnsNonHttpOnlyAuthenticatedCookie(t *testing.T) {
 	database := testutil.SetupTestDB(t)
-	e := testutil.SetupTestServer(t, database)
+	e := testutil.SetupUninitializedTestServer(t, database)
 
 	body := `{"username":"Firefly","password":"Serenity123!"}`
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/auth/login", strings.NewReader(body))

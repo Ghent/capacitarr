@@ -9,7 +9,6 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
-	"golang.org/x/crypto/bcrypt"
 
 	"capacitarr/internal/config"
 	"capacitarr/internal/db"
@@ -25,14 +24,9 @@ func setupAuthTest(t *testing.T, cfg *config.Config) *echo.Echo {
 	t.Helper()
 	database := testutil.SetupTestDB(t)
 
-	// Create a test user with known password
-	hashed, err := bcrypt.GenerateFromPassword([]byte("testpassword"), 10)
-	if err != nil {
-		t.Fatalf("Failed to hash password: %v", err)
-	}
 	user := db.AuthConfig{
 		Username: "testadmin",
-		Password: string(hashed),
+		Password: testutil.TestUserHash,
 		APIKey:   services.HashAPIKey("valid-api-key-12345"),
 	}
 	if err := database.Create(&user).Error; err != nil {
@@ -61,8 +55,9 @@ func TestMiddleware_ValidJWT(t *testing.T) {
 	e := setupAuthTest(t, cfg)
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub": "testadmin",
-		"exp": time.Now().Add(24 * time.Hour).Unix(),
+		"sub":                        "testadmin",
+		"exp":                        time.Now().Add(24 * time.Hour).Unix(),
+		services.SessionBindingClaim: services.SessionBinding(cfg.JWTSecret, testutil.TestUserHash),
 	})
 	tokenString, err := token.SignedString([]byte(cfg.JWTSecret))
 	if err != nil {
@@ -85,8 +80,9 @@ func TestMiddleware_ExpiredJWT(t *testing.T) {
 	e := setupAuthTest(t, cfg)
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub": "testadmin",
-		"exp": time.Now().Add(-1 * time.Hour).Unix(), // expired
+		"sub":                        "testadmin",
+		"exp":                        time.Now().Add(-1 * time.Hour).Unix(), // expired
+		services.SessionBindingClaim: services.SessionBinding(cfg.JWTSecret, testutil.TestUserHash),
 	})
 	tokenString, err := token.SignedString([]byte(cfg.JWTSecret))
 	if err != nil {
@@ -124,8 +120,9 @@ func TestMiddleware_WrongSigningKey(t *testing.T) {
 	e := setupAuthTest(t, cfg)
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub": "testadmin",
-		"exp": time.Now().Add(24 * time.Hour).Unix(),
+		"sub":                        "testadmin",
+		"exp":                        time.Now().Add(24 * time.Hour).Unix(),
+		services.SessionBindingClaim: services.SessionBinding(cfg.JWTSecret, testutil.TestUserHash),
 	})
 	tokenString, err := token.SignedString([]byte("wrong-secret")) // nosemgrep: go.jwt-go.security.jwt.hardcoded-jwt-key — test-only: intentionally wrong key to verify rejection
 	if err != nil {
@@ -221,8 +218,9 @@ func TestMiddleware_JWTCookie(t *testing.T) {
 	e := setupAuthTest(t, cfg)
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub": "testadmin",
-		"exp": time.Now().Add(24 * time.Hour).Unix(),
+		"sub":                        "testadmin",
+		"exp":                        time.Now().Add(24 * time.Hour).Unix(),
+		services.SessionBindingClaim: services.SessionBinding(cfg.JWTSecret, testutil.TestUserHash),
 	})
 	tokenString, err := token.SignedString([]byte(cfg.JWTSecret))
 	if err != nil {
@@ -284,8 +282,9 @@ func TestMiddleware_ProxyAuthHeader_UntrustedIgnoredFallsBackToJWT(t *testing.T)
 	e := setupAuthTest(t, cfg)
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub": "testadmin",
-		"exp": time.Now().Add(24 * time.Hour).Unix(),
+		"sub":                        "testadmin",
+		"exp":                        time.Now().Add(24 * time.Hour).Unix(),
+		services.SessionBindingClaim: services.SessionBinding(cfg.JWTSecret, testutil.TestUserHash),
 	})
 	tokenString, err := token.SignedString([]byte(cfg.JWTSecret))
 	if err != nil {
@@ -383,5 +382,75 @@ func TestMiddleware_ProxyAuthHeader_UntrustedHeaderOnly(t *testing.T) {
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("Expected 401 for header-only auth from untrusted IP, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMiddleware_SessionEndsWhenCredentialsChange(t *testing.T) {
+	const original = "original-password"
+	tests := []struct {
+		name   string
+		change func(*services.AuthService) error
+	}{
+		{"password", func(a *services.AuthService) error {
+			return a.ChangePassword("testadmin", original, "replacement-password")
+		}},
+		{"username", func(a *services.AuthService) error {
+			return a.ChangeUsername("testadmin", "renamed", original)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bus := events.NewEventBus()
+			defer bus.Close()
+			reg := services.NewRegistry(testutil.SetupTestDB(t), bus, testutil.TestConfig())
+			if _, err := reg.Auth.Bootstrap("testadmin", original); err != nil {
+				t.Fatalf("Bootstrap: %v", err)
+			}
+			token, err := reg.Auth.Login("testadmin", original)
+			if err != nil {
+				t.Fatalf("Login: %v", err)
+			}
+
+			e := echo.New()
+			e.GET("/protected", func(c echo.Context) error { return c.NoContent(http.StatusOK) }, routes.RequireAuth(reg))
+			get := func() int {
+				req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/protected", nil)
+				req.Header.Set("Authorization", "Bearer "+token)
+				rec := httptest.NewRecorder()
+				e.ServeHTTP(rec, req)
+				return rec.Code
+			}
+
+			if got := get(); got != http.StatusOK {
+				t.Fatalf("before change: %d, want 200", got)
+			}
+			if err := tt.change(reg.Auth); err != nil {
+				t.Fatalf("change: %v", err)
+			}
+			if got := get(); got != http.StatusUnauthorized {
+				t.Errorf("after change: %d, want 401", got)
+			}
+		})
+	}
+}
+
+func TestMiddleware_JWTWithoutSessionBinding(t *testing.T) {
+	cfg := testutil.TestConfig()
+	e := setupAuthTest(t, cfg)
+
+	tokenString, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": "testadmin",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	}).SignedString([]byte(cfg.JWTSecret))
+	if err != nil {
+		t.Fatalf("Failed to sign token: %v", err)
+	}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/protected", nil)
+	req.Header.Set("Authorization", "Bearer "+tokenString)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("Expected 401 for a token without a session binding, got %d", rec.Code)
 	}
 }
