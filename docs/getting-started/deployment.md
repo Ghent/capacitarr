@@ -12,7 +12,7 @@
 | `CORS_ORIGINS` | (none) | Comma-separated CORS origins (e.g. `http://localhost:3000`) |
 | `DEBUG` | `false` | Enable debug logging |
 | `AUTH_HEADER` | (none) | Trusted reverse proxy authentication header name |
-| `TRUSTED_PROXIES` | (none) | Comma-separated proxy IPs/CIDRs allowed to send `AUTH_HEADER` |
+| `TRUSTED_PROXIES` | (none) | Comma-separated proxy IPs/CIDRs allowed to send `AUTH_HEADER` and `X-Forwarded-For` (used by the login rate limit) |
 | `PUID` | `1000` | User ID for the container process (Docker only) |
 | `PGID` | `1000` | Group ID for the container process (Docker only) |
 

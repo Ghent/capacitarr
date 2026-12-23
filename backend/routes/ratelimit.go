@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+
+	"capacitarr/internal/config"
 )
 
 // ipRateLimiter is a simple in-memory sliding-window rate limiter keyed by
@@ -112,6 +114,21 @@ func (rl *ipRateLimiter) cleanup() {
 			return
 		}
 	}
+}
+
+// ClientIPExtractor returns the extractor behind c.RealIP(). X-Forwarded-For is
+// honored only when the connection comes from TRUSTED_PROXIES, so users behind
+// a proxy are limited separately and direct clients cannot spoof an address.
+func ClientIPExtractor(cfg *config.Config) echo.IPExtractor {
+	if len(cfg.TrustedProxyNets) == 0 {
+		return echo.ExtractIPDirect()
+	}
+	// Echo trusts loopback, link-local, and private ranges by default.
+	opts := []echo.TrustOption{echo.TrustLoopback(false), echo.TrustLinkLocal(false), echo.TrustPrivateNet(false)}
+	for _, n := range cfg.TrustedProxyNets {
+		opts = append(opts, echo.TrustIPRange(n))
+	}
+	return echo.ExtractIPFromXFFHeader(opts...)
 }
 
 // IPRateLimit returns Echo middleware that rate-limits the wrapped handler.

@@ -400,6 +400,7 @@ func main() {
 
 	// Initialize Echo instance
 	e := echo.New()
+	e.IPExtractor = routes.ClientIPExtractor(cfg)
 
 	// Request ID middleware — generates a unique ID for each request
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
