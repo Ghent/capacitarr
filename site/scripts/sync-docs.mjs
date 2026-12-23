@@ -6,7 +6,7 @@
  *
  * Features:
  * - Auto-discovers all .md files in docs/ (no hardcoded file lists)
- * - Excludes the docs/plans inbox from the published site (not a journal citation)
+ * - Excludes docs/plans from the published site
  * - Syncs root-level project files (SECURITY.md, CONTRIBUTING.md, etc.)
  * - Rewrites relative markdown links to absolute Nuxt Content paths
  * - Injects navigation ordering for sidebar display
@@ -20,7 +20,6 @@ const DOCS_SRC = join(ROOT, '..', 'docs')
 const PROJECT_ROOT = join(ROOT, '..')
 const CONTENT_DOCS = join(ROOT, 'content', 'docs')
 
-// Inbox only — historical journals live in the private archive, not this tree.
 const EXCLUDED_DIRS = new Set(['plans'])
 
 // ── Navigation ordering ────────────────────────────────────────────
