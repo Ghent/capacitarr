@@ -152,30 +152,12 @@ drainLoop:
 		default:
 		}
 
-		// Early-exit: if execution mode changed since this job was enqueued,
-		// cancel all remaining items immediately instead of processing them
-		// one-by-one through the rate limiter. This avoids wasting ~3s per
-		// item on jobs that processJob() would cancel anyway.
-		if job.EnqueuedMode != "" {
-			currentMode := s.resolveCurrentMode(job.DiskGroupID)
-			if currentMode != "" && currentMode != job.EnqueuedMode {
-				// Process this one job (processJob will cancel it via mode-change guard),
-				// then cancel all remaining jobs in bulk without rate limiting.
-				s.processJob(job, &deferredAuditEntries)
-				s.cancelRemaining("mode_change", &deferredAuditEntries)
-				break drainLoop
-			}
-		}
-
-		// Early-exit: if this job is in the cancellation skip-list (user
-		// clicked "clear all" while drain was active), process it without
-		// rate limiting and then fast-drain all remaining items. This avoids
-		// wasting ~3s per item on the rate limiter for 300+ items that will
-		// all be immediately cancelled by processJob().
-		if s.IsCancelled(job.Item.Title, string(job.Item.Type)) {
+		// Jobs that processJob will cancel do not wait for the rate limiter, so
+		// clearing a long queue is quick. Every other job still waits, which
+		// leaves time to cancel it.
+		if s.willCancel(job) {
 			s.processJob(job, &deferredAuditEntries)
-			s.cancelRemaining("clear_all", &deferredAuditEntries)
-			break drainLoop
+			continue
 		}
 
 		if err := s.rateLimiter.Wait(s.stopCtx); err != nil {
@@ -198,26 +180,17 @@ drainLoop:
 	}
 }
 
-// cancelRemaining drains all remaining queued items and processes them
-// without rate limiting. Each item's cancellation is handled by processJob()
-// which checks the cancellation skip-list and mode-change guards.
-// Called by drainAll() when it detects that remaining items should be
-// cancelled immediately instead of trickling through the rate limiter
-// (e.g., user clicked "clear all", or execution mode changed mid-drain).
-func (s *DeletionService) cancelRemaining(reason string, deferredAuditEntries *[]db.AuditLogEntry) {
-	var cancelled int
-	for {
-		job, ok := s.dequeueJob()
-		if !ok {
-			break
-		}
-		s.processJob(job, deferredAuditEntries)
-		cancelled++
+// willCancel reports whether processJob will cancel a job instead of deleting it:
+// the user cancelled it, or its disk group's mode changed since it was queued.
+func (s *DeletionService) willCancel(job deleteJob) bool {
+	if s.IsCancelled(job.Item.Title, string(job.Item.Type)) {
+		return true
 	}
-	if cancelled > 0 {
-		slog.Info("Cancelled remaining queued items",
-			"component", "services", "reason", reason, "cancelled", cancelled)
+	if job.EnqueuedMode == "" {
+		return false
 	}
+	currentMode := s.resolveCurrentMode(job.DiskGroupID)
+	return currentMode != "" && currentMode != job.EnqueuedMode
 }
 
 // processJob handles a single deletion job. When deferredAuditEntries is non-nil,

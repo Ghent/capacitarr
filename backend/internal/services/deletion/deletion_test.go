@@ -3,6 +3,9 @@ package deletion
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -2697,6 +2700,119 @@ func TestDeletionService_WorkerSurvivesPanic(t *testing.T) {
 			}
 			if got := svc.Failed(); got != tt.wantFailed {
 				t.Errorf("Failed() = %d, want %d", got, tt.wantFailed)
+			}
+		})
+	}
+}
+
+// recordingIntegration records the titles it is asked to delete.
+type recordingIntegration struct {
+	mockIntegration
+	mu      sync.Mutex
+	deleted []string
+}
+
+func (r *recordingIntegration) DeleteMediaItem(item integrations.MediaItem, _ integrations.DeleteOptions) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.deleted = append(r.deleted, item.Title)
+	return nil
+}
+
+func (r *recordingIntegration) titles() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.deleted)
+}
+
+// diskGroupModes implements DiskGroupResolver with a mode for each disk group.
+type diskGroupModes map[uint]string
+
+func (m diskGroupModes) GetByID(id uint) (*db.DiskGroup, error) {
+	return &db.DiskGroup{Mode: m[id]}, nil
+}
+
+func (m diskGroupModes) GetDiskGroupIDForIntegration(_ uint) *uint { return nil }
+
+// Cancelling some jobs must not rush the others past the rate limiter, because
+// the pause between deletions is the user's chance to cancel them too.
+func TestDeletionService_Drain_CancelledJobsDoNotRushTheRest(t *testing.T) {
+	kept, changed := uint(1), uint(2)
+	tests := []struct {
+		name   string
+		group  *uint // of the jobs that get cancelled
+		cancel bool
+	}{
+		{"cancelled by the user", &kept, true},
+		{"mode of another disk group changed", &changed, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database := setupTestDB(t)
+			for _, id := range []uint{kept, changed} { // audit entries refer to them
+				if err := database.Create(&db.DiskGroup{ID: id, MountPath: fmt.Sprintf("/mnt/%d", id)}).Error; err != nil {
+					t.Fatalf("create disk group: %v", err)
+				}
+			}
+			svc := newTestDeletionService(newTestBus(t), NewAuditLogService(database))
+			svc.SetDependencies(DeletionDeps{
+				Settings:      &mockSettingsReader{deletionsEnabled: true},
+				Engine:        &mockEngineStatsWriter{},
+				Metrics:       &mockDeletionStatsWriter{},
+				Approval:      &mockApprovalReturner{},
+				Snoozer:       &mockApprovalSnoozer{},
+				DiskGroups:    diskGroupModes{kept: db.ModeAuto, changed: db.ModeDryRun},
+				Clients:       &mockClientResolver{},
+				SunsetCleaner: &mockSunsetQueueCleaner{},
+			})
+			// Only one deletion fits in the test, so any other one skipped the limiter.
+			svc.SetTestPace(rate.NewLimiter(rate.Every(time.Hour), 1), 10*time.Millisecond)
+
+			client := &recordingIntegration{}
+			for i, job := range []struct {
+				title string
+				group *uint
+			}{
+				{"Firefly 1", &kept},
+				{"Serenity 1", tt.group},
+				{"Serenity 2", tt.group},
+				{"Firefly 2", &kept},
+				{"Firefly 3", &kept},
+			} {
+				if err := svc.enqueue(deleteJob{
+					Client: client, Score: float64(10 - i), EnqueuedMode: db.ModeAuto, DiskGroupID: job.group,
+					Item: integrations.MediaItem{Title: job.title, Type: integrations.MediaTypeMovie, SizeBytes: 100},
+				}); err != nil {
+					t.Fatalf("enqueue returned error: %v", err)
+				}
+			}
+			if tt.cancel {
+				svc.CancelDeletion("Serenity 1", "movie")
+				svc.CancelDeletion("Serenity 2", "movie")
+			}
+			svc.Start()
+
+			// One deletion and two cancellations, without waiting for the limiter.
+			deadline := time.Now().Add(testEventTimeout)
+			for svc.Processed() < 3 {
+				if time.Now().After(deadline) {
+					t.Fatalf("processed %d jobs, want 3: cancelled jobs must not wait", svc.Processed())
+				}
+				time.Sleep(time.Millisecond)
+			}
+			time.Sleep(50 * time.Millisecond) // long enough for the rest to be rushed
+			if got := client.titles(); !slices.Equal(got, []string{"Firefly 1"}) {
+				t.Errorf("deleted %v, want only Firefly 1 before the next pause ends", got)
+			}
+
+			svc.Stop()
+			if got := client.titles(); slices.Contains(got, "Firefly 3") {
+				t.Errorf("Stop deleted a job that was still queued: %v", got)
+			}
+			for _, title := range client.titles() {
+				if strings.HasPrefix(title, "Serenity") {
+					t.Errorf("deleted cancelled job %q", title)
+				}
 			}
 		})
 	}
