@@ -18,14 +18,16 @@ const cspNoncePlaceholder = "__CSP_NONCE__"
 //
 // Matched patterns:
 //   - <script type="text/javascript">  (theme/splash loader)
+//   - <script type="importmap">        (Nuxt entry map — the app cannot start without it)
 //   - <script>window.__NUXT__          (Nuxt runtime config)
 //
 // NOT matched (by design):
 //   - <script … src="…">  (external scripts — covered by CSP 'self')
 //   - <script type="application/json"> (non-executable — no script-src)
 var noncePatterns = []*regexp.Regexp{
-	// Pattern 1: <script type="text/javascript"> with flexible whitespace
-	regexp.MustCompile(`(<script\s+type\s*=\s*"text/javascript"\s*)>`),
+	// Pattern 1: <script type="text/javascript"> or <script type="importmap">
+	// with flexible whitespace
+	regexp.MustCompile(`(<script\s+type\s*=\s*"(?:text/javascript|importmap)"\s*)>`),
 	// Pattern 2: <script>window.__NUXT__ (bare inline script)
 	regexp.MustCompile(`(<script\s*)>(window\.__NUXT__)`),
 }
@@ -47,7 +49,7 @@ func injectNoncePlaceholders(html []byte) ([]byte, int) {
 	count := 0
 	result := html
 
-	// Pattern 1: <script type="text/javascript"> → add nonce before closing >
+	// Pattern 1: <script type="text/javascript|importmap"> → add nonce before closing >
 	result = noncePatterns[0].ReplaceAllFunc(result, func(match []byte) []byte {
 		count++
 		groups := noncePatterns[0].FindSubmatch(match)

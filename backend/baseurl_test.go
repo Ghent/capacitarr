@@ -11,6 +11,7 @@ import (
 // It contains all the patterns that rewriteHTML must handle, including
 // inline scripts that require CSP nonce injection.
 const sampleHTML = `<!DOCTYPE html><html><head>` +
+	`<script type="importmap">{"imports":{"#entry":"/_assets/BZLeI64h.js"}}</script>` +
 	`<script type="text/javascript">(function(){var t=localStorage.getItem('capacitarr:theme')})()</script>` +
 	`<link rel="stylesheet" href="/_assets/entry.DeJAGcQG.css" crossorigin>` +
 	`<link rel="modulepreload" as="script" crossorigin href="/_assets/BZLeI64h.js">` +
@@ -28,6 +29,7 @@ func TestRewriteHTML_SubdirectoryPath(t *testing.T) {
 	assertContains(t, result, `href="/capacitarr/_assets/entry.DeJAGcQG.css"`)
 	assertContains(t, result, `href="/capacitarr/_assets/BZLeI64h.js"`)
 	assertContains(t, result, `src="/capacitarr/_assets/BZLeI64h.js"`)
+	assertContains(t, result, `"#entry":"/capacitarr/_assets/BZLeI64h.js"`)
 
 	// Nuxt config should be rewritten (keys are unquoted in minified Nuxt output)
 	assertContains(t, result, `baseURL:"/capacitarr/"`)
@@ -175,12 +177,15 @@ func TestBuildHTMLTemplates_NoncePlaceholdersSurviveRewrite(t *testing.T) {
 	// Verify nonce placeholders are present (injected after rewrite)
 	result := string(tmpl.index)
 	count := strings.Count(result, cspNoncePlaceholder)
-	if count != 2 {
-		t.Errorf("expected 2 nonce placeholders (theme + __NUXT__), got %d", count)
+	if count != 3 {
+		t.Errorf("expected 3 nonce placeholders (import map + theme + __NUXT__), got %d", count)
 	}
 
 	// Verify the theme/splash script has a nonce placeholder
 	assertContains(t, result, `<script type="text/javascript" nonce="__CSP_NONCE__">`)
+
+	// Verify the import map has a nonce placeholder
+	assertContains(t, result, `<script type="importmap" nonce="__CSP_NONCE__">`)
 
 	// Verify the __NUXT__ config script has a nonce placeholder
 	assertContains(t, result, `<script nonce="__CSP_NONCE__">window.__NUXT__`)
