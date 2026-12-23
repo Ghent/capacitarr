@@ -329,7 +329,6 @@ Pinned Docker image versions are **re-evaluated on a regular basis** to pick up 
 | `golangci/golangci-lint` | `v2.11.4` | Go static analysis and linting |
 | `zricethezav/gitleaks` | `v8.30.1` | Secret scanning in git history |
 | `semgrep/semgrep` | `1.155.0` | Multi-language SAST scanning |
-| `orhunp/git-cliff` | `2.12.0` | Changelog generation from commits |
 | `goreleaser/goreleaser-action@v6` | `version: v2.14.1` | Cross-compiled release binary builds (consumed via GitHub Action, not Docker image) |
 | `google/go-containerregistry` (crane) | `v0.21.3` | Docker image mirroring (GHCR → Docker Hub) |
 | `ghcr.io/zaproxy/zaproxy` | `stable` | OWASP ZAP DAST scanning (see note below) |
