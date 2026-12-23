@@ -21,7 +21,7 @@ From the repo root, `make ci` runs the same lint/test/security images as GitHub 
 
 `NUXT_PUBLIC_API_BASE_URL` is the backend origin the browser talks to. Leave it empty when the UI is served from the same host as the API (the Docker image). Set it for split local development, e.g. `http://localhost:8080`.
 
-Subdirectory deploys use `NUXT_APP_BASE_URL`. Auth cookies must go through `useAuthCookie()` so the path matches that base URL.
+Published Docker installs set `BASE_URL` only. The backend rewrites the built HTML at startup so asset paths, `app.baseURL`, and the API base URL follow that prefix. Auth cookies go through `useAuthCookie()`, and the locale cookie goes through `useLocaleCookie()`, so both use the same path.
 
 ## Generated types
 

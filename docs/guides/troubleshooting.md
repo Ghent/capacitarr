@@ -202,6 +202,25 @@ docker logs capacitarr | grep -i "engine\|poller"
 2. The client automatically reconnects with exponential backoff — if the banner disappears on its own, the issue was transient
 3. See the [SSE proxy configuration](../getting-started/deployment.md#sse-server-sent-events-proxy-configuration) section in the deployment guide
 
+## Container Unhealthy With BASE_URL
+
+### Symptoms
+
+- `docker ps` shows the Capacitarr container as `unhealthy`
+- The UI still loads at the subdirectory URL
+- Healthcheck logs show `404` for `/api/v1/health`
+
+### Common Causes
+
+- **Healthcheck path ignores `BASE_URL`:** When `BASE_URL=/capacitarr/`, the app serves health at `/capacitarr/api/v1/health`. A probe of `/api/v1/health` fails.
+- **Custom Compose healthcheck:** Overriding the image healthcheck with a hardcoded unprefixed URL bypasses `/app/healthcheck.sh`.
+
+### Resolution
+
+1. Use the image healthcheck, or set Compose to `test: ["CMD", "/app/healthcheck.sh"]`
+2. Confirm `BASE_URL` is set on the container, not only in a reverse proxy
+3. Probe the prefixed path from inside the container, for example `wget -qO- http://localhost:2187/capacitarr/api/v1/health`
+
 ## Debug Logging
 
 To enable verbose logging for diagnosis:

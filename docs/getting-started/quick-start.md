@@ -26,7 +26,7 @@ services:
     volumes:
       - capacitarr-config:/config
     healthcheck:
-      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:2187/api/v1/health"]
+      test: ["CMD", "/app/healthcheck.sh"]
       interval: 30s
       timeout: 5s
       start_period: 15s

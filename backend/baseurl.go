@@ -104,6 +104,7 @@ func readFSFile(fsys fs.FS, name string) ([]byte, error) {
 //  2. Nuxt app.baseURL: "baseURL":"/" → "baseURL":"{baseURL}"
 //  3. Nuxt buildAssetsDir: "buildAssetsDir":"/_assets/" → "buildAssetsDir":"{baseURL}_assets/"
 //  4. Nuxt apiBaseUrl: "apiBaseUrl":"..." → "apiBaseUrl":"{baseURL without trailing slash}"
+//  5. Favicon href: "/favicon.svg" or "favicon.svg" → "{baseURL}favicon.svg"
 //
 // The baseURL parameter must start and end with "/" (e.g. "/capacitarr/").
 func rewriteHTML(html []byte, baseURL string) []byte {
@@ -148,6 +149,13 @@ func rewriteHTML(html []byte, baseURL string) []byte {
 	//    This ensures useApi() and useEventStream() construct correct API paths.
 	result = apiBaseURLPattern.ReplaceAll(result,
 		[]byte(fmt.Sprintf(`apiBaseUrl:"%s"`, apiBase)))
+
+	// 5. Point the icon at the subdirectory. A relative href such as
+	//    "favicon.svg" resolves against the current path, so /capacitarr/login/
+	//    would request /capacitarr/login/favicon.svg.
+	iconHref := []byte(fmt.Sprintf(`href="%sfavicon.svg"`, baseURL))
+	result = bytes.ReplaceAll(result, []byte(`href="/favicon.svg"`), iconHref)
+	result = bytes.ReplaceAll(result, []byte(`href="favicon.svg"`), iconHref)
 
 	return result
 }
