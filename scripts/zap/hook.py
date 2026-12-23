@@ -7,7 +7,11 @@ through ZAP, which then uses those requests as the starting point for its attack
 """
 
 import json
+import random
 import re
+import socket
+import socketserver
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -16,20 +20,56 @@ from datetime import datetime, timedelta, timezone
 
 import yaml
 
-BASE = "http://localhost:2187/api/v1"
+APP = ("127.0.0.1", 2187)
+RELAY = ("127.0.0.1", 2188)
+BASE = "http://localhost:2188/api/v1"
 RADARR = "http://radarr:7878"
 SPEC = "/scan-spec/openapi.yaml"
 USER, PASSWORD = "zapadmin", "zap-scan-throwaway"
 
-# Operations with no input to attack that would wipe the seeded data mid-scan.
+# Operations with no input to attack that would wipe the seeded data or end the
+# session mid-scan.
 NOT_ATTACKED = [
+    ("POST", "/auth/logout"),
     ("DELETE", "/data/reset"),
     ("POST", "/approval-queue/clear"),
     ("POST", "/deletion-queue/clear"),
     ("POST", "/sunset-queue/clear"),
 ]
-# A stream never completes, so ZAP would wait for its timeout on every request.
-NOT_IMPORTED = ["/events"]
+# ZAP sends each imported operation once. A stream never completes, so ZAP would
+# wait for its timeout, and a logout would end the session that the scan uses.
+NOT_IMPORTED = ["/events", "/auth/logout"]
+
+
+class Relay(socketserver.BaseRequestHandler):
+    """Passes a connection on to the app from a random loopback address.
+
+    The app limits some requests per client address. Without this, the scan would
+    use up those limits and the endpoints behind them would not be tested.
+    """
+
+    def handle(self):
+        source = f"127.{random.randint(1, 254)}.{random.randint(0, 255)}.{random.randint(1, 254)}"
+        with socket.create_connection(APP, source_address=(source, 0)) as app:
+            back = threading.Thread(target=self.copy, args=(app, self.request), daemon=True)
+            back.start()
+            self.copy(self.request, app)
+            back.join()
+
+    @staticmethod
+    def copy(src, dst):
+        try:
+            while data := src.recv(65536):
+                dst.sendall(data)
+            dst.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass  # either side may drop the connection
+
+
+class RelayServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+    request_queue_size = 128
 
 
 class Client:
@@ -98,6 +138,11 @@ def seed(api):
     for queue in ("approval-queue", "deletion-queue", "sunset-queue"):
         api.ok("POST", f"/{queue}/clear")
 
+    api.ok("POST", "/auth/logout")
+    if api.send("GET", "/auth/apikey")[0] != 401:
+        raise RuntimeError("a token still works after logout")
+    api.login(USER, PASSWORD)
+
     # Credential changes end every session. The password change must come last: it
     # makes ZAP's variations of both requests carry an old password, so they are
     # rejected. Otherwise one would succeed and log the rest of the scan out.
@@ -126,6 +171,7 @@ def seed(api):
     api.ok("PATCH", "/preferences/advanced", {
         "logLevel": "info", "pollIntervalSeconds": 3600, "deletionQueueDelaySeconds": 300,
         "auditLogRetentionDays": 30, "checkForUpdates": False, "backupRetentionDays": 7,
+        "sessionLifetimeDays": 1,
     })
     prefs = api.ok("GET", "/preferences")[0]
     api.ok("PUT", "/preferences", {k: v for k, v in prefs.items() if k not in ("updatedAt", "logLevelOverridden")})
@@ -200,6 +246,7 @@ def seed(api):
 
 
 def zap_started(zap, target):
+    threading.Thread(target=RelayServer(RELAY, Relay).serve_forever, daemon=True).start()
     with open(SPEC) as f:
         spec = yaml.safe_load(f)
     check_auth_required(spec)
@@ -220,6 +267,7 @@ def zap_started(zap, target):
         if "get" in item and "{" not in path and path not in NOT_IMPORTED:
             api.send("GET", path)
 
+    spec["servers"] = [{"url": BASE}]
     for path in NOT_IMPORTED:
         del spec["paths"][path]
     with open("/zap/wrk/openapi.yaml", "w") as f:

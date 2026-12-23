@@ -45,7 +45,7 @@ func GenerateTestCSPNonce() string {
 // SilenceLogs suppresses all slog and standard log output for the duration
 // of the current test. This prevents config.Load(), db.Init(), and Goose
 // migration log messages from polluting test output with spurious warnings
-// (e.g., "No JWT_SECRET set", "AUTH_HEADER is set", "UNIQUE constraint failed").
+// (e.g., "No JWT_SECRET set", "UNIQUE constraint failed").
 // These messages are expected during tests but confuse users reading test output.
 func SilenceLogs(t *testing.T) {
 	t.Helper()
@@ -147,7 +147,6 @@ func TestConfig() *config.Config {
 		JWTSecret:     TestJWTSecret,
 		CORSOrigins:   []string{"*"},
 		SecureCookies: false,
-		AuthHeader:    "",
 	}
 }
 
@@ -171,6 +170,7 @@ func SetupTestServerWithRegistry(t *testing.T, database *gorm.DB) (*echo.Echo, *
 	if err := database.Where(db.AuthConfig{Username: TestUsername}).FirstOrCreate(&user).Error; err != nil {
 		t.Fatalf("Failed to seed test user: %v", err)
 	}
+	SeedTestSession(t, database)
 
 	return newTestServer(t, database)
 }
@@ -261,15 +261,28 @@ func newTestServer(t *testing.T, database *gorm.DB) (*echo.Echo, *services.Regis
 	return e, reg
 }
 
+// TestSessionID is the session that GenerateTestJWT tokens belong to.
+const TestSessionID = "test-session"
+
+// SeedTestSession stores the session behind GenerateTestJWT tokens.
+func SeedTestSession(t *testing.T, database *gorm.DB) {
+	t.Helper()
+	session := db.AuthSession{ID: TestSessionID, CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(24 * time.Hour)}
+	if err := database.Save(&session).Error; err != nil {
+		t.Fatalf("Failed to seed test session: %v", err)
+	}
+}
+
 // GenerateTestJWT creates a valid JWT token string signed with TestJWTSecret
-// and the given subject (username). It is bound to TestUserHash. The token expires in 24 hours.
+// and the given subject (username). It belongs to the session
+// stored by SeedTestSession. The token expires in 24 hours.
 func GenerateTestJWT(t *testing.T, username string) string {
 	t.Helper()
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub":                        username,
-		"exp":                        time.Now().Add(24 * time.Hour).Unix(),
-		services.SessionBindingClaim: services.SessionBinding(TestJWTSecret, TestUserHash),
+		"sub": username,
+		"exp": time.Now().Add(24 * time.Hour).Unix(),
+		"jti": TestSessionID,
 	})
 
 	tokenString, err := token.SignedString([]byte(TestJWTSecret)) // nosemgrep: go.jwt-go.security.jwt.hardcoded-jwt-key — test-only constant, not a production secret

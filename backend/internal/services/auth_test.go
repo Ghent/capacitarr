@@ -35,7 +35,7 @@ func TestAuthService_Login_Success(t *testing.T) {
 	ch := bus.Subscribe()
 	defer bus.Unsubscribe(ch)
 
-	token, err := svc.Login("admin", "password123")
+	token, _, err := svc.Login("admin", "password123")
 	if err != nil {
 		t.Fatalf("Login returned error: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestAuthService_Login_WrongPassword(t *testing.T) {
 	hash, _ := bcrypt.GenerateFromPassword([]byte("correct"), bcrypt.MinCost)
 	database.Create(&db.AuthConfig{Username: "admin", Password: string(hash)})
 
-	_, err := svc.Login("admin", "wrong")
+	_, _, err := svc.Login("admin", "wrong")
 	if err == nil {
 		t.Fatal("expected error for wrong password")
 	}
@@ -75,7 +75,7 @@ func TestAuthService_Login_UserNotFound(t *testing.T) {
 	cfg := testConfig()
 	svc := NewAuthService(database, bus, cfg)
 
-	_, err := svc.Login("ghost", "password")
+	_, _, err := svc.Login("ghost", "password")
 	if err == nil {
 		t.Fatal("expected error for non-existent user")
 	}
@@ -87,24 +87,24 @@ func TestAuthService_ChangePassword(t *testing.T) {
 	cfg := testConfig()
 	svc := NewAuthService(database, bus, cfg)
 
-	hash, _ := bcrypt.GenerateFromPassword([]byte("oldpass"), bcrypt.MinCost)
+	hash, _ := bcrypt.GenerateFromPassword([]byte("old-password"), bcrypt.MinCost)
 	database.Create(&db.AuthConfig{Username: "admin", Password: string(hash)})
 
 	ch := bus.Subscribe()
 	defer bus.Unsubscribe(ch)
 
-	if err := svc.ChangePassword("admin", "oldpass", "newpass"); err != nil {
+	if err := svc.ChangePassword("admin", "old-password", "new-password"); err != nil {
 		t.Fatalf("ChangePassword returned error: %v", err)
 	}
 
 	// Verify new password works
-	_, err := svc.Login("admin", "newpass")
+	_, _, err := svc.Login("admin", "new-password")
 	if err != nil {
 		t.Errorf("Login with new password failed: %v", err)
 	}
 
 	// Old password should fail
-	_, err = svc.Login("admin", "oldpass")
+	_, _, err = svc.Login("admin", "old-password")
 	if err == nil {
 		t.Error("expected login with old password to fail")
 	}
@@ -152,13 +152,13 @@ func TestAuthService_ChangeUsername(t *testing.T) {
 	}
 
 	// Verify new username works for login
-	_, err := svc.Login("newadmin", "password")
+	_, _, err := svc.Login("newadmin", "password")
 	if err != nil {
 		t.Errorf("Login with new username failed: %v", err)
 	}
 
 	// Old username should fail
-	_, err = svc.Login("admin", "password")
+	_, _, err = svc.Login("admin", "password")
 	if err == nil {
 		t.Error("expected login with old username to fail")
 	}
@@ -358,47 +358,6 @@ func TestAuthService_ValidateAPIKey(t *testing.T) {
 	_, err = svc.ValidateAPIKey("invalid-key")
 	if err == nil {
 		t.Error("expected error for invalid key")
-	}
-}
-
-func TestAuthService_Login_RejectsProxyPlaceholderPassword(t *testing.T) {
-	database := setupTestDB(t)
-	svc := NewAuthService(database, newTestBus(t), testConfig())
-
-	if err := svc.EnsureProxyUser("proxyuser"); err != nil {
-		t.Fatalf("EnsureProxyUser error: %v", err)
-	}
-
-	// Literal on purpose: accounts created by earlier versions store this hash.
-	if token, err := svc.Login("proxyuser", "proxy-auth-placeholder"); err == nil || token != "" {
-		t.Fatal("proxy-created user must not be able to log in with the placeholder password")
-	}
-}
-
-func TestAuthService_EnsureProxyUser(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	cfg := testConfig()
-	svc := NewAuthService(database, bus, cfg)
-
-	err := svc.EnsureProxyUser("proxyuser")
-	if err != nil {
-		t.Fatalf("EnsureProxyUser error: %v", err)
-	}
-
-	// Should now exist
-	user, err := svc.GetByUsername("proxyuser")
-	if err != nil {
-		t.Fatalf("GetByUsername error after EnsureProxyUser: %v", err)
-	}
-	if user.Username != "proxyuser" {
-		t.Errorf("expected 'proxyuser', got %q", user.Username)
-	}
-
-	// Calling again should be idempotent
-	err = svc.EnsureProxyUser("proxyuser")
-	if err != nil {
-		t.Fatalf("Second EnsureProxyUser error: %v", err)
 	}
 }
 

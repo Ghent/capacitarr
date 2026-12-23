@@ -17,11 +17,8 @@ Capacitarr is configured entirely through environment variables. All variables a
 |----------|---------|----------|-------------|
 | `JWT_SECRET` | *(auto-generated)* | Recommended | Secret key for signing JWT authentication tokens. If not set, a random secret is generated at startup — sessions will not persist across container restarts. Set this for stable sessions. |
 | `SECURE_COOKIES` | `false` | No | Set to `true` when serving Capacitarr over HTTPS. Marks authentication cookies with the `Secure` flag so they are only sent over encrypted connections. |
-| `AUTH_HEADER` | *(none)* | No | Trusted reverse proxy authentication header name. When set, Capacitarr trusts this header **only from addresses listed in `TRUSTED_PROXIES`**. Common values: `Remote-User` (Authelia), `X-authentik-username` (Authentik), `X-WEBAUTH-USER` (Organizr). |
-| `TRUSTED_PROXIES` | *(none)* | Recommended behind a reverse proxy; required when `AUTH_HEADER` is set | Comma-separated IP addresses or CIDRs of reverse proxies allowed to send `AUTH_HEADER` and `X-Forwarded-For`. The login rate limit uses `X-Forwarded-For` to tell clients apart; without this setting, everyone behind the proxy shares one limit. List only the proxy itself, because any listed address can choose the client IP it reports. Bare IPv4 addresses are treated as `/32`. If empty, the proxy header is ignored (JWT and API key auth still work). Example: `127.0.0.1,10.0.0.0/8`. |
 
-!!! warning "AUTH_HEADER Security"
-    Set `TRUSTED_PROXIES` to your reverse proxy's address and bind Capacitarr so clients cannot reach it except through that proxy (for example `127.0.0.1:2187:2187` in Compose). A request that only spoofs `AUTH_HEADER` from an untrusted IP is rejected.
+Capacitarr has one account, which you create at your first login. Signing in starts a session that lasts 1 day, or 7, 30, or 90 days if you change it under **Settings** → **Security**. A change applies from your next sign-in. Without `JWT_SECRET`, a restart always signs you out. Logging out ends the session, and changing your username or password ends all of them. If you forget your password, see [Forgotten Password](../guides/troubleshooting.md#forgotten-password).
 
 ## CORS
 
@@ -84,26 +81,6 @@ environment:
 Only `BASE_URL` is needed. The frontend HTML is rewritten at startup to use the correct asset paths, API base URL, Vue Router base path, and icon href. Auth and locale cookies are scoped to `BASE_URL`. The container healthcheck reads `BASE_URL` and probes `http://localhost:2187${BASE_URL}api/v1/health`.
 
 See the [Deployment Guide](deployment.md) for full reverse proxy configuration examples. Healthchecks must use the prefixed path; probing `/api/v1/health` fails when `BASE_URL` is not `/`.
-
-## Example: Proxy Authentication
-
-When using Authelia, Authentik, or Organizr for authentication:
-
-```yaml
-environment:
-  - AUTH_HEADER=Remote-User
-  - TRUSTED_PROXIES=127.0.0.1
-  - JWT_SECRET=change-me-to-a-random-string
-```
-
-When using proxy authentication, publish the HTTP port only on localhost so untrusted clients cannot reach Capacitarr directly:
-
-```yaml
-ports:
-  - "127.0.0.1:2187:2187"
-```
-
-See the [Deployment Guide](deployment.md#proxy-authentication-authelia--authentik--organizr) for details on proxy authentication setup.
 
 ## Data & Backup
 
@@ -242,6 +219,7 @@ See the [Sunset Mode Guide](../guides/sunset-mode.md) for full documentation.
 | `logLevel` | `info` | Log level: `debug`, `info`, `warn`, `error` |
 | `auditLogRetentionDays` | `30` | Days to keep audit log entries (0 = indefinite) |
 | `backupRetentionDays` | `7` | Days to keep automatic database backups (3, 7, 14, 30) |
+| `sessionLifetimeDays` | `1` | Days until you have to sign in again (1, 7, 30, 90) |
 | `checkForUpdates` | `true` | Enable outbound update check to GitHub (cached 6 hours) |
 
 ### Disk Group Grace Period

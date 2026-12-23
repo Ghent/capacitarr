@@ -1,60 +1,9 @@
 package routes
 
 import (
-	"context"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
-
-	"github.com/labstack/echo/v4"
-
-	"capacitarr/internal/config"
 )
-
-func TestIPRateLimit_BehindProxy(t *testing.T) {
-	const proxy, direct = "10.0.0.1:1234", "10.0.0.2:1234"
-	tests := []struct {
-		name        string
-		trusted     string
-		remote      string
-		first       string // X-Forwarded-For of the request that uses up the limit
-		second      string
-		wantSecond  int
-		description string
-	}{
-		{"separate clients", "10.0.0.1", proxy, "192.0.2.1", "192.0.2.2", http.StatusOK, "clients behind a trusted proxy must not share a limit"},
-		{"same client", "10.0.0.1", proxy, "192.0.2.1", "192.0.2.1", http.StatusTooManyRequests, "one client must still be limited"},
-		{"spoofed prefix", "10.0.0.1", proxy, "1.1.1.1, 192.0.2.1", "2.2.2.2, 192.0.2.1", http.StatusTooManyRequests, "client-supplied entries must be ignored"},
-		{"untrusted source", "10.0.0.1", direct, "192.0.2.1", "192.0.2.2", http.StatusTooManyRequests, "direct clients must not spoof the header"},
-		{"no proxies configured", "", proxy, "192.0.2.1", "192.0.2.2", http.StatusTooManyRequests, "header must be ignored by default"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, nets := config.ParseTrustedProxies(tt.trusted)
-			e := echo.New()
-			e.IPExtractor = ClientIPExtractor(&config.Config{TrustedProxyNets: nets})
-			rl := newIPRateLimiter(1, time.Minute)
-			defer rl.Stop()
-			e.POST("/login", func(c echo.Context) error { return c.NoContent(http.StatusOK) }, IPRateLimit(rl))
-
-			send := func(xff string) int {
-				req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login", nil)
-				req.RemoteAddr = tt.remote
-				req.Header.Set(echo.HeaderXForwardedFor, xff)
-				rec := httptest.NewRecorder()
-				e.ServeHTTP(rec, req)
-				return rec.Code
-			}
-			if got := send(tt.first); got != http.StatusOK {
-				t.Fatalf("first request = %d, want 200", got)
-			}
-			if got := send(tt.second); got != tt.wantSecond {
-				t.Errorf("second request = %d, want %d: %s", got, tt.wantSecond, tt.description)
-			}
-		})
-	}
-}
 
 func TestRateLimiterAllowsUnderLimit(t *testing.T) {
 	rl := &ipRateLimiter{

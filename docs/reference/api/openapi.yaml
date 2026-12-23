@@ -189,7 +189,8 @@ paths:
       tags: [Auth]
       summary: Log out
       description: |
-        Clears the HttpOnly `jwt` cookie and the `authenticated` indicator cookie.
+        Ends the current session, so its token stops working, and clears the
+        HttpOnly `jwt` cookie and the `authenticated` indicator cookie.
         Public so an expired JWT can still invalidate cookies. No request body.
       security: []
       responses:
@@ -204,6 +205,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MessageResponse"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
 
   /auth/password:
     put:
@@ -2497,6 +2500,9 @@ paths:
                 auditLogRetentionDays:
                   type: integer
                   minimum: 1
+                sessionLifetimeDays:
+                  type: integer
+                  enum: [1, 7, 30, 90]
       responses:
         "200":
           description: Updated preferences
@@ -2504,6 +2510,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PreferenceSet"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -3094,6 +3102,10 @@ components:
           type: integer
         diskGroupGracePeriodDays:
           type: integer
+        sessionLifetimeDays:
+          type: integer
+          enum: [1, 7, 30, 90]
+          description: How long a sign-in lasts. Applies from the next sign-in.
         logLevelOverridden:
           type: boolean
           description: True when DEBUG=true pins log level to debug
@@ -3121,6 +3133,7 @@ components:
         - savedLabel
         - backupRetentionDays
         - diskGroupGracePeriodDays
+        - sessionLifetimeDays
         - logLevelOverridden
         - updatedAt
 

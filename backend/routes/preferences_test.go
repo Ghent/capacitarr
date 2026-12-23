@@ -3,6 +3,7 @@ package routes_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -195,5 +196,37 @@ func TestGetPreferences_Unauthenticated(t *testing.T) {
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("Expected 401, got %d", rec.Code)
+	}
+}
+
+func TestPreferences_SessionLifetime(t *testing.T) {
+	const put = `{"defaultDiskGroupMode":"dry-run","logLevel":"info"%s}`
+	tests := []struct {
+		name, method, path, body string
+		status, want             int
+	}{
+		{"patch", http.MethodPatch, "/api/preferences/advanced", `{"sessionLifetimeDays":30}`, http.StatusOK, 30},
+		{"patch invalid", http.MethodPatch, "/api/preferences/advanced", `{"sessionLifetimeDays":0}`, http.StatusBadRequest, 1},
+		{"put", http.MethodPut, "/api/preferences", fmt.Sprintf(put, `,"sessionLifetimeDays":7`), http.StatusOK, 7},
+		{"put invalid", http.MethodPut, "/api/preferences", fmt.Sprintf(put, `,"sessionLifetimeDays":9999`), http.StatusBadRequest, 1},
+		{"put omitted", http.MethodPut, "/api/preferences", fmt.Sprintf(put, ""), http.StatusOK, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database := testutil.SetupTestDB(t)
+			e := testutil.SetupTestServer(t, database)
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, testutil.AuthenticatedRequest(t, tt.method, tt.path, strings.NewReader(tt.body)))
+			if rec.Code != tt.status {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tt.status, rec.Body.String())
+			}
+			pref := db.PreferenceSet{ID: 1}
+			if err := database.FirstOrCreate(&pref).Error; err != nil {
+				t.Fatalf("preferences: %v", err)
+			}
+			if pref.SessionLifetimeDays != tt.want {
+				t.Errorf("stored = %d, want %d", pref.SessionLifetimeDays, tt.want)
+			}
+		})
 	}
 }

@@ -54,6 +54,7 @@ func NewSchemaService(database *gorm.DB) *SchemaService {
 // this list stays in sync with the actual database tables.
 var allModels = []any{
 	&db.AuthConfig{},
+	&db.AuthSession{},
 	&db.DiskGroup{},
 	&db.IntegrationConfig{},
 	&db.DiskGroupIntegration{},

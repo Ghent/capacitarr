@@ -11,8 +11,6 @@
 | `SECURE_COOKIES` | `false` | Set to `true` when serving over HTTPS |
 | `CORS_ORIGINS` | (none) | Comma-separated CORS origins (e.g. `http://localhost:3000`) |
 | `DEBUG` | `false` | Enable debug logging |
-| `AUTH_HEADER` | (none) | Trusted reverse proxy authentication header name |
-| `TRUSTED_PROXIES` | (none) | Comma-separated proxy IPs/CIDRs allowed to send `AUTH_HEADER` and `X-Forwarded-For` (used by the login rate limit) |
 | `PUID` | `1000` | User ID for the container process (Docker only) |
 | `PGID` | `1000` | Group ID for the container process (Docker only) |
 
@@ -175,37 +173,21 @@ If you use Cloudflare in front of your reverse proxy, note that Cloudflare's fre
 
 ---
 
-## Proxy Authentication (Authelia / Authentik / Organizr)
+## Authentication Proxies (Authelia / Authentik / Organizr)
 
-If you run an authentication proxy (Authelia, Authentik, Organizr, etc.) in front of Capacitarr, you can configure it to trust the proxy's authentication header instead of requiring users to log in again.
+You can put an authentication proxy in front of Capacitarr. You then sign in twice: once to the proxy, and once to Capacitarr with its own username and password.
 
-Set `AUTH_HEADER` to the name of the header your auth proxy sets:
+If other apps use Capacitarr's API through the proxy, they cannot complete the proxy's login. Let `/api/v1/` through without it. Capacitarr still requires a session or an API key there.
 
-| Auth Proxy | Typical Header |
-|-----------|---------------|
-| Authelia | `Remote-User` |
-| Authentik | `X-authentik-username` |
-| Organizr | `X-WEBAUTH-USER` |
+The login rate limit counts attempts per connecting address, so everyone behind the same proxy shares one limit of 10 attempts per 15 minutes.
 
-```yaml
-services:
-  capacitarr:
-    image: ghcr.io/ghent/capacitarr:stable
-    ports:
-      - "127.0.0.1:2187:2187"
-    environment:
-      - AUTH_HEADER=Remote-User
-      - TRUSTED_PROXIES=127.0.0.1
-      - JWT_SECRET=your-secret-here
-```
+### Upgrading from `AUTH_HEADER`
 
-**How it works:**
-1. When `AUTH_HEADER` is set, the header is trusted only if `RemoteAddr` is in `TRUSTED_PROXIES`
-2. If the user doesn't exist in the database, Capacitarr auto-creates a user record (trusted proxy only)
-3. A spoofed header from an untrusted address is ignored; JWT and API key auth still work
-4. Header-only requests from an untrusted address (or with empty `TRUSTED_PROXIES`) receive 401
+Version 3.5.0 removed `AUTH_HEADER`, which signed you in from a header sent by the proxy. Capacitarr ignores the variable and logs a warning if it is still set.
 
-> **⚠️ Security:** `AUTH_HEADER` without `TRUSTED_PROXIES` does not authenticate anyone. Bind Capacitarr to localhost (`127.0.0.1:2187:2187`) so only the reverse proxy can connect.
+Capacitarr has one account. Earlier versions also created one for each name that the proxy sent. The upgrade keeps your own account and removes those, along with any API keys generated while the proxy had signed you in. Generate a new key under **Settings** → **Security** if an app stops connecting.
+
+If you never chose a username and password, the account that the proxy created stays, but it has no password. [Set one](../guides/troubleshooting.md#forgotten-password) after the upgrade.
 
 ---
 

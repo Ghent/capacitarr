@@ -47,9 +47,11 @@ Capacitarr is designed as a **self-hosted, single-instance** application for hom
 ### Authentication
 
 - **Password authentication:** bcrypt-hashed passwords (cost factor 12)
-- **JWT sessions:** HMAC-SHA256 signed tokens with 24-hour expiry. Changing the password or username ends all existing sessions. Set `JWT_SECRET` for persistent sessions across restarts
+- **Sessions:** HMAC-SHA256 signed JWTs that expire after 1 day by default (configurable to 7, 30, or 90), accepted only while a matching session is stored in the database. Logging out ends the session. Changing the password or username ends all of them. Set `JWT_SECRET` to keep sessions across restarts
 - **API keys:** SHA-256 hashed before storage; plaintext shown once on generation and never stored
-- **Reverse proxy auth:** Optional trusted header authentication (`AUTH_HEADER`) for SSO integration (Authelia, Authentik, Organizr)
+- **Single account:** there is one owner. Accounts that the `AUTH_HEADER` feature of earlier versions created are removed, or cannot sign in until the owner sets a password
+- **Password reset:** `capacitarr reset-password` runs in the container and needs an interactive terminal, so only someone with access to the server can use it. The password is never an argument, displayed, or logged
+- **Login rate limit:** 10 attempts per connecting address per 15 minutes. `X-Forwarded-For` is ignored
 
 ### Data Protection
 
@@ -135,10 +137,6 @@ Semgrep scans all Go and Vue/TypeScript source files (every file tracked by git 
 | File | Line | Linter Rule | Rationale |
 |------|------|-------------|-----------|
 | `backend/internal/cache/cache_test.go` | 185 | errcheck | Deliberate: testing concurrent cache access, return value intentionally ignored |
-| `backend/internal/config/config.go` | 87 | gosec G706 | Logging trusted env var header name (`AUTH_HEADER`), not user input |
-| `backend/internal/config/config.go` | 89 | gosec G706 | Security warning logs trusted env var header name, not user input |
-| `backend/internal/config/config.go` | 91 | gosec G706 | Security warning logs trusted env var header name and `TRUSTED_PROXIES` list, not user input |
-| `backend/internal/config/config.go` | 122 | gosec G706 | Invalid `TRUSTED_PROXIES` entry is from a trusted env var, not user input |
 | `backend/internal/db/db.go` | 182 | gosec G201 | `fmt.Sprintf("PRAGMA table_info(%s)", table)` — table name is a hardcoded string from within the function, never user input |
 | `backend/internal/engine/score_test.go` | 29 | unparam | `value` is always 10 in tests but the parameter documents intent for the helper function |
 | `backend/internal/events/sse_broadcaster.go` | 262 | errcheck | `json.Marshal` of a `string` value cannot fail |
@@ -153,7 +151,6 @@ Semgrep scans all Go and Vue/TypeScript source files (every file tracked by git 
 | `backend/internal/integrations/sonarr.go` | 164 | exhaustive | Sonarr integration only handles `show` and `season` types |
 | `backend/internal/integrations/sonarr.go` | 212 | gosec G704 | URL is from admin-configured integration settings, not user-tainted |
 | `backend/internal/notifications/httpclient.go` | 52 | gosec | URL is from admin-configured webhook notification settings |
-| `backend/internal/services/auth.go` | 213 | gosec G706 | Username is from a trusted reverse proxy header, not user-supplied |
 | `backend/internal/services/notification_dispatch_test.go` | 327 | dupl | Test structure intentionally similar to related dispatch tests |
 | `backend/internal/services/notification_dispatch_test.go` | 348 | dupl | Test structure intentionally similar to related dispatch tests |
 | `backend/internal/services/poster_overlay.go` | 419 | gosec G107 | URL is from *arr metadata (PosterURL → TMDb CDN), not user input |
@@ -347,6 +344,5 @@ Pinned Docker image versions are **re-evaluated on a regular basis** to pick up 
 
 ### Important Caveats
 
-- **`AUTH_HEADER` trust model:** When enabled, Capacitarr trusts the configured header only from addresses in `TRUSTED_PROXIES`. Empty `TRUSTED_PROXIES` ignores the header (fail closed). Bind the listen port to localhost when using proxy auth so clients cannot reach the app except through the proxy
-- **Single-user design:** Capacitarr does not implement role-based access control. All authenticated users have full access
+- **Single-user design:** Capacitarr does not implement role-based access control. Anyone who signs in has full access
 - **Local network assumption:** The security model assumes the application runs on a trusted local network or behind a reverse proxy

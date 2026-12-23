@@ -191,6 +191,10 @@ var (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == resetPasswordCommand {
+		os.Exit(runResetPassword(os.Stdout))
+	}
+
 	cfg := config.Load()
 	logger.Init(cfg.Debug)
 
@@ -208,16 +212,6 @@ func main() {
 	if len(cfg.CORSOrigins) > 0 {
 		slog.Info("CORS origins configured", "component", "main", "origins", cfg.CORSOrigins)
 	}
-	if cfg.AuthHeader != "" {
-		if len(cfg.TrustedProxyNets) == 0 {
-			slog.Warn("Reverse proxy auth header enabled but TRUSTED_PROXIES is empty — header authentication is ignored",
-				"component", "main", "header", cfg.AuthHeader)
-		} else {
-			slog.Info("Reverse proxy auth header enabled",
-				"component", "main", "header", cfg.AuthHeader, "trustedProxies", cfg.TrustedProxies)
-		}
-	}
-
 	// ─── Pre-init: detect and handle 1.x legacy database ───────────────────
 	// The 2.0 baseline migration (Goose version 1) collides with the 1.x version
 	// numbering — Goose would skip it on a 1.x database, leaving the schema
@@ -354,6 +348,11 @@ func main() {
 			"component", "main", "error", err)
 	}
 
+	// Runs after the backup, because it can remove accounts.
+	if err := reg.Auth.EnsureOwner(); err != nil {
+		slog.Error("Failed to set up the owner account", "component", "main", "operation", "ensure_owner", "error", err)
+	}
+
 	// ─── Restore persisted caches ─────────────────────────────────────────
 	// Load the media cache from the database so the dashboard and analytics
 	// have data immediately without waiting for the first engine run.
@@ -400,7 +399,9 @@ func main() {
 
 	// Initialize Echo instance
 	e := echo.New()
-	e.IPExtractor = routes.ClientIPExtractor(cfg)
+	// Rate limits use the connection's address. Echo would otherwise believe any
+	// X-Forwarded-For, which lets a client reset its limit at will.
+	e.IPExtractor = echo.ExtractIPDirect()
 
 	// Request ID middleware — generates a unique ID for each request
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {

@@ -86,6 +86,21 @@
               <span v-else>{{ isSetupMode ? $t('login.createAccount') : $t('login.signIn') }}</span>
             </UiButton>
           </form>
+
+          <!-- Password reset runs on the server, so this only shows the command -->
+          <UiCollapsible v-if="!isSetupMode" data-slot="forgot-password" class="mt-4 text-sm">
+            <UiCollapsibleTrigger
+              class="block mx-auto text-muted-foreground hover:text-foreground hover:underline"
+            >
+              {{ $t('login.forgotPassword') }}
+            </UiCollapsibleTrigger>
+            <UiCollapsibleContent class="mt-3 space-y-2">
+              <p class="text-muted-foreground">{{ $t('login.forgotPasswordHint') }}</p>
+              <code class="block select-all break-words rounded-md bg-muted px-3 py-2 text-xs"
+                >docker exec -it capacitarr capacitarr reset-password</code
+              >
+            </UiCollapsibleContent>
+          </UiCollapsible>
         </UiCardContent>
       </UiCard>
 

@@ -8,10 +8,6 @@ services:
       args:
         APP_VERSION: ${APP_VERSION:-zap-scan}
         COMMIT_SHA: ${COMMIT_SHA:-unknown}
-    environment:
-      # ZAP shares this network namespace. Trusting loopback lets hook.py vary
-      # X-Forwarded-For so rate limits do not hide endpoints from the scan.
-      - TRUSTED_PROXIES=127.0.0.1,::1
     tmpfs: [/config]
     networks: [isolated]
 

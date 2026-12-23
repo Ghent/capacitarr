@@ -23,6 +23,7 @@ NO_VALID_REQUEST = {
 }
 NOT_ATTACKED = {
     "GET /events": "never completes",
+    "POST /auth/logout": "no input, ends the session",
     "DELETE /data/reset": "no input, wipes seeded data",
     "POST /approval-queue/clear": "no input, wipes seeded data",
     "POST /deletion-queue/clear": "no input, wipes seeded data",

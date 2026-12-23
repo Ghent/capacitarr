@@ -78,7 +78,8 @@ export interface paths {
         put?: never;
         /**
          * Log out
-         * @description Clears the HttpOnly `jwt` cookie and the `authenticated` indicator cookie.
+         * @description Ends the current session, so its token stops working, and clears the
+         *     HttpOnly `jwt` cookie and the `authenticated` indicator cookie.
          *     Public so an expired JWT can still invalidate cookies. No request body.
          */
         post: operations["logout"];
@@ -1923,6 +1924,11 @@ export interface components {
             savedLabel: string;
             backupRetentionDays: number;
             diskGroupGracePeriodDays: number;
+            /**
+             * @description How long a sign-in lasts. Applies from the next sign-in.
+             * @enum {integer}
+             */
+            sessionLifetimeDays: 1 | 7 | 30 | 90;
             /** @description True when DEBUG=true pins log level to debug */
             logLevelOverridden: boolean;
             /** Format: date-time */
@@ -3161,6 +3167,7 @@ export interface operations {
                     "application/json": components["schemas"]["MessageResponse"];
                 };
             };
+            500: components["responses"]["InternalServerError"];
         };
     };
     changePassword: {
@@ -5484,6 +5491,8 @@ export interface operations {
                     /** @enum {string} */
                     logLevel?: "debug" | "info" | "warn" | "error";
                     auditLogRetentionDays?: number;
+                    /** @enum {integer} */
+                    sessionLifetimeDays?: 1 | 7 | 30 | 90;
                 };
             };
         };
@@ -5497,6 +5506,7 @@ export interface operations {
                     "application/json": components["schemas"]["PreferenceSet"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
         };
     };

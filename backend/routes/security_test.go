@@ -242,24 +242,3 @@ func TestIntegrationAPIKey_MaskedInResponse(t *testing.T) {
 		t.Error("SECURITY: Full integration API key found in PUT /integrations/:id response — keys must be masked")
 	}
 }
-
-// ─── AUTH_HEADER Warning Tests ──────────────────────────────────────────────
-
-// TestAuthStatus_NoAuthHeaderWarning_WhenNotConfigured verifies that no
-// authHeaderWarning is returned when AUTH_HEADER is not set.
-func TestAuthStatus_NoAuthHeaderWarning_WhenNotConfigured(t *testing.T) {
-	e := testutil.SetupTestServer(t, testutil.SetupTestDB(t))
-
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/auth/status", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	var resp map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("Failed to parse response: %v", err)
-	}
-
-	if _, hasWarning := resp["authHeaderWarning"]; hasWarning {
-		t.Error("authHeaderWarning should not be present when AUTH_HEADER is not configured")
-	}
-}

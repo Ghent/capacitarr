@@ -1,7 +1,6 @@
 package services
 
 import (
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
@@ -31,10 +29,6 @@ var (
 // resistance while keeping hashing under ~250ms on typical hardware.
 const BcryptCost = 12
 
-// proxyAuthPlaceholder is hashed into accounts created from a proxy auth
-// header. It is public, so Login must always reject it.
-const proxyAuthPlaceholder = "proxy-auth-placeholder"
-
 // AuthService manages authentication, password changes, username changes, and API keys.
 type AuthService struct {
 	db  *gorm.DB
@@ -47,64 +41,30 @@ func NewAuthService(database *gorm.DB, bus *events.EventBus, cfg *config.Config)
 	return &AuthService{db: database, bus: bus, cfg: cfg}
 }
 
-// Login verifies credentials and returns a JWT token on success.
-func (s *AuthService) Login(username, password string) (string, error) {
-	// Checked here rather than by changing the stored hash so that proxy accounts
-	// created by earlier versions are covered too.
+// Login verifies the owner's credentials and returns a session token
+// and when it expires.
+func (s *AuthService) Login(username, password string) (string, time.Time, error) {
 	if password == proxyAuthPlaceholder {
-		return "", fmt.Errorf("invalid credentials")
+		return "", time.Time{}, fmt.Errorf("invalid credentials")
 	}
 
-	var auth db.AuthConfig
-	if err := s.db.Where("username = ?", username).First(&auth).Error; err != nil {
-		return "", fmt.Errorf("invalid credentials")
+	owner, err := s.Owner()
+	if err != nil || owner.Username != username {
+		return "", time.Time{}, fmt.Errorf("invalid credentials")
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(owner.Password), []byte(password)); err != nil {
+		return "", time.Time{}, fmt.Errorf("invalid credentials")
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(auth.Password), []byte(password)); err != nil {
-		return "", fmt.Errorf("invalid credentials")
-	}
-
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub":               username,
-		"exp":               time.Now().Add(24 * time.Hour).Unix(),
-		SessionBindingClaim: SessionBinding(s.cfg.JWTSecret, auth.Password),
-	})
-
-	tokenString, err := token.SignedString([]byte(s.cfg.JWTSecret))
+	token, expires, err := s.createSession(owner)
 	if err != nil {
-		return "", fmt.Errorf("failed to sign token: %w", err)
+		return "", time.Time{}, err
 	}
-
 	s.bus.Publish(events.LoginEvent{Username: username})
-	return tokenString, nil
+	return token, expires, nil
 }
 
-// SessionBindingClaim is the JWT claim that ties a session to the password it
-// was issued under.
-const SessionBindingClaim = "pwb"
-
-// SessionBinding derives the SessionBindingClaim value from the stored password
-// hash. It is keyed because JWT claims are readable by the client.
-func SessionBinding(jwtSecret, passwordHash string) string {
-	mac := hmac.New(sha256.New, []byte(jwtSecret))
-	mac.Write([]byte("session-binding:" + passwordHash))
-	return hex.EncodeToString(mac.Sum(nil))
-}
-
-// ValidateSession rejects sessions issued before the user's last password or
-// username change.
-func (s *AuthService) ValidateSession(username, binding string) error {
-	auth, err := s.GetByUsername(username)
-	if err != nil {
-		return err
-	}
-	if !hmac.Equal([]byte(binding), []byte(SessionBinding(s.cfg.JWTSecret, auth.Password))) {
-		return errors.New("session is no longer valid")
-	}
-	return nil
-}
-
-// ChangePassword verifies the current password and sets a new one.
+// ChangePassword verifies the current password, sets a new one, and ends all sessions.
 func (s *AuthService) ChangePassword(username, currentPwd, newPwd string) error {
 	var auth db.AuthConfig
 	if err := s.db.Where("username = ?", username).First(&auth).Error; err != nil {
@@ -115,20 +75,10 @@ func (s *AuthService) ChangePassword(username, currentPwd, newPwd string) error 
 		return ErrWrongPassword
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(newPwd), BcryptCost)
-	if err != nil {
-		return fmt.Errorf("failed to hash password: %w", err)
-	}
-
-	if err := s.db.Model(&auth).Update("password", string(hash)).Error; err != nil {
-		return fmt.Errorf("failed to update password: %w", err)
-	}
-
-	s.bus.Publish(events.PasswordChangedEvent{Username: username})
-	return nil
+	return s.setPassword(&auth, newPwd)
 }
 
-// ChangeUsername verifies the password and updates the username.
+// ChangeUsername verifies the password, updates the username, and ends all sessions.
 func (s *AuthService) ChangeUsername(currentUser, newUsername, password string) error {
 	var auth db.AuthConfig
 	if err := s.db.Where("username = ?", currentUser).First(&auth).Error; err != nil {
@@ -139,7 +89,7 @@ func (s *AuthService) ChangeUsername(currentUser, newUsername, password string) 
 		return ErrWrongPassword
 	}
 
-	if err := s.db.Model(&auth).Update("username", newUsername).Error; err != nil {
+	if err := s.updateCredentials(&auth, map[string]any{"username": newUsername}); err != nil {
 		return fmt.Errorf("failed to update username: %w", err)
 	}
 
@@ -209,7 +159,7 @@ func (s *AuthService) IsUsernameTaken(username string) (bool, error) {
 
 // ValidateAPIKey checks the given plaintext API key against stored (hashed or
 // legacy plaintext) keys. If a legacy plaintext key matches, it is transparently
-// upgraded to a SHA-256 hash. Returns the matching AuthConfig on success.
+// upgraded to a SHA-256 hash. Returns the owner on success.
 func (s *AuthService) ValidateAPIKey(plaintextKey string) (*db.AuthConfig, error) {
 	// The legacy lookup below compares against the stored column, so a leaked
 	// hash would otherwise work as a key, and an empty key would match accounts
@@ -223,7 +173,7 @@ func (s *AuthService) ValidateAPIKey(plaintextKey string) (*db.AuthConfig, error
 	// Fast path: look up by the hashed value (new-style keys)
 	var auth db.AuthConfig
 	if err := s.db.Where("api_key = ?", hashedKey).First(&auth).Error; err == nil {
-		return &auth, nil
+		return s.Owner()
 	}
 
 	// Slow path: legacy plaintext key — look up directly and upgrade in-place
@@ -232,31 +182,10 @@ func (s *AuthService) ValidateAPIKey(plaintextKey string) (*db.AuthConfig, error
 			s.db.Model(&auth).Update("api_key", hashedKey)
 			slog.Info("Upgraded legacy plaintext API key to SHA-256 hash", "component", "auth", "username", auth.Username)
 		}
-		return &auth, nil
+		return s.Owner()
 	}
 
 	return nil, fmt.Errorf("invalid API key")
-}
-
-// EnsureProxyUser creates a user record for a proxy-auth header user if one
-// doesn't already exist. The created user has a placeholder password
-// that Login rejects.
-func (s *AuthService) EnsureProxyUser(username string) error {
-	var auth db.AuthConfig
-	if err := s.db.Where("username = ?", username).First(&auth).Error; err == nil {
-		return nil // user already exists
-	}
-
-	placeholder, _ := bcrypt.GenerateFromPassword([]byte(proxyAuthPlaceholder), BcryptCost)
-	auth = db.AuthConfig{
-		Username: username,
-		Password: string(placeholder),
-	}
-	if err := s.db.Create(&auth).Error; err != nil {
-		return fmt.Errorf("failed to create proxy user: %w", err)
-	}
-	slog.Info("Auto-created user from proxy auth header", "component", "auth", "username", username) //nolint:gosec // username is from a trusted reverse proxy header
-	return nil
 }
 
 // apiKeyHashPrefix marks a stored API key as already hashed with SHA-256.

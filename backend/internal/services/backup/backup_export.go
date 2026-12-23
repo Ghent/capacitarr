@@ -61,6 +61,7 @@ type PreferencesExport struct {
 	PosterOverlayEnabled  *bool          `json:"posterOverlayEnabled,omitempty"` // 3.x compat: read during import to derive style, not written in new exports
 	PosterOverlayStyle    string         `json:"posterOverlayStyle,omitempty"`
 	BackupRetentionDays   int            `json:"backupRetentionDays,omitempty"`
+	SessionLifetimeDays   int            `json:"sessionLifetimeDays,omitempty"`
 	FactorWeights         map[string]int `json:"factorWeights,omitempty"` // factor_key → weight (0-10)
 }
 
@@ -170,6 +171,7 @@ func (s *BackupService) Export(sections ExportSections, appVersion string) (*Set
 			SunsetLabel:           pref.SunsetLabel,
 			PosterOverlayStyle:    pref.PosterOverlayStyle,
 			BackupRetentionDays:   pref.BackupRetentionDays,
+			SessionLifetimeDays:   pref.SessionLifetimeDays,
 			FactorWeights:         weightsMap,
 		}
 	}

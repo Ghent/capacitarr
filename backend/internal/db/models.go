@@ -18,6 +18,14 @@ type AuthConfig struct {
 	UpdatedAt  time.Time
 }
 
+// AuthSession is one signed-in session. Its ID is the JWT's jti claim, and the
+// JWT is only accepted while this row exists.
+type AuthSession struct {
+	ID        string    `gorm:"primaryKey" json:"-"`
+	CreatedAt time.Time `gorm:"not null"`
+	ExpiresAt time.Time `gorm:"index;not null"`
+}
+
 // DiskGroup represents a physical disk/mount point shared by multiple services.
 type DiskGroup struct {
 	ID                 uint       `gorm:"primarykey" json:"id"`
@@ -118,6 +126,7 @@ type PreferenceSet struct {
 	SavedLabel                string    `gorm:"default:'capacitarr-saved';not null" json:"savedLabel"`                                 // Label/tag applied to media server items that were saved by activity
 	BackupRetentionDays       int       `gorm:"default:7;not null" json:"backupRetentionDays"`                                         // How many days of automatic database backups to keep (3, 7, 14, 30)
 	DiskGroupGracePeriodDays  int       `gorm:"default:7;not null" json:"diskGroupGracePeriodDays"`                                    // Days before stale disk groups are reaped (0 = immediate)
+	SessionLifetimeDays       int       `gorm:"default:1;not null" json:"sessionLifetimeDays"`                                         // How long a sign-in lasts (1, 7, 30, 90)
 	UpdatedAt                 time.Time `json:"updatedAt"`
 }
 
