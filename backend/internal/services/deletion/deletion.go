@@ -294,7 +294,8 @@ func (s *DeletionService) Start() {
 	go s.worker()
 }
 
-// Stop signals the worker to finish and waits for completion.
+// Stop signals the worker to finish and waits for completion. Queued jobs still
+// in their grace period are released, not deleted.
 // The context cancellation ensures the rate limiter returns immediately
 // instead of blocking for up to 3s per remaining queued item.
 func (s *DeletionService) Stop() {

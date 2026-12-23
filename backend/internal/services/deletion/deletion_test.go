@@ -424,44 +424,53 @@ func TestDeletionService_BatchTracking_CorrectCounts(t *testing.T) {
 	}
 }
 
-func TestDeletionService_GracefulShutdown_DrainsQueue(t *testing.T) {
+func TestDeletionService_Stop_ReleasesQueueDuringGracePeriod(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)
-	auditLog := NewAuditLogService(database)
-	svc := newTestDeletionService(bus, auditLog)
+	svc := newTestDeletionService(bus, NewAuditLogService(database))
+	cleaner := &mockSunsetQueueCleaner{}
 	svc.SetDependencies(DeletionDeps{
-		Settings:      &mockSettingsReader{deletionsEnabled: false, deletionQueueDelaySeconds: 1},
+		Settings:      &mockSettingsReader{deletionsEnabled: true},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
 		Approval:      &mockApprovalReturner{},
 		Snoozer:       &mockApprovalSnoozer{},
 		DiskGroups:    &mockDiskGroupModeReader{},
 		Clients:       &mockClientResolver{},
-		SunsetCleaner: &mockSunsetQueueCleaner{},
+		SunsetCleaner: cleaner,
 	})
-
+	svc.SetTestPace(rate.NewLimiter(rate.Inf, 1), time.Hour)
 	svc.Start()
 
-	// Queue a job, then immediately stop — the worker should drain the queue
-	// before Stop() returns.
-	job := deleteJob{
-		Client: &mockIntegration{deleteErr: nil},
-		Item: integrations.MediaItem{
-			Title:     "Serenity",
-			Type:      "movie",
-			SizeBytes: 1024 * 1024 * 100,
-		},
+	client := &mockIntegration{}
+	jobs := []deleteJob{
+		{Client: client, Score: 0.9, Item: integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 100}},
+		{Client: client, Score: 0.5, Item: integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 100}, SunsetQueueItemID: 42},
 	}
-	if err := svc.enqueue(job); err != nil {
-		t.Fatalf("enqueue returned error: %v", err)
+	for _, job := range jobs {
+		if err := svc.enqueue(job); err != nil {
+			t.Fatalf("enqueue returned error: %v", err)
+		}
 	}
 
-	// Stop should block until all queued jobs are processed
 	svc.Stop()
 
-	// Verify the job was processed (counter should be 1)
-	if svc.Processed() != 1 {
-		t.Errorf("expected 1 processed job after graceful shutdown, got %d", svc.Processed())
+	if client.deleteCalls != 0 {
+		t.Errorf("Stop deleted %d item(s) still in their grace period", client.deleteCalls)
+	}
+	if svc.QueueLen() != 0 {
+		t.Errorf("expected empty queue after Stop, got %d", svc.QueueLen())
+	}
+	// Without the unclaim, the sunset scan would skip this item forever.
+	if len(cleaner.unclaimedIDs) != 1 || cleaner.unclaimedIDs[0] != 42 {
+		t.Errorf("unclaimed sunset IDs = %v, want [42]", cleaner.unclaimedIDs)
+	}
+	var auditCount int64
+	if err := database.Model(&db.AuditLogEntry{}).Count(&auditCount).Error; err != nil {
+		t.Fatalf("count audit entries: %v", err)
+	}
+	if auditCount != 0 {
+		t.Errorf("expected no audit entries for released jobs, got %d", auditCount)
 	}
 }
 

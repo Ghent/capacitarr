@@ -45,8 +45,8 @@ func (s *DeletionService) worker() {
 	for {
 		select {
 		case <-s.stopCh:
-			// Shutdown: drain any remaining items
-			s.drainAll()
+			// Shutdown must not delete anything still in its grace period.
+			s.releaseQueue()
 			return
 		case <-s.notify:
 			// Something happened — check if grace period has expired and we should drain
@@ -54,6 +54,40 @@ func (s *DeletionService) worker() {
 				s.drainRecovering()
 			}
 		}
+	}
+}
+
+// releaseQueue drops queued jobs without processing them. Sunset items are
+// unclaimed because the sunset scan skips claimed rows, so they would never be
+// retried after a restart. Approvals are reset by RecoverOrphans at startup, and
+// engine jobs are re-evaluated on the next run.
+func (s *DeletionService) releaseQueue() {
+	s.graceTimerMu.Lock()
+	if s.graceTimer != nil {
+		s.graceTimer.Stop()
+		s.graceTimer = nil
+	}
+	s.graceTimerMu.Unlock()
+	s.graceActive.Store(false)
+
+	s.queuedMu.Lock()
+	jobs := s.queuedItems
+	s.queuedItems = nil
+	s.queuedMu.Unlock()
+
+	for _, job := range jobs {
+		if job.SunsetQueueItemID == 0 {
+			continue
+		}
+		if err := s.sunsetCleaner.UnclaimExpired(job.SunsetQueueItemID); err != nil {
+			slog.Error("Failed to unclaim sunset item during shutdown",
+				"component", "services", "sunsetItemID", job.SunsetQueueItemID, "error", err)
+		}
+	}
+
+	if len(jobs) > 0 {
+		slog.Info("Released queued deletions on shutdown without processing them",
+			"component", "services", "count", len(jobs))
 	}
 }
 
@@ -65,7 +99,7 @@ func (s *DeletionService) drainAll() {
 	s.processing.Store(true)
 	defer s.processing.Store(false)
 
-	// Stop the grace timer if it's still running (e.g., during shutdown)
+	// Stop the grace timer if it's still running (e.g., notified as it expired)
 	s.graceTimerMu.Lock()
 	if s.graceTimer != nil {
 		s.graceTimer.Stop()
