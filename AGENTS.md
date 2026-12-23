@@ -38,6 +38,9 @@ media, so correctness and data safety matter more than speed.
 ## Git
 
 - Work on a branch, not `main`. Use Conventional Commits.
+- Name branches with the prefixes in `CONTRIBUTING.md`: `feature/`, `fix/`,
+  `refactor/`, `docs/`, `test/`, or `chore/`. Do not use `cursor/` as a
+  branch category.
 - For issue fixes, add `Closes #N` and `Reported-by: @user` trailers.
 
 ## Issues and plans
