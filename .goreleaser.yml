@@ -65,7 +65,7 @@ release:
   # SemVer pre-release tags (alpha/beta/rc) become GitHub pre-releases so
   # they are not marked Latest. Stable tags remain full releases.
   prerelease: auto
-  # Release notes are provided by git-cliff via --release-notes in CI.
+  # CI passes the CHANGELOG.md section of the tag via --release-notes.
   # Do NOT set header/footer here — they override the --release-notes content.
   mode: replace
   extra_files: []

@@ -41,6 +41,8 @@ media, so correctness and data safety matter more than speed.
 - Name branches with the prefixes in `CONTRIBUTING.md`: `feature/`, `fix/`,
   `refactor/`, `docs/`, `test/`, or `chore/`. Do not use `cursor/` as a
   branch category.
+- Prepare releases with `npm run release`, following `docs/releasing.md`. Do not
+  generate the changelog or set version numbers another way.
 - For issue fixes, add `Closes #N` and `Reported-by: @user` trailers.
 
 ## Issues and plans

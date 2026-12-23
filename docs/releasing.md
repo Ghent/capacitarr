@@ -8,7 +8,7 @@ Capacitarr uses a tag-triggered release pipeline powered by [git-cliff](https://
 
 Releases are created when you push a `v*` tag to the repository. The CI pipeline then:
 
-1. **Extracts release notes** — `git cliff --latest --strip header` generates notes for the tagged version
+1. **Extracts release notes** — copies the section for the tagged version from `CHANGELOG.md`, and stops if there is none
 2. **Builds cross-compiled binaries** — GoReleaser compiles `linux/amd64` and `linux/arm64` binaries with the frontend SPA embedded
 3. **Creates a GitHub release** — with binary archives and checksums attached as downloadable assets
 4. **Pushes Docker images** — multi-arch images (`linux/amd64` + `linux/arm64`) to GHCR and Docker Hub
@@ -29,52 +29,46 @@ The standard CI pipeline runs on every push and pull request:
 
 ## Release Workflow
 
+### What the Release Notes Cover
+
+| Release | Notes cover | Example |
+|---------|-------------|---------|
+| Release candidate | Changes since the previous release of any kind | `v3.6.0-rc.2`: since `v3.6.0-rc.1` |
+| Stable | All changes since the previous stable release | `v3.6.0`: since `v3.5.0` |
+
+A stable section replaces the sections of its release candidates in `CHANGELOG.md`. Their GitHub release pages keep their own notes.
+
+The section in `CHANGELOG.md` is what gets published, so the file and the GitHub release always match.
+
 ### Step-by-Step
 
-```bash
-# 1. Run the full CI pipeline locally (must pass before releasing)
-make ci
+You need [git-cliff](https://git-cliff.org/) 2.12.0 and npm.
 
-# 2. Determine the next version
-git cliff --bumped-version                    # e.g., v0.2.0
+1. **Create a branch** from an up-to-date `main`, such as `chore/release-v3.6.0`. `git cliff --ignore-tags=- --unreleased --bumped-version` shows the next stable version.
+2. **Prepare the release:**
 
-# 3. Generate the full changelog
-git cliff --bump -o CHANGELOG.md
+   ```bash
+   npm run release          # stable release
+   npm run release -- rc    # release candidate
+   ```
 
-# 4. Update package.json version (strip the 'v' prefix)
-VERSION=$(git cliff --bumped-version)
-SEMVER=${VERSION#v}
-npm version "$SEMVER" --no-git-tag-version
-cd frontend && npm version "$SEMVER" --no-git-tag-version && cd ..
+   This runs `scripts/release.sh`. It works out the version, adds the new section to `CHANGELOG.md`, and updates the `package.json` files. It does not commit or tag.
+3. **Review the section.** If users have to do something when they upgrade, add an `### ⚠️ Upgrade Notes for vX.Y.Z` list at the top of it. Every breaking change needs one.
+4. **Run a DAST scan** and record it, as described in [`security/zap-scan.md`](security/zap-scan.md). Keep only the last report for each release.
+5. **Run `make ci`**, commit as `chore(release): vX.Y.Z`, and merge the pull request.
+6. **Tag the merged commit on `main`.** This publishes the release:
 
-# 5. Commit and tag
-git add CHANGELOG.md package.json package-lock.json frontend/package.json
-git commit -m "chore(release): $VERSION"
-git tag "$VERSION"
+   ```bash
+   git switch main && git pull
+   git tag vX.Y.Z
+   git push origin vX.Y.Z
+   ```
 
-# 6. Push
-git push origin main        # CI pipeline: lint/test/build/security
-git push origin "$VERSION"  # Release pipeline: changelog + GoReleaser + Docker + Discord
-```
-
-### Convenience Script
-
-There is a convenience script in the root `package.json`:
-
-```bash
-npm run release
-```
-
-This runs the full CI pipeline (`make ci`) first, then performs the release flow (changelog generation, version bump, commit, and tag). If CI fails, the release is aborted. You still need to push afterward:
-
-```bash
-git push origin main
-git push origin vX.Y.Z
-```
+If other changes are merged after step 2, discard the prepared files and run it again. Keep a copy of any upgrade notes.
 
 ## Semantic Versioning
 
-Version numbers follow the `MAJOR.MINOR.PATCH` format. The version bump is determined automatically from commit messages:
+Version numbers follow the `MAJOR.MINOR.PATCH` format. The version bump is determined automatically from the commit messages since the last stable release:
 
 | Commit Type | Version Bump | Example |
 |-------------|-------------|---------|
@@ -149,7 +143,7 @@ These jobs are defined in `.github/workflows/release.yml`.
 
 | Job | Tool / Action | Purpose |
 |-----|---------------|---------|
-| `changelog` | `orhunp/git-cliff:2.12.0` | Extract release notes for the tagged version |
+| `changelog` | `awk` | Extract the section for the tagged version from `CHANGELOG.md` |
 | `goreleaser` | `goreleaser/goreleaser-action@v6` (GoReleaser v2.14.1) | Cross-compile binaries, create GitHub Release with assets |
 | `docker-build` | `docker/setup-buildx-action` + GHCR login | Build and push multi-arch Docker images to GHCR |
 | `docker-mirror-dockerhub` | `crane copy` | Mirror from GHCR to Docker Hub (`continue-on-error`) |

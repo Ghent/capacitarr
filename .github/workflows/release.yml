@@ -34,20 +34,21 @@ jobs:
   changelog:
     name: "Generate Release Notes"
     runs-on: ubuntu-latest
-    container:
-      image: orhunp/git-cliff:2.12.0
     steps:
-      - name: Install git
-        run: apt-get update -qq && apt-get install -y -qq git
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      # git-cliff requires the repo to be owned by the current user
-      - name: Fix git ownership
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Generate release notes
+      # The committed changelog is the reviewed text. Generating notes here would
+      # drop its upgrade notes and, for a stable release, everything since the
+      # last pre-release instead of the last stable version.
+      - name: Extract release notes from CHANGELOG.md
         run: |
-          git cliff --latest --strip header > release_notes.md
+          awk -v heading="## [${GITHUB_REF_NAME#v}]" '
+            index($0, "## [") == 1 { found = index($0, heading) == 1 }
+            found
+          ' CHANGELOG.md > release_notes.md
+          if ! [ -s release_notes.md ]; then
+            echo "CHANGELOG.md has no section for ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
           cat release_notes.md
       - uses: actions/upload-artifact@v4
         with:
