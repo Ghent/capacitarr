@@ -11,6 +11,9 @@ import (
 // ErrDeletionQueueFull is returned when enqueue would exceed the 500-item cap.
 var ErrDeletionQueueFull = errors.New("deletion queue is full")
 
+// ErrDeletionNotQueued is returned when an item is not, or no longer, in the deletion queue.
+var ErrDeletionNotQueued = errors.New("item not found in deletion queue")
+
 // enqueue enqueues a media item for background deletion.
 // Starts or resets the grace period timer.
 // Duplicate MediaKeys already queued or in-flight are treated as success

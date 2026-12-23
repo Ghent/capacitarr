@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -58,7 +59,11 @@ func handleSnoozeDeletion(reg *services.Registry) echo.HandlerFunc {
 		}
 
 		snoozedUntil, err := reg.Deletion.SnoozeDeletionItem(body.MediaName, body.MediaType)
+		if errors.Is(err, services.ErrDeletionNotQueued) {
+			return apiError(c, http.StatusNotFound, "Item not found in deletion queue")
+		}
 		if err != nil {
+			slog.Error("Failed to snooze item", "component", "api", "error", err)
 			return apiError(c, http.StatusInternalServerError, "Failed to snooze item")
 		}
 

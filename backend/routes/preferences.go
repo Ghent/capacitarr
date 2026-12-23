@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -131,6 +132,9 @@ func RegisterPreferenceRoutes(protected *echo.Group, reg *services.Registry) {
 		}
 
 		saved, err := reg.Settings.PatchSunsetPreferences(patch)
+		if errors.Is(err, services.ErrInvalidOverlayStyle) {
+			return apiError(c, http.StatusBadRequest, "Poster overlay style must be one of: off, countdown, simple")
+		}
 		if err != nil {
 			slog.Error("Failed to patch sunset preferences", "component", "api", "error", err)
 			return apiError(c, http.StatusInternalServerError, "Failed to update sunset preferences")

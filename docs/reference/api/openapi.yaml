@@ -2112,6 +2112,12 @@ paths:
           description: Item snoozed
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Item is not in the deletion queue
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /deletion-queue/clear:
     post:

@@ -1,7 +1,9 @@
 package routes
 
 import (
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -53,6 +55,10 @@ func RegisterBackupRoutes(protected *echo.Group, reg *services.Registry, appVers
 
 		result, err := reg.Backup.Import(req.Payload, req.Sections)
 		if err != nil {
+			if errors.Is(err, services.ErrInvalidImport) {
+				return apiError(c, http.StatusBadRequest, err.Error())
+			}
+			slog.Error("Failed to import settings", "component", "api", "error", err)
 			return apiError(c, http.StatusInternalServerError, "Failed to import settings")
 		}
 
@@ -93,6 +99,10 @@ func RegisterBackupRoutes(protected *echo.Group, reg *services.Registry, appVers
 
 		result, err := reg.Backup.CommitImport(req.Payload, req.Sections, req.Overrides)
 		if err != nil {
+			if errors.Is(err, services.ErrInvalidImport) {
+				return apiError(c, http.StatusBadRequest, err.Error())
+			}
+			slog.Error("Failed to commit import", "component", "api", "error", err)
 			return apiError(c, http.StatusInternalServerError, "Failed to commit import")
 		}
 

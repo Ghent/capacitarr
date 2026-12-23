@@ -2323,23 +2323,15 @@ func TestDeletionService_SnoozeDeletionItem_NotInQueue(t *testing.T) {
 	snoozer := &mockApprovalSnoozer{}
 	svc.SetDependencies(DeletionDeps{Settings: settings, Engine: &mockEngineStatsWriter{}, Metrics: &mockDeletionStatsWriter{}, Approval: &mockApprovalReturner{}, Snoozer: snoozer, DiskGroups: &mockDiskGroupModeReader{}, Clients: &mockClientResolver{}, SunsetCleaner: &mockSunsetQueueCleaner{}})
 
-	// Snooze an item that isn't in the queue — should still succeed
-	// (creates snoozed entry with integrationID=0)
 	snoozedUntil, err := svc.SnoozeDeletionItem("Serenity", "movie")
-	if err != nil {
-		t.Fatalf("SnoozeDeletionItem returned error: %v", err)
+	if !errors.Is(err, ErrDeletionNotQueued) {
+		t.Fatalf("SnoozeDeletionItem error = %v, want ErrDeletionNotQueued", err)
 	}
-
-	if snoozedUntil == nil {
-		t.Fatal("expected non-nil snoozedUntil")
+	if snoozedUntil != nil {
+		t.Errorf("expected nil snoozedUntil, got %v", snoozedUntil)
 	}
-
-	// IntegrationID should be 0 since item wasn't in queue
-	if snoozer.calledIntegrationID != 0 {
-		t.Errorf("expected integrationID 0 for item not in queue, got %d", snoozer.calledIntegrationID)
-	}
-	if snoozer.calledDuration != 24 {
-		t.Errorf("expected snooze duration 24, got %d", snoozer.calledDuration)
+	if snoozer.calledName != "" {
+		t.Errorf("snoozed entry created for %q, which is not queued", snoozer.calledName)
 	}
 }
 

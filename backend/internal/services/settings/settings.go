@@ -2,6 +2,7 @@
 package settings
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -92,6 +93,9 @@ type SunsetPreferencePatch struct {
 	SavedDurationDays    *int    `json:"savedDurationDays"`
 	SavedLabel           *string `json:"savedLabel"`
 }
+
+// ErrInvalidOverlayStyle is returned when PosterOverlayStyle is not an accepted value.
+var ErrInvalidOverlayStyle = errors.New("poster overlay style must be one of: off, countdown, simple")
 
 // validOverlayStyles is the set of accepted values for PosterOverlayStyle.
 var validOverlayStyles = map[string]bool{
@@ -211,7 +215,7 @@ func (s *SettingsService) PatchSunsetPreferences(patch SunsetPreferencePatch) (d
 	}
 	if patch.PosterOverlayStyle != nil {
 		if !validOverlayStyles[*patch.PosterOverlayStyle] {
-			return db.PreferenceSet{}, fmt.Errorf("invalid poster overlay style: %q", *patch.PosterOverlayStyle)
+			return db.PreferenceSet{}, ErrInvalidOverlayStyle
 		}
 		updates["poster_overlay_style"] = *patch.PosterOverlayStyle
 	}
