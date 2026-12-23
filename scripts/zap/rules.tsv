@@ -1,0 +1,7 @@
+# ZAP rule overrides (tab separated): rule id, action, URL pattern.
+# Unknown non-API routes return the embedded SPA as text/html.
+100001	OUTOFSCOPE	http://localhost:2187(?!/api/v1/).*
+# Run times are part of the worker stats response.
+10096	OUTOFSCOPE	http://localhost:2187/api/v1/worker/stats.*
+# Forecast sizes and dates are plain numbers that look like timestamps.
+10096	OUTOFSCOPE	http://localhost:2187/api/v1/analytics/forecast.*

@@ -1,18 +1,48 @@
 # Running an OWASP ZAP Scan
 
-ZAP scans run locally against a running instance. They are not part of CI. See
-the testing cadence in `SECURITY.md` for when to run one.
+ZAP scans run locally. They are not part of CI. See the testing cadence in
+`SECURITY.md` for when to run one.
+
+`make security:zap` builds the current checkout and scans it in a throwaway
+stack with an empty in-memory database and no route to the internet or your LAN.
+It does not need or touch a running instance.
 
 1. Create a branch named `chore/owasp-zap-scan-YYYYMMDD`.
-2. Start the app with `make build`. Wait until `docker inspect` reports the container as `healthy`, or `http://localhost:2187/api/v1/health` responds successfully.
-3. Run `make security:zap`. ZAP exits non-zero on any WARN, so judge the result by the FAIL, WARN, and PASS counts, not the exit code.
-4. Stop the app with `make down`. Do not use `-v` or `make clean:all`, which delete the data volumes.
-5. Record the results in `docs/security/zap-baseline-YYYYMMDD.md`, using the most recent baseline as the template. Include a comparison with the previous baseline. Do not commit the raw `zap-report.html` or `zap-report.md`; both are gitignored.
+2. Run `make security:zap`. Reports, the app log, and the scan log are written to `zap-out/`, which is gitignored.
+3. Check the coverage summary at the end first. If it reports a coverage failure, fix the scan before reading ZAP's results.
+4. Investigate every WARN and FAIL. Fix the cause, or record why it is a false positive.
+5. Record the results in `docs/security/zap-baseline-YYYYMMDD.md`, using the most recent baseline as the template. Include the coverage summary and a comparison with the previous baseline. Do not commit the raw reports.
 6. Update the DAST section of `SECURITY.md`: the latest baseline line, any changed counts, the breakdown link, and the list of previous baselines.
 7. Run `make ci`, then commit as `docs(security): ...`.
 
-## Expected warning
+## How the scan works
 
-`Unexpected Content-Type` (rule 100001) is a known false positive. Unknown routes
-return the embedded SPA as `text/html`. Real `/api/v1/` endpoints return
-`application/json`. Investigate any other warning.
+ZAP attacks a request by changing one value at a time, so it needs a valid
+request to start from. The files in `scripts/zap/` provide that:
+
+| File | Purpose |
+|------|---------|
+| `compose.yml` | The isolated app, a fake Radarr, and ZAP. |
+| `hook.py` | Checks that protected operations reject anonymous requests, logs in, seeds data, and sends one valid request per operation through ZAP. |
+| `client.js` | Varies the client address so rate limits do not block the scan, and tags attack requests in the app log. |
+| `rules.tsv` | Known false positives, limited to the URLs where they occur. |
+| `check_coverage.py` | Fails the run on missed operations, a lost session, malformed SQL, server errors, or panics, using the app's own log. |
+
+When you add an API operation, document it in the OpenAPI spec and add a valid
+request for it to `seed()` in `hook.py`. The coverage check fails until you do,
+except for reads without path parameters, which are requested automatically.
+
+## Limits
+
+- A PASS means that ZAP found nothing, not that a class of bug is absent.
+- `/events` never completes, so only its authentication is checked.
+- The requests that wipe data run once and are not attacked. They take no input.
+- Username and password changes are attacked with a wrong current password. A valid one would end the session and stop the scan.
+- Rate limits are deliberately avoided here. Unit tests cover them.
+
+## Expected exceptions
+
+`rules.tsv` lists these. Investigate any other warning.
+
+- Unexpected Content-Type (100001) outside `/api/v1/`: unknown routes return the embedded SPA as `text/html`.
+- Timestamp Disclosure (10096) on worker stats and the forecast: both return plain numbers and run times by design.
