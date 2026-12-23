@@ -184,6 +184,13 @@ func (s *AuthService) IsUsernameTaken(username string) (bool, error) {
 // legacy plaintext) keys. If a legacy plaintext key matches, it is transparently
 // upgraded to a SHA-256 hash. Returns the matching AuthConfig on success.
 func (s *AuthService) ValidateAPIKey(plaintextKey string) (*db.AuthConfig, error) {
+	// The legacy lookup below compares against the stored column, so a leaked
+	// hash would otherwise work as a key, and an empty key would match accounts
+	// that have none.
+	if plaintextKey == "" || IsHashedAPIKey(plaintextKey) {
+		return nil, fmt.Errorf("invalid API key")
+	}
+
 	hashedKey := HashAPIKey(plaintextKey)
 
 	// Fast path: look up by the hashed value (new-style keys)
