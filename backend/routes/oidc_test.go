@@ -48,7 +48,7 @@ type fakeProvider struct {
 
 func newFakeProvider(t *testing.T) *fakeProvider {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := rsa.GenerateKey(rand.Reader, 3072)
 	if err != nil {
 		t.Fatalf("key: %v", err)
 	}
@@ -95,12 +95,12 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 			token.Header["kid"] = "k"
 			var key any = p.signing
 			switch p.method {
-			case jwt.SigningMethodNone:
-				key = jwt.UnsafeAllowNoneSignatureType
+			case jwt.SigningMethodNone: // nosemgrep: go.jwt-go.security.jwt-none-alg.jwt-go-none-algorithm — test-only: the app must reject unsigned tokens
+				key = jwt.UnsafeAllowNoneSignatureType // nosemgrep: go.jwt-go.security.jwt-none-alg.jwt-go-none-algorithm — test-only, as above
 			case jwt.SigningMethodHS256:
 				key = []byte(oidcSecret)
 			}
-			signed, err := token.SignedString(key)
+			signed, err := token.SignedString(key) // nosemgrep: go.jwt-go.security.jwt.hardcoded-jwt-key — test-only client secret of the fake provider
 			if err != nil {
 				t.Errorf("sign: %v", err)
 			}
@@ -217,7 +217,7 @@ func TestOIDC_SignInAndLogout(t *testing.T) {
 }
 
 func TestOIDC_RejectsBadTokens(t *testing.T) {
-	other, err := rsa.GenerateKey(rand.Reader, 2048)
+	other, err := rsa.GenerateKey(rand.Reader, 3072)
 	if err != nil {
 		t.Fatalf("key: %v", err)
 	}
@@ -236,7 +236,7 @@ func TestOIDC_RejectsBadTokens(t *testing.T) {
 		{"from another issuer", set("iss", "https://issuer.example"), "failed"},
 		{"from another sign-in", set("nonce", "another-nonce"), "failed"},
 		{"signed by another key", func(p *fakeProvider) { p.signing = other }, "failed"},
-		{"unsigned", func(p *fakeProvider) { p.method = jwt.SigningMethodNone }, "failed"},
+		{"unsigned", func(p *fakeProvider) { p.method = jwt.SigningMethodNone }, "failed"}, // nosemgrep: go.jwt-go.security.jwt-none-alg.jwt-go-none-algorithm — test-only: the app must reject unsigned tokens
 		{"signed with the client secret", func(p *fakeProvider) { p.method = jwt.SigningMethodHS256 }, "failed"},
 		{"missing", func(p *fakeProvider) { p.noIDToken = true }, "failed"},
 	}

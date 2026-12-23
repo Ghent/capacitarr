@@ -130,6 +130,8 @@ Semgrep scans all Go and Vue/TypeScript source files (every file tracked by git 
 | `backend/routes/auth.go` | 106 | `cookie-missing-httponly`, `cookie-missing-secure` | The `authenticated` cookie is intentionally non-HttpOnly so the Vue SPA can detect auth state via JavaScript. It contains no secrets (just the string `"true"`). The JWT cookie (which holds the actual token) IS HttpOnly. `Secure` is conditional as above. |
 | `backend/routes/middleware_test.go` | 130 | `go.jwt-go.security.jwt.hardcoded-jwt-key` | Test intentionally signs a JWT with the wrong secret (`"wrong-secret"`) to verify the middleware rejects tokens signed with incorrect keys. |
 | `backend/routes/middleware_test.go` | 233 | `cookie-missing-httponly`, `cookie-missing-secure` | Test request attaches a JWT cookie to simulate browser behavior. HttpOnly/Secure are server-side attributes set when the cookie is issued by the login handler, not when the browser sends the cookie back. |
+| `backend/routes/oidc_test.go` | 98, 99, 239 | `go.jwt-go.security.jwt-none-alg.jwt-go-none-algorithm` | Test signs an ID token with the `none` algorithm to verify that the OIDC sign-in rejects unsigned tokens. |
+| `backend/routes/oidc_test.go` | 103 | `go.jwt-go.security.jwt.hardcoded-jwt-key` | The fake provider can sign a token with its test-only client secret, to verify that the OIDC sign-in rejects it. Never used in production code. |
 | `frontend/app/composables/useEventStream.ts` | 214 | `unsafe-formatstring` | Template literal in `console.warn` uses `eventType` which is an internal SSE event type name from the server's event bus, not user-supplied input. |
 | `frontend/app/pages/help.vue` | 75 | `avoid-v-html` | HTML is pre-rendered at build time by the Vite announcements plugin from developer-authored markdown files in `frontend/announcements/`. Content is never user-supplied; it ships with each release and is version-controlled. |
 
@@ -176,7 +178,7 @@ In addition to static analysis, Capacitarr is tested with [OWASP ZAP](https://ww
 
 Run locally: `make security:zap`. It logs in to a throwaway build with seeded data, attacks every operation in the OpenAPI spec, and fails if an operation was missed or returned a server error. Follow [`docs/security/zap-scan.md`](docs/security/zap-scan.md) to interpret and record the results.
 
-**Latest baseline (2026-12-23, before v3.5.0):** 120 rules, **120 PASS, 0 FAIL, 0 WARN**, with 82 of 87 API operations attacked. The other five are listed with reasons in `scripts/zap/check_coverage.py`.
+**Latest baseline (2026-12-23, before v3.5.0):** 120 rules, **120 PASS, 0 FAIL, 0 WARN**, with 83 of 89 API operations attacked. The other six are listed with reasons in `scripts/zap/check_coverage.py`. OIDC was not configured, so its sign-in flow is covered by Go tests instead.
 
 Baselines before 2026-12-23 did not log in or load the OpenAPI spec, so they covered little of the API.
 
