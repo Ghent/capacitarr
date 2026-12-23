@@ -176,6 +176,8 @@ When the engine mode is set to **Approval**, items that meet deletion criteria a
 
 The approval queue is a separate table from the audit log. Items flow through a state machine: `pending` → `approved` → deleted (moved to `audit_log`), or `pending` → `rejected` (snoozed).
 
+A manual delete on an approval-mode disk group also creates a pending approval item, marked as user-initiated. That item stays until it is approved, rejected, or otherwise resolved. Engine reconcile does not dismiss it.
+
 ### Deletions-Disabled Safety Guard
 
 When **Deletions Enabled** is turned off in **Settings → Advanced**, approving items from the approval queue is blocked. The approve action returns a `409 Conflict` error:
@@ -192,7 +194,7 @@ This recovery also runs at the start of each engine poll cycle as an additional 
 
 ### Automatic Queue Clearing
 
-When disk usage drops below the configured threshold, the approval queue is automatically cleared of all **pending** and **rejected** (snoozed) items. This ensures the queue only contains current, actionable deletion candidates — stale items from a previous threshold breach are removed rather than left for manual cleanup.
+When disk usage drops below the configured threshold, the approval queue dismisses engine-queued **pending** and **rejected** items. User-initiated pending items and active snoozes stay. This keeps the queue aligned with the current engine candidates without discarding a title a person already chose.
 
 Items that have already been **approved** and are actively being processed for deletion are preserved and will complete normally.
 

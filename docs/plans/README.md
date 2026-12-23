@@ -3,20 +3,14 @@
 New plans are GitHub issues, not files in this directory. See "Issues and
 plans" in [`AGENTS.md`](../../AGENTS.md).
 
-`00-active/` holds older plan files that have not been moved yet. Do not add new
-files here. A file being present does not mean the work is still open, so check
-the code before relying on its status.
-
-## Closing an existing plan file
-
-1. Copy any still-true constraint into `docs/reference/`, `docs/development.md`, or a code comment. Do not leave the plan as the only home of a product invariant.
-2. Mark its status, copy it to the matching category folder in the private archive, then delete it from this repo.
+Do not add plan files here. A GitHub issue is the live plan for large, risky,
+or multi-session work.
 
 ## Archive
 
 Historical plans live in the private repo [Ghent/capacitarr-plans](https://github.com/Ghent/capacitarr-plans). That repo is **private, not a product, and not licensed for use**. The docs site does not publish this directory.
 
-Do not edit archived plans to keep them current, and do not add finished plans back onto `main`.
+Do not edit archived plans to keep them current, and do not add finished plans back onto `main`. Product code and published docs should state still-true constraints directly; they must not cite plan file paths.
 
 ## Marketing screenshots
 
