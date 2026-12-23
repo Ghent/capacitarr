@@ -68,11 +68,17 @@ lint\:ci:
 	mkdir -p backend/frontend/dist && touch backend/frontend/dist/.gitkeep
 	docker run --rm --pull missing -v $(CURDIR)/backend:/app $(GO_CACHE_VOLS) -w /app \
 		golangci/golangci-lint:v2.11.4 sh -c "golangci-lint config verify && golangci-lint run ./..."
-	@echo "→ [lint:frontend] ESLint + Prettier (Docker: node:24-alpine)..."
-	docker run --rm --pull missing -e CI=true -v $(CURDIR)/frontend:/app -v /app/node_modules $(NODE_CACHE_VOLS) -w /app \
+	@echo "→ [lint:frontend] API types + ESLint + Prettier (Docker: node:24-alpine)..."
+	# Compares generated types before and after, so up-to-date but uncommitted types
+	# pass. docs/ is mounted at /docs because the generator reads ../docs from /app.
+	docker run --rm --pull missing -e CI=true -v $(CURDIR)/frontend:/app -v $(CURDIR)/docs:/docs:ro -v /app/node_modules $(NODE_CACHE_VOLS) -w /app \
 		node:24-alpine sh -c "\
 			npm install -g pnpm@10.32.1 --silent && \
 			pnpm install --frozen-lockfile && \
+			cp app/types/generated/openapi.ts /tmp/openapi.before.ts && \
+			pnpm api:generate && \
+			{ cmp -s /tmp/openapi.before.ts app/types/generated/openapi.ts || \
+				{ echo '✗ API types were stale and have been regenerated. Review and commit them.'; exit 1; }; } && \
 			pnpm lint && \
 			pnpm format:check && \
 			pnpm typecheck"
