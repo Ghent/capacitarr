@@ -684,6 +684,7 @@ curl -s -H "X-Api-Key: $CAPACITARR_API_KEY" \
   "savedLabel": "capacitarr-saved",
   "backupRetentionDays": 7,
   "diskGroupGracePeriodDays": 7,
+  "sessionLifetimeDays": 1,
   "deletionQueueDelaySeconds": 30,
   "updatedAt": "2026-03-06T12:00:00Z"
 }

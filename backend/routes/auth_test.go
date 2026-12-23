@@ -341,3 +341,28 @@ func TestLogoutHandler_ClearsCookies(t *testing.T) {
 		t.Error("expected authenticated cookie to be cleared")
 	}
 }
+
+func TestLogout_EndsStoredSession(t *testing.T) {
+	e := testutil.SetupTestServer(t, testutil.SetupTestDB(t))
+	cookie := &http.Cookie{Name: "jwt", Value: testutil.GenerateTestJWT(t, testutil.TestUsername)} // nosemgrep — test request: HttpOnly/Secure are set by the server when issuing cookies, not when sending them in test requests
+	send := func(method, path string) int {
+		req := httptest.NewRequestWithContext(context.Background(), method, path, nil)
+		req.AddCookie(cookie)
+		if method == http.MethodPost {
+			req.Header.Set("Authorization", "Basic cHJveHk6cHJveHk=") // e.g. from a proxy; not a session
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if got := send(http.MethodGet, "/api/auth/apikey"); got != http.StatusOK {
+		t.Fatalf("before logout: %d, want 200", got)
+	}
+	if got := send(http.MethodPost, "/api/auth/logout"); got != http.StatusOK {
+		t.Fatalf("logout: %d, want 200", got)
+	}
+	if got := send(http.MethodGet, "/api/auth/apikey"); got != http.StatusUnauthorized {
+		t.Errorf("a copied cookie after logout: %d, want 401", got)
+	}
+}

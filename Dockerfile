@@ -49,7 +49,8 @@ RUN apk add --no-cache ca-certificates tzdata su-exec \
 COPY --from=backend-builder /app/backend/capacitarr /app/capacitarr
 COPY entrypoint.sh /app/entrypoint.sh
 COPY healthcheck.sh /app/healthcheck.sh
-RUN chmod +x /app/entrypoint.sh /app/healthcheck.sh
+RUN chmod +x /app/entrypoint.sh /app/healthcheck.sh \
+    && ln -s /app/capacitarr /usr/local/bin/capacitarr
 
 RUN mkdir -p /config
 

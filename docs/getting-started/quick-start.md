@@ -102,8 +102,6 @@ All environment variables are optional — sensible defaults are used when not s
 | `JWT_SECRET` | *(auto-generated)* | Secret for JWT auth tokens (see below) |
 | `SECURE_COOKIES` | `false` | Set `true` when using HTTPS |
 | `DB_PATH` | `/config/capacitarr.db` | SQLite database location |
-| `AUTH_HEADER` | *(empty)* | Trusted reverse proxy auth header (e.g., `Remote-User`) |
-| `TRUSTED_PROXIES` | *(empty)* | Proxy IPs/CIDRs allowed to send `AUTH_HEADER` and `X-Forwarded-For` |
 | `CORS_ORIGINS` | *(empty)* | Comma-separated allowed CORS origins |
 | `DEBUG` | `false` | Enable debug logging |
 
@@ -143,7 +141,7 @@ See the [Configuration Reference](configuration.md#settings-export--import) for 
 
 ## Next Steps
 
-- [Deployment Guide](deployment.md) — Reverse proxy setup, subdirectory deployments, proxy authentication
+- [Deployment Guide](deployment.md) — Reverse proxy setup, subdirectory deployments, authentication proxies
 - [Configuration Reference](configuration.md) — All environment variables
 - [Scoring Algorithm](../guides/scoring.md) — How the scoring engine works
 - [Notifications](../guides/notifications.md) — Discord and Apprise notification setup

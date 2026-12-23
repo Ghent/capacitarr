@@ -135,6 +135,48 @@
     </UiCardContent>
   </UiCard>
 
+  <!-- Session Length -->
+  <UiCard
+    v-motion
+    :initial="{ opacity: 0, y: 12 }"
+    :enter="{ opacity: 1, y: 0 }"
+    class="overflow-hidden"
+  >
+    <UiCardHeader class="border-b border-border">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-lg bg-blue-500 flex items-center justify-center">
+          <component :is="ClockIcon" class="w-5 h-5 text-white" />
+        </div>
+        <div>
+          <UiCardTitle class="text-base">
+            {{ $t('settings.sessionLifetime') }}
+          </UiCardTitle>
+          <UiCardDescription>{{ $t('settings.sessionLifetimeDesc') }}</UiCardDescription>
+        </div>
+      </div>
+    </UiCardHeader>
+    <UiCardContent class="pt-5 space-y-1.5">
+      <div class="flex items-center gap-2">
+        <UiSelect :model-value="sessionLifetimeDays" @update:model-value="saveSessionLifetime">
+          <UiSelectTrigger
+            class="w-full max-w-xs"
+            :aria-label="$t('settings.sessionLifetime')"
+            :disabled="!sessionLifetimeDays"
+          >
+            <UiSelectValue />
+          </UiSelectTrigger>
+          <UiSelectContent>
+            <UiSelectItem v-for="days in [1, 7, 30, 90]" :key="days" :value="String(days)">
+              {{ formatDays(days) }}
+            </UiSelectItem>
+          </UiSelectContent>
+        </UiSelect>
+        <SaveIndicator :status="saveStatus.sessionLifetime ?? 'idle'" />
+      </div>
+      <p class="text-xs text-muted-foreground">{{ $t('settings.sessionLifetimeNote') }}</p>
+    </UiCardContent>
+  </UiCard>
+
   <!-- API Key -->
   <UiCard
     v-motion
@@ -182,11 +224,15 @@
 </template>
 
 <script setup lang="ts">
-import { UserIcon, ShieldIcon, KeyIcon } from 'lucide-vue-next';
+import { UserIcon, ShieldIcon, KeyIcon, ClockIcon } from 'lucide-vue-next';
 import type { ApiError } from '~/types/api';
 import { toast } from 'vue-sonner';
 
 const api = useApi();
+const { locale } = useI18n();
+const { saveStatus, initFields, patchPreference } = useAutoSave();
+
+initFields(['sessionLifetime']);
 
 // ─── Password change state ───────────────────────────────────────────────────
 const passwordForm = reactive({
@@ -216,6 +262,32 @@ const apiKeyDisplay = computed(() => {
   if (apiKeyHint.value) return '••••••••••••••••••••••••••••' + apiKeyHint.value;
   return apiKey.value;
 });
+
+// ─── Session Length ──────────────────────────────────────────────────────────
+const sessionLifetimeDays = ref('');
+
+function formatDays(days: number) {
+  return new Intl.NumberFormat(locale.value, {
+    style: 'unit',
+    unit: 'day',
+    unitDisplay: 'long',
+  }).format(days);
+}
+
+async function saveSessionLifetime(value: unknown) {
+  sessionLifetimeDays.value = String(value);
+  await patchPreference('sessionLifetime', 'advanced', 'sessionLifetimeDays', Number(value));
+  if (saveStatus.sessionLifetime === 'error') await fetchSessionLifetime();
+}
+
+async function fetchSessionLifetime() {
+  try {
+    const prefs = await api.GET('/preferences');
+    sessionLifetimeDays.value = String(prefs.sessionLifetimeDays);
+  } catch (err) {
+    console.warn('[SettingsSecurity] fetchSessionLifetime failed:', err);
+  }
+}
 
 // ─── Password Change ─────────────────────────────────────────────────────────
 async function changePassword() {
@@ -329,5 +401,6 @@ function copyApiKey() {
 
 onMounted(() => {
   fetchApiKey();
+  fetchSessionLifetime();
 });
 </script>

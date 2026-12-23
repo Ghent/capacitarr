@@ -74,6 +74,13 @@ func RegisterPreferenceRoutes(protected *echo.Group, reg *services.Registry) {
 			return apiError(c, http.StatusBadRequest, "Deletion queue delay must be between 10 and 300 seconds")
 		}
 
+		// Validate session length (default to one day if omitted/zero)
+		if payload.SessionLifetimeDays == 0 {
+			payload.SessionLifetimeDays = db.DefaultSessionLifetimeDays
+		} else if !db.ValidSessionLifetimeDays[payload.SessionLifetimeDays] {
+			return apiError(c, http.StatusBadRequest, "Session length must be 1, 7, 30, or 90 days")
+		}
+
 		// Delegate to SettingsService (handles DB save, log level change, event publishing)
 		saved, err := reg.Settings.UpdatePreferences(payload)
 		if err != nil {
@@ -195,6 +202,10 @@ func RegisterPreferenceRoutes(protected *echo.Group, reg *services.Registry) {
 		}
 		if patch.BackupRetentionDays != nil && !db.ValidBackupRetentionDays[*patch.BackupRetentionDays] {
 			return apiError(c, http.StatusBadRequest, "Backup retention days must be one of: 3, 7, 14, 30")
+		}
+
+		if patch.SessionLifetimeDays != nil && !db.ValidSessionLifetimeDays[*patch.SessionLifetimeDays] {
+			return apiError(c, http.StatusBadRequest, "Session length must be 1, 7, 30, or 90 days")
 		}
 
 		saved, err := reg.Settings.PatchAdvancedPreferences(patch)

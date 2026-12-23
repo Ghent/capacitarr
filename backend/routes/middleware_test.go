@@ -32,6 +32,7 @@ func setupAuthTest(t *testing.T, cfg *config.Config) *echo.Echo {
 	if err := database.Create(&user).Error; err != nil {
 		t.Fatalf("Failed to create test user: %v", err)
 	}
+	testutil.SeedTestSession(t, database)
 
 	bus := events.NewEventBus()
 	reg := services.NewRegistry(database, bus, cfg)
@@ -55,9 +56,9 @@ func TestMiddleware_ValidJWT(t *testing.T) {
 	e := setupAuthTest(t, cfg)
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub":                        "testadmin",
-		"exp":                        time.Now().Add(24 * time.Hour).Unix(),
-		services.SessionBindingClaim: services.SessionBinding(cfg.JWTSecret, testutil.TestUserHash),
+		"sub": "testadmin",
+		"exp": time.Now().Add(24 * time.Hour).Unix(),
+		"jti": testutil.TestSessionID,
 	})
 	tokenString, err := token.SignedString([]byte(cfg.JWTSecret))
 	if err != nil {
@@ -80,9 +81,9 @@ func TestMiddleware_ExpiredJWT(t *testing.T) {
 	e := setupAuthTest(t, cfg)
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub":                        "testadmin",
-		"exp":                        time.Now().Add(-1 * time.Hour).Unix(), // expired
-		services.SessionBindingClaim: services.SessionBinding(cfg.JWTSecret, testutil.TestUserHash),
+		"sub": "testadmin",
+		"exp": time.Now().Add(-1 * time.Hour).Unix(), // expired
+		"jti": testutil.TestSessionID,
 	})
 	tokenString, err := token.SignedString([]byte(cfg.JWTSecret))
 	if err != nil {
@@ -120,9 +121,9 @@ func TestMiddleware_WrongSigningKey(t *testing.T) {
 	e := setupAuthTest(t, cfg)
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub":                        "testadmin",
-		"exp":                        time.Now().Add(24 * time.Hour).Unix(),
-		services.SessionBindingClaim: services.SessionBinding(cfg.JWTSecret, testutil.TestUserHash),
+		"sub": "testadmin",
+		"exp": time.Now().Add(24 * time.Hour).Unix(),
+		"jti": testutil.TestSessionID,
 	})
 	tokenString, err := token.SignedString([]byte("wrong-secret")) // nosemgrep: go.jwt-go.security.jwt.hardcoded-jwt-key — test-only: intentionally wrong key to verify rejection
 	if err != nil {
@@ -218,9 +219,9 @@ func TestMiddleware_JWTCookie(t *testing.T) {
 	e := setupAuthTest(t, cfg)
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub":                        "testadmin",
-		"exp":                        time.Now().Add(24 * time.Hour).Unix(),
-		services.SessionBindingClaim: services.SessionBinding(cfg.JWTSecret, testutil.TestUserHash),
+		"sub": "testadmin",
+		"exp": time.Now().Add(24 * time.Hour).Unix(),
+		"jti": testutil.TestSessionID,
 	})
 	tokenString, err := token.SignedString([]byte(cfg.JWTSecret))
 	if err != nil {
@@ -238,91 +239,8 @@ func TestMiddleware_JWTCookie(t *testing.T) {
 	}
 }
 
-func TestMiddleware_ProxyAuthHeader(t *testing.T) {
+func TestMiddleware_IgnoresProxyUserHeader(t *testing.T) {
 	cfg := testutil.TestConfig()
-	cfg.AuthHeader = "Remote-User"
-	_, nets := config.ParseTrustedProxies("192.0.2.0/24")
-	cfg.TrustedProxies = []string{"192.0.2.0/24"}
-	cfg.TrustedProxyNets = nets
-	e := setupAuthTest(t, cfg)
-
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/protected", nil)
-	req.Header.Set("Remote-User", "proxy-user")
-	rec := httptest.NewRecorder()
-
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Errorf("Expected 200 for proxy auth, got %d: %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestMiddleware_ProxyAuthHeader_RequiresTrustedProxies(t *testing.T) {
-	cfg := testutil.TestConfig()
-	cfg.AuthHeader = "Remote-User"
-	e := setupAuthTest(t, cfg)
-
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/protected", nil)
-	req.Header.Set("Remote-User", "proxy-user")
-	rec := httptest.NewRecorder()
-
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("Expected 401 when AUTH_HEADER is set without TRUSTED_PROXIES, got %d: %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestMiddleware_ProxyAuthHeader_UntrustedIgnoredFallsBackToJWT(t *testing.T) {
-	cfg := testutil.TestConfig()
-	cfg.AuthHeader = "Remote-User"
-	_, nets := config.ParseTrustedProxies("10.0.0.0/8")
-	cfg.TrustedProxies = []string{"10.0.0.0/8"}
-	cfg.TrustedProxyNets = nets
-	e := setupAuthTest(t, cfg)
-
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub":                        "testadmin",
-		"exp":                        time.Now().Add(24 * time.Hour).Unix(),
-		services.SessionBindingClaim: services.SessionBinding(cfg.JWTSecret, testutil.TestUserHash),
-	})
-	tokenString, err := token.SignedString([]byte(cfg.JWTSecret))
-	if err != nil {
-		t.Fatalf("Failed to sign token: %v", err)
-	}
-
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/protected", nil)
-	req.Header.Set("Remote-User", "spoofed-user")
-	req.AddCookie(&http.Cookie{Name: "jwt", Value: tokenString}) // nosemgrep — test request: HttpOnly/Secure are set by the server when issuing cookies, not when sending them in test requests
-	rec := httptest.NewRecorder()
-
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Errorf("Expected 200 for JWT when spoofed proxy header is ignored, got %d: %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestMiddleware_ProxyAuthHeader_Empty(t *testing.T) {
-	cfg := testutil.TestConfig()
-	cfg.AuthHeader = "Remote-User"
-	e := setupAuthTest(t, cfg)
-
-	// Empty header value should fall through to other auth methods
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/protected", nil)
-	req.Header.Set("Remote-User", "")
-	rec := httptest.NewRecorder()
-
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("Expected 401 for empty proxy auth header, got %d", rec.Code)
-	}
-}
-
-func TestMiddleware_ProxyAuthDisabled(t *testing.T) {
-	cfg := testutil.TestConfig()
-	cfg.AuthHeader = "" // proxy auth not configured
 	e := setupAuthTest(t, cfg)
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/protected", nil)
@@ -331,9 +249,8 @@ func TestMiddleware_ProxyAuthDisabled(t *testing.T) {
 
 	e.ServeHTTP(rec, req)
 
-	// Without AuthHeader configured, the header should be ignored
 	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("Expected 401 when proxy auth is disabled, got %d", rec.Code)
+		t.Errorf("Expected 401 for a proxy user header, got %d", rec.Code)
 	}
 }
 
@@ -367,24 +284,6 @@ func TestMiddleware_MalformedAuthorizationHeader(t *testing.T) {
 	}
 }
 
-func TestMiddleware_ProxyAuthHeader_UntrustedHeaderOnly(t *testing.T) {
-	cfg := testutil.TestConfig()
-	cfg.AuthHeader = "Remote-User"
-	_, nets := config.ParseTrustedProxies("10.0.0.0/8")
-	cfg.TrustedProxyNets = nets
-	e := setupAuthTest(t, cfg)
-
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/protected", nil)
-	req.Header.Set("Remote-User", "proxy-user")
-	rec := httptest.NewRecorder()
-
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("Expected 401 for header-only auth from untrusted IP, got %d: %s", rec.Code, rec.Body.String())
-	}
-}
-
 func TestMiddleware_SessionEndsWhenCredentialsChange(t *testing.T) {
 	const original = "original-password"
 	tests := []struct {
@@ -406,7 +305,7 @@ func TestMiddleware_SessionEndsWhenCredentialsChange(t *testing.T) {
 			if _, err := reg.Auth.Bootstrap("testadmin", original); err != nil {
 				t.Fatalf("Bootstrap: %v", err)
 			}
-			token, err := reg.Auth.Login("testadmin", original)
+			token, _, err := reg.Auth.Login("testadmin", original)
 			if err != nil {
 				t.Fatalf("Login: %v", err)
 			}
@@ -434,7 +333,7 @@ func TestMiddleware_SessionEndsWhenCredentialsChange(t *testing.T) {
 	}
 }
 
-func TestMiddleware_JWTWithoutSessionBinding(t *testing.T) {
+func TestMiddleware_JWTWithoutStoredSession(t *testing.T) {
 	cfg := testutil.TestConfig()
 	e := setupAuthTest(t, cfg)
 
@@ -451,6 +350,6 @@ func TestMiddleware_JWTWithoutSessionBinding(t *testing.T) {
 	e.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("Expected 401 for a token without a session binding, got %d", rec.Code)
+		t.Errorf("Expected 401 for a token without a stored session, got %d", rec.Code)
 	}
 }

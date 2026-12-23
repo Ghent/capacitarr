@@ -141,7 +141,7 @@ All services accept `*gorm.DB` and `*events.EventBus` in their constructor and a
 | | PosterOverlayService | Poster overlay lifecycle (apply, restore, update all) |
 | **External** | IntegrationService | CRUD, test connections, sync data |
 | | RecoveryService | Integration recovery with exponential backoff |
-| | AuthService | Login, change password, generate API keys |
+| | AuthService | Single owner account, stored sessions, API keys |
 | | NotificationChannelService | CRUD for notification channels |
 | | NotificationDispatchService | Two-gate flush, digest, and alerts |
 | | VersionService | Update check via GitHub releases |

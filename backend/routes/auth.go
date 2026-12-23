@@ -24,33 +24,13 @@ func RegisterAuthRoutes(public *echo.Group, protected *echo.Group, reg *services
 	cfg := reg.Cfg
 
 	// Auth status — public endpoint for first-login UX detection.
-	// Also detects AUTH_HEADER misconfiguration: if AUTH_HEADER is set but the
-	// configured header is absent from this request, the user is likely accessing
-	// the application directly (not through the expected reverse proxy), which
-	// means AUTH_HEADER would allow authentication bypass from anyone who
-	// adds the header manually. The frontend uses this flag to show a warning.
 	public.GET("/auth/status", func(c echo.Context) error {
 		initialized, err := reg.Auth.IsInitialized()
 		if err != nil {
 			return apiError(c, http.StatusInternalServerError, "Failed to check auth status")
 		}
 
-		response := map[string]any{
-			"initialized": initialized,
-		}
-
-		// SECURITY: Detect missing reverse proxy when AUTH_HEADER is configured.
-		// If AUTH_HEADER is set but this request doesn't contain the header value,
-		// the user is accessing directly without a proxy — a dangerous misconfiguration.
-		if cfg.AuthHeader != "" {
-			headerValue := strings.TrimSpace(c.Request().Header.Get(cfg.AuthHeader))
-			if headerValue == "" {
-				response["authHeaderWarning"] = "AUTH_HEADER is configured (" + cfg.AuthHeader + ") but no proxy header was detected in this request. " +
-					"Capacitarr only trusts this header from addresses in TRUSTED_PROXIES. Bind the server so only your reverse proxy can reach it, or remove AUTH_HEADER."
-			}
-		}
-
-		return c.JSON(http.StatusOK, response)
+		return c.JSON(http.StatusOK, map[string]any{"initialized": initialized})
 	})
 
 	// Rate-limit login endpoint: 10 attempts per IP per 15-minute window
@@ -81,7 +61,7 @@ func RegisterAuthRoutes(public *echo.Group, protected *echo.Group, reg *services
 		}
 
 		// Delegate credential check + JWT generation + event publishing to AuthService
-		tokenString, loginErr := reg.Auth.Login(req.Username, req.Password)
+		tokenString, expires, loginErr := reg.Auth.Login(req.Username, req.Password)
 		if loginErr != nil {
 			return apiError(c, http.StatusUnauthorized, "Invalid credentials")
 		}
@@ -91,7 +71,7 @@ func RegisterAuthRoutes(public *echo.Group, protected *echo.Group, reg *services
 		c.SetCookie(&http.Cookie{ //nolint:gosec // nosemgrep — Secure flag is conditionally set via cfg.SecureCookies for HTTPS deployments; not all self-hosted environments use HTTPS
 			Name:     "jwt",
 			Value:    tokenString,
-			Expires:  time.Now().Add(24 * time.Hour),
+			Expires:  expires,
 			HttpOnly: true,
 			Secure:   cfg.SecureCookies,
 			Path:     cfg.BaseURL,
@@ -105,7 +85,7 @@ func RegisterAuthRoutes(public *echo.Group, protected *echo.Group, reg *services
 		c.SetCookie(&http.Cookie{ //nolint:gosec // nosemgrep — HttpOnly intentionally false: cookie contains no secrets (just "true"), allows SPA JavaScript auth state detection. Secure flag conditional via cfg.SecureCookies
 			Name:     "authenticated",
 			Value:    "true",
-			Expires:  time.Now().Add(24 * time.Hour),
+			Expires:  expires,
 			HttpOnly: false,
 			Secure:   cfg.SecureCookies,
 			Path:     cfg.BaseURL,
@@ -118,6 +98,12 @@ func RegisterAuthRoutes(public *echo.Group, protected *echo.Group, reg *services
 	// Logout is public so an expired JWT can still clear cookies. RequireAuth
 	// would 401 before the cookies could be invalidated.
 	public.POST("/auth/logout", func(c echo.Context) error {
+		token, isBearer := strings.CutPrefix(c.Request().Header.Get("Authorization"), "Bearer ")
+		if cookie, err := c.Cookie("jwt"); !isBearer && err == nil {
+			token = cookie.Value
+		}
+		endErr := reg.Auth.EndSession(token)
+
 		expired := time.Unix(0, 0)
 		c.SetCookie(&http.Cookie{ //nolint:gosec // nosemgrep — Secure flag is conditionally set via cfg.SecureCookies for HTTPS deployments; not all self-hosted environments use HTTPS
 			Name:     "jwt",
@@ -139,6 +125,10 @@ func RegisterAuthRoutes(public *echo.Group, protected *echo.Group, reg *services
 			Path:     cfg.BaseURL,
 			SameSite: http.SameSiteLaxMode,
 		})
+		if endErr != nil {
+			slog.Error("Failed to end session", "component", "auth", "operation", "logout", "error", endErr)
+			return apiError(c, http.StatusInternalServerError, "Failed to end the session")
+		}
 		return c.JSON(http.StatusOK, map[string]string{"message": "success"})
 	})
 
@@ -160,7 +150,7 @@ func RegisterAuthRoutes(public *echo.Group, protected *echo.Group, reg *services
 		if req.CurrentPassword == "" || req.NewPassword == "" {
 			return apiError(c, http.StatusBadRequest, "Current and new password are required")
 		}
-		if len(req.NewPassword) < 8 {
+		if len(req.NewPassword) < services.MinPasswordLength {
 			return apiError(c, http.StatusBadRequest, "New password must be at least 8 characters")
 		}
 

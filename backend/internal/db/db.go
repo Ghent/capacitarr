@@ -135,6 +135,7 @@ func seedDefaultPreferences(database *gorm.DB) (PreferenceSet, error) {
 		SunsetDays:            30,
 		SunsetLabel:           "capacitarr-sunset",
 		BackupRetentionDays:   7,
+		SessionLifetimeDays:   DefaultSessionLifetimeDays,
 	}
 	err := database.Where(PreferenceSet{ID: 1}).Attrs(pref).FirstOrCreate(&pref).Error
 	return pref, err

@@ -60,6 +60,15 @@ var ValidBackupRetentionDays = map[int]bool{
 	3: true, 7: true, 14: true, 30: true,
 }
 
+// DefaultSessionLifetimeDays is how long a sign-in lasts unless the user changes it.
+const DefaultSessionLifetimeDays = 1
+
+// ValidSessionLifetimeDays defines the allowed session lengths. There is no
+// unlimited option, because a copied session would then never expire.
+var ValidSessionLifetimeDays = map[int]bool{
+	1: true, 7: true, 30: true, 90: true,
+}
+
 // ValidNotificationLevels defines the allowed notification level values.
 var ValidNotificationLevels = map[string]bool{
 	"off": true, "critical": true, "important": true,

@@ -23,8 +23,8 @@ request to start from. The files in `scripts/zap/` provide that:
 | File | Purpose |
 |------|---------|
 | `compose.yml` | The isolated app, a fake Radarr, and ZAP. |
-| `hook.py` | Checks that protected operations reject anonymous requests, logs in, seeds data, and sends one valid request per operation through ZAP. |
-| `client.js` | Varies the client address so rate limits do not block the scan, and tags attack requests in the app log. |
+| `hook.py` | Checks that protected operations reject anonymous requests, logs in, seeds data, and sends one valid request per operation through ZAP. Also relays each connection from its own loopback address, so rate limits do not block the scan. |
+| `client.js` | Asks for a new connection per request, and tags attack requests in the app log. |
 | `rules.tsv` | Known false positives, limited to the URLs where they occur. |
 | `check_coverage.py` | Fails the run on missed operations, a lost session, malformed SQL, server errors, or panics, using the app's own log. |
 
@@ -36,7 +36,7 @@ except for reads without path parameters, which are requested automatically.
 
 - A PASS means that ZAP found nothing, not that a class of bug is absent.
 - `/events` never completes, so only its authentication is checked.
-- The requests that wipe data run once and are not attacked. They take no input.
+- Logout and the requests that wipe data run once and are not attacked. They take no input.
 - Username and password changes are attacked with a wrong current password. A valid one would end the session and stop the scan.
 - Rate limits are deliberately avoided here. Unit tests cover them.
 

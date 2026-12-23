@@ -2,6 +2,18 @@
 
 This guide covers common issues you may encounter when running Capacitarr and how to resolve them.
 
+## Forgotten Password
+
+Set a new password from the server that runs Capacitarr. The container must be running:
+
+```bash
+docker exec -it capacitarr capacitarr reset-password
+```
+
+The first `capacitarr` is the container name, so change it if yours is different. The command shows your username and asks for the new password twice. Nothing appears while you type. It signs out all sessions and leaves your API key and settings unchanged.
+
+If you see "Too many requests" when you sign in, wait 15 minutes or restart the container.
+
 ## Integration Connection Failures
 
 ### Symptoms

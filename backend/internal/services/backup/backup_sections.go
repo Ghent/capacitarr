@@ -27,6 +27,9 @@ func (s *BackupService) importPreferences(tx *gorm.DB, p *PreferencesExport) err
 	if p.BackupRetentionDays > 0 {
 		pref.BackupRetentionDays = p.BackupRetentionDays
 	}
+	if db.ValidSessionLifetimeDays[p.SessionLifetimeDays] {
+		pref.SessionLifetimeDays = p.SessionLifetimeDays
+	}
 	if p.PosterOverlayStyle != "" {
 		pref.PosterOverlayStyle = p.PosterOverlayStyle
 	}
