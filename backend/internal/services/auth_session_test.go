@@ -1,6 +1,7 @@
 package services
 
 import (
+	"crypto/rand"
 	"errors"
 	"testing"
 	"time"
@@ -48,7 +49,7 @@ func TestSession_EndSessionIgnoresForeignTokens(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseToken: %v", err)
 	}
-	forged, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("another-key"))
+	forged, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(rand.Text()))
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
