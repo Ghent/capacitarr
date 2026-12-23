@@ -93,6 +93,7 @@ type HealthReporter interface {
 	ReportFailure(id uint, err error)
 	ReportSuccess(id uint)
 	Refresh(id uint)
+	RecordManualTest(id uint, testErr error)
 }
 
 // IntegrationService manages integration CRUD, connection testing, and
@@ -272,39 +273,106 @@ type TestConnectionResult struct {
 // TestConnection tests connectivity to an integration given a type, URL, and API key.
 // If apiKey is empty or masked and integrationID is provided, the stored key is used.
 //
-// This is a pure diagnostic — it does NOT publish events, send notifications,
-// or mutate health/sync state. The user is staring at the result in the UI.
-// Health state tracking is the responsibility of IntegrationHealthService.
+// When integrationID refers to a saved integration and the probed credentials
+// match that saved row, the result is recorded on last_error and
+// consecutive_failures. Enabled integrations go through the health service so
+// poller eligibility stays aligned. last_sync is left unchanged, and manual
+// tests still do not publish notification events.
 func (s *IntegrationService) TestConnection(intType, url, apiKey string, integrationID *int) TestConnectionResult {
-	// Resolve masked or empty API keys to the stored value
-	if (apiKey == "" || db.IsMaskedKey(apiKey)) && integrationID != nil && *integrationID > 0 {
+	var saved *db.IntegrationConfig
+	if integrationID != nil && *integrationID > 0 {
 		existing, err := s.GetByID(uint(*integrationID))
 		if err == nil {
-			apiKey = existing.APIKey
+			saved = existing
+			if apiKey == "" || db.IsMaskedKey(apiKey) {
+				apiKey = existing.APIKey
+			}
 		}
 	}
+
+	result := TestConnectionResult{Success: true, Message: "Connection successful"}
 
 	// All integration types use the factory + capability interface discovery
 	rawClient := integrations.CreateClient(intType, url, apiKey)
 	if rawClient == nil {
-		return TestConnectionResult{Success: false, Error: "Unknown integration type"}
+		result = TestConnectionResult{Success: false, Error: "Unknown integration type"}
+	} else if conn, ok := rawClient.(integrations.Connectable); !ok {
+		result = TestConnectionResult{Success: false, Error: "Integration type does not support connection testing"}
+	} else if err := conn.TestConnection(); err != nil {
+		result = TestConnectionResult{Success: false, Error: err.Error()}
 	}
 
-	conn, ok := rawClient.(integrations.Connectable)
-	if !ok {
-		return TestConnectionResult{Success: false, Error: "Integration type does not support connection testing"}
+	if saved != nil && savedCredentialsMatch(saved, intType, url, apiKey) {
+		s.persistConnectionTest(saved.ID, result)
+		if result.Success {
+			s.InvalidateRuleValueCache(*integrationID)
+		}
 	}
 
-	if err := conn.TestConnection(); err != nil {
-		return TestConnectionResult{Success: false, Error: err.Error()}
+	return result
+}
+
+func savedCredentialsMatch(saved *db.IntegrationConfig, intType, url, apiKey string) bool {
+	return saved.Type == intType && saved.URL == url && saved.APIKey == apiKey
+}
+
+// persistConnectionTest records a matching saved-integration test result.
+// Enabled integrations are applied through the health service. If no health
+// reporter is wired, the DB fields are updated directly.
+func (s *IntegrationService) persistConnectionTest(id uint, result TestConnectionResult) {
+	var testErr error
+	if !result.Success {
+		msg := result.Error
+		if msg == "" {
+			msg = "connection failed"
+		}
+		testErr = errors.New(msg)
 	}
 
-	// On success, invalidate cached rule values so fresh data is fetched
-	if integrationID != nil && *integrationID > 0 {
-		s.InvalidateRuleValueCache(*integrationID)
+	if s.healthReporter != nil {
+		s.healthReporter.RecordManualTest(id, testErr)
+		return
 	}
 
-	return TestConnectionResult{Success: true, Message: "Connection successful"}
+	lastError := ""
+	if testErr != nil {
+		lastError = testErr.Error()
+	}
+	if err := s.recordConnectionTest(id, lastError); err != nil {
+		slog.Error("Failed to persist connection test result",
+			"component", "integrations", "integrationID", id, "error", err)
+	}
+}
+
+// recordConnectionTest updates last_error and consecutive_failures from a
+// manual connection test. Success clears the error and failure count.
+// Failure stores the error and increments the count. last_sync is unchanged.
+func (s *IntegrationService) recordConnectionTest(id uint, lastError string) error {
+	cfg, err := s.GetByID(id)
+	if err != nil {
+		return err
+	}
+	failures := 0
+	if lastError != "" {
+		failures = cfg.ConsecutiveFailures + 1
+	}
+	return s.UpdateConnectionStatus(id, lastError, failures)
+}
+
+// UpdateConnectionStatus writes last_error and consecutive_failures without
+// changing last_sync. Used by manual connection tests.
+func (s *IntegrationService) UpdateConnectionStatus(id uint, lastError string, consecutiveFailures int) error {
+	result := s.db.Model(&db.IntegrationConfig{}).Where("id = ?", id).Updates(map[string]any{
+		"last_error":           lastError,
+		"consecutive_failures": consecutiveFailures,
+	})
+	if result.Error != nil {
+		return fmt.Errorf("failed to update connection status: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // FetchRuleValues retrieves autocomplete values for a given rule field action
@@ -563,6 +631,7 @@ func (s *IntegrationService) PartialUpdate(id uint, update IntegrationUpdate) (*
 	// Config changed → clear stale sync status
 	existing.LastError = ""
 	existing.LastSync = nil
+	existing.ConsecutiveFailures = 0
 
 	if err := s.db.Save(existing).Error; err != nil {
 		return nil, fmt.Errorf("failed to update integration: %w", err)

@@ -478,15 +478,17 @@ func (h *IntegrationHealthService) Refresh(id uint) {
 		existing.Name = cfg.Name
 		existing.URL = cfg.URL
 		existing.APIKey = cfg.APIKey
-		// PartialUpdate clears LastError when config changes. Treat the
-		// integration as immediately eligible so the poller does not skip
-		// it until the next process restart.
+		existing.LastError = cfg.LastError
+		existing.ConsecutiveFailures = cfg.ConsecutiveFailures
+		existing.Healthy = cfg.LastError == ""
 		if cfg.LastError == "" {
-			existing.Healthy = true
-			existing.LastError = ""
-			existing.ConsecutiveFailures = 0
+			// PartialUpdate or a successful Test clears LastError. Treat the
+			// integration as immediately eligible so the poller does not skip
+			// it until the next process restart.
 			existing.NotificationSent = false
 			existing.NextCheck = now
+		} else {
+			existing.NotificationSent = cfg.ConsecutiveFailures >= connectionFailureThreshold
 		}
 		return
 	}
@@ -502,6 +504,60 @@ func (h *IntegrationHealthService) Refresh(id uint) {
 		ConsecutiveFailures: cfg.ConsecutiveFailures,
 		NextCheck:           now,
 		NotificationSent:    cfg.LastError != "" && cfg.ConsecutiveFailures >= connectionFailureThreshold,
+	}
+}
+
+// RecordManualTest applies a user-initiated connection test to a saved
+// integration. It updates lastError, consecutiveFailures, and in-memory
+// health for enabled integrations, but does not change lastSync and does
+// not publish down/recovery notifications. Disabled integrations get a DB
+// update only and stay out of health tracking.
+func (h *IntegrationHealthService) RecordManualTest(id uint, testErr error) {
+	cfg, err := h.integrationSvc.GetByID(id)
+	if err != nil {
+		slog.Warn("Health: failed to load integration for manual test",
+			"component", "health", "integrationID", id, "error", err)
+		return
+	}
+
+	lastError := ""
+	failures := cfg.ConsecutiveFailures
+	if testErr != nil {
+		lastError = testErr.Error()
+		if lastError == "" {
+			lastError = "connection failed"
+		}
+		failures++
+	} else {
+		failures = 0
+	}
+
+	if cfg.Enabled {
+		now := time.Now()
+		h.mu.Lock()
+		if state, ok := h.states[id]; ok {
+			state.LastCheck = now
+			if testErr != nil {
+				state.Healthy = false
+				state.ConsecutiveFailures++
+				state.LastError = lastError
+				state.NextCheck = now.Add(state.nextBackoff())
+				failures = state.ConsecutiveFailures
+			} else {
+				state.Healthy = true
+				state.ConsecutiveFailures = 0
+				state.LastError = ""
+				state.NextCheck = now.Add(healthCheckInterval)
+				state.NotificationSent = false
+				failures = 0
+			}
+		}
+		h.mu.Unlock()
+	}
+
+	if dbErr := h.integrationSvc.UpdateConnectionStatus(id, lastError, failures); dbErr != nil {
+		slog.Error("Health: failed to persist manual test result",
+			"component", "health", "integrationID", id, "error", dbErr)
 	}
 }
 

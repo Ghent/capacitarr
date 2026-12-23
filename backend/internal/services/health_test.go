@@ -563,6 +563,127 @@ func TestHealthService_RefreshUpdatesConnectionDetails(t *testing.T) {
 	}
 }
 
+func TestHealthService_RefreshSyncsPersistedFailure(t *testing.T) {
+	database := setupTestDB(t)
+	bus := newTestBus(t)
+	integrationSvc := NewIntegrationService(database, bus)
+	healthSvc := NewIntegrationHealthService(integrationSvc, bus)
+	integrationSvc.SetHealthReporter(healthSvc)
+
+	created, err := integrationSvc.Create(db.IntegrationConfig{
+		Type: "sonarr", Name: "Firefly Sonarr", URL: "http://localhost:8989",
+		APIKey: "key1", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := database.Model(&db.IntegrationConfig{}).Where("id = ?", created.ID).Updates(map[string]any{
+		"last_error":           "connection reset by peer",
+		"consecutive_failures": 3,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	healthSvc.Refresh(created.ID)
+
+	healthSvc.mu.Lock()
+	state := healthSvc.states[created.ID]
+	healthSvc.mu.Unlock()
+	if state == nil {
+		t.Fatal("expected health state after refresh")
+	}
+	if state.Healthy {
+		t.Error("expected refreshed integration to be unhealthy")
+	}
+	if state.LastError != "connection reset by peer" {
+		t.Errorf("LastError = %q, want connection reset by peer", state.LastError)
+	}
+	if state.ConsecutiveFailures != 3 {
+		t.Errorf("ConsecutiveFailures = %d, want 3", state.ConsecutiveFailures)
+	}
+	if healthSvc.HealthyIDs()[created.ID] {
+		t.Error("expected failed integration absent from HealthyIDs")
+	}
+}
+
+func TestHealthService_RecordManualTest_NoNotificationsOrLastSync(t *testing.T) {
+	database := setupTestDB(t)
+	bus := newTestBus(t)
+	integrationSvc := NewIntegrationService(database, bus)
+	healthSvc := NewIntegrationHealthService(integrationSvc, bus)
+
+	syncTime := time.Now().UTC().Truncate(time.Second)
+	created, err := integrationSvc.Create(db.IntegrationConfig{
+		Type: "sonarr", Name: "Firefly Sonarr", URL: "http://localhost:8989",
+		APIKey: "key1", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Model(&db.IntegrationConfig{}).Where("id = ?", created.ID).Updates(map[string]any{
+		"last_error":           "old error",
+		"consecutive_failures": 2,
+		"last_sync":            syncTime,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	healthSvc.seed()
+
+	ch := bus.Subscribe()
+	defer bus.Unsubscribe(ch)
+
+	healthSvc.RecordManualTest(created.ID, errors.New("unauthorized"))
+
+	var failed db.IntegrationConfig
+	if err := database.First(&failed, created.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if failed.LastError != "unauthorized" {
+		t.Errorf("LastError = %q, want unauthorized", failed.LastError)
+	}
+	if failed.ConsecutiveFailures != 3 {
+		t.Errorf("ConsecutiveFailures = %d, want 3", failed.ConsecutiveFailures)
+	}
+	if failed.LastSync == nil || !failed.LastSync.Equal(syncTime) {
+		t.Errorf("LastSync changed: got %v, want %v", failed.LastSync, syncTime)
+	}
+	if healthSvc.IsHealthy(created.ID) {
+		t.Error("expected integration to be unhealthy after failed manual test")
+	}
+
+	healthSvc.RecordManualTest(created.ID, nil)
+
+	var recovered db.IntegrationConfig
+	if err := database.First(&recovered, created.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if recovered.LastError != "" {
+		t.Errorf("expected LastError cleared, got %q", recovered.LastError)
+	}
+	if recovered.ConsecutiveFailures != 0 {
+		t.Errorf("expected ConsecutiveFailures 0, got %d", recovered.ConsecutiveFailures)
+	}
+	if recovered.LastSync == nil || !recovered.LastSync.Equal(syncTime) {
+		t.Errorf("LastSync changed after success: got %v, want %v", recovered.LastSync, syncTime)
+	}
+	if !healthSvc.IsHealthy(created.ID) {
+		t.Error("expected integration to be healthy after successful manual test")
+	}
+
+	timeout := time.After(100 * time.Millisecond)
+	for {
+		select {
+		case evt := <-ch:
+			switch evt.EventType() {
+			case "integration_test_failed", "integration_recovered", "integration_recovery_attempt":
+				t.Errorf("manual test must not publish %s", evt.EventType())
+			}
+		case <-timeout:
+			return
+		}
+	}
+}
+
 // --------------------------------------------------------------------------
 // Recovery event: IntegrationRecoveryAttemptEvent
 // --------------------------------------------------------------------------
