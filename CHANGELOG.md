@@ -1,51 +1,27 @@
-## [3.5.0-rc.3] - 2026-12-23
+## [4.0.0] - 2026-12-23
 
-### 🐛 Bug Fixes
+### ⚠️ Upgrade Notes for v4.0.0
 
-- *(deps)* Resolve Go vulnerabilities reported by govulncheck ([5422427](https://github.com/Ghent/capacitarr/commit/5422427e694beb8e272bd033205722e1cc56fc55))
-- *(deps)* Resolve frontend vulnerabilities ([6e26f54](https://github.com/Ghent/capacitarr/commit/6e26f54adcee082251da30f380b655ccefc37c1b))
-- *(security)* Allow the Nuxt import map through CSP ([0dbad5a](https://github.com/Ghent/capacitarr/commit/0dbad5a509d08f254eeb1aad6d20599ab6f253be)) ([#78](https://github.com/Ghent/capacitarr/issues/78)) — reported by @LowkeyBiggy
-- *(plex)* Decode on-deck Rating array and request GUIDs ([f867ac9](https://github.com/Ghent/capacitarr/commit/f867ac9df6f64a04e9d434a7806bd274b9188257))
-- *(db)* Keep existing preferences when seeding defaults ([ef3e3e5](https://github.com/Ghent/capacitarr/commit/ef3e3e531191507db4771b9acafeabe037c8f995))
-- *(deps)* Resolve remaining site audit findings ([01ee0ba](https://github.com/Ghent/capacitarr/commit/01ee0ba1a0cd8de88da44a66d22e5c4593e18e2a))
-- *(integrations)* Record matching Test results on connection health ([3b7fca2](https://github.com/Ghent/capacitarr/commit/3b7fca20d936dbd69e07aad5e7e5c2be48bcd33e))
-## [3.5.0-rc.2] - 2026-09-26
+- **Back up `/config` first.** This release changes the database schema.
+- **`AUTH_HEADER` is removed.** Anyone who could reach Capacitarr directly could use that header to sign in without a password. You now sign in with your Capacitarr username and password, even behind an authentication proxy.
+- **If you only ever signed in through a proxy,** or forgot your password, set one after the upgrade: `docker exec -it capacitarr capacitarr reset-password`. See [Upgrading from `AUTH_HEADER`](https://github.com/Ghent/capacitarr/blob/main/docs/getting-started/deployment.md#upgrading-from-auth_header).
+- **There is one account.** Extra accounts that the proxy created are deleted, along with their API keys. Generate a new key if an app stops connecting.
+- **Everyone has to sign in again** once. You can choose how long you stay signed in under Settings → Security.
+- **Sign-in with OIDC is new and experimental.** It has only been tested with Dex. See the [setup guide](https://github.com/Ghent/capacitarr/blob/main/docs/getting-started/configuration.md#oidc-experimental).
+- **Replace keys if you have shared logs.** Earlier logs can contain Plex tokens, Tautulli keys, and webhook URLs.
+- **Debug mode no longer has a fixed JWT secret.** Without `JWT_SECRET`, sessions end at each restart.
+- **Custom healthchecks** must include `BASE_URL` in the path. The image now has a built-in healthcheck that does this, so you can remove your own.
+- **Installing Capacitarr as an app (PWA)** is no longer supported.
+- **If your Docker image tag is `:3`,** change it to `:4` or `:stable` to get this release.
 
 ### 🚀 Features
 
+- Generate frontend API types from OpenAPI (#61) ([fc20df2](https://github.com/Ghent/capacitarr/commit/fc20df2d26115b67ae23dac205400a9af6e7756f))
+- Bind four execution presets on one shared machine (#66) ([f39496e](https://github.com/Ghent/capacitarr/commit/f39496e3112ccc2fe09e10616615e686d82ba60f))
 - *(scorecard)* Show engine input and raw-score conversion ([18e0885](https://github.com/Ghent/capacitarr/commit/18e0885da43e1effed9437db7a11ee3a76b815bb))
 - *(frontend)* Type REST fetches through generated OpenAPI paths ([d81ebb0](https://github.com/Ghent/capacitarr/commit/d81ebb0f65469d60df889e97035606a40e95996e))
-
-### 🐛 Bug Fixes
-
-- *(deps)* Patch remaining site CVEs after Dependabot #63 ([1d5dfab](https://github.com/Ghent/capacitarr/commit/1d5dfab758f17e1280507dd6a3b54ff3bb532bec))
-## [3.5.0-rc.1] - 2026-09-25
-
-### 🚀 Features
-
-- Bind four execution presets on one shared machine (#66) ([f39496e](https://github.com/Ghent/capacitarr/commit/f39496e3112ccc2fe09e10616615e686d82ba60f))
-
-### 🐛 Bug Fixes
-
-- Cancel sunset holds when leaving sunset mode ([2a2f09b](https://github.com/Ghent/capacitarr/commit/2a2f09b4078aaae44d57e6e262dc5f68a8114b4e))
-- Honest sunset executor (IntegrationID, unclaim, batch size) ([324f693](https://github.com/Ghent/capacitarr/commit/324f693c857fb8f07947d156bab2cb611f1a1f63))
-- Fold sunset into shared score-filter-expand pipeline ([b0a1d10](https://github.com/Ghent/capacitarr/commit/b0a1d1083cf8fc5204232562de5a2642378db3da))
-- Mode-change exits and sunset hold protocol ([970a97b](https://github.com/Ghent/capacitarr/commit/970a97be5827cfd908f7b4e6b284fd666675ad56))
-- Live-admit unheld candidates when sunset escalate cannot meet target ([c1014b6](https://github.com/Ghent/capacitarr/commit/c1014b6d8eb0a6b44f7842638b13782366e6947b))
-- Posters on create, engine rescore, and DiskGroupPolicy bindings ([4708f29](https://github.com/Ghent/capacitarr/commit/4708f29f0e3ed8622f554d516427c445c6453a79))
-## [3.4.1-rc.2] - 2026-09-23
-
-### 🚀 Features
-
-- Generate frontend API types from OpenAPI ([60c2771](https://github.com/Ghent/capacitarr/commit/60c2771744348e7948bf782bd18c1a71055e37a2))
-
-### 🐛 Bug Fixes
-
-- *(release)* Mark SemVer pre-releases and serialize tag workflows ([77e2b98](https://github.com/Ghent/capacitarr/commit/77e2b981438cd70540a3c5b54f4b14e233b99300))
-- *(sonarr)* Fetch episode files in one request per poll ([1c02bfc](https://github.com/Ghent/capacitarr/commit/1c02bfc94a2de9ac6564af0c96f03b0acf995096))
-- Keep delete, import, and reset on one trust path ([26fe8d5](https://github.com/Ghent/capacitarr/commit/26fe8d5b4313ce3d2670a78a9b512ee5e228c113))
-- Make deletion queue overflow and preview scale visible ([693842d](https://github.com/Ghent/capacitarr/commit/693842daf31cd4c8d55c4edb6ee9df9ca4d25c57))
-## [3.4.1-rc.1] - 2026-09-22
+- *(auth)* [**breaking**] Use a single login with stored sessions ([11555ec](https://github.com/Ghent/capacitarr/commit/11555ecde54537c6e316ae63f46cc3999d0d05b7))
+- *(auth)* Add optional OIDC sign-in ([35f616a](https://github.com/Ghent/capacitarr/commit/35f616ab86622c66595820003e00d8bfaf66f96e))
 
 ### 🐛 Bug Fixes
 
@@ -56,6 +32,38 @@
 - *(deps)* Restore CI workflows and unblock the Docker image build ([1cf61f9](https://github.com/Ghent/capacitarr/commit/1cf61f945ba99ebac7a0d3164632650ddfd54d8d))
 - *(jellyfin)* Send MediaBrowser Authorization for Jellyfin 12 ([311c32b](https://github.com/Ghent/capacitarr/commit/311c32bd6722271c6a8a0d1852cf41d67924c3b3)) — reported by @coolhand72 ([#42](https://github.com/Ghent/capacitarr/issues/42))
 - *(health)* Track integrations enabled after startup ([a754382](https://github.com/Ghent/capacitarr/commit/a7543820a1b0cd7463c1d3b8b6c2fafdee7637a1)) — reported by @trevorswanson ([#41](https://github.com/Ghent/capacitarr/issues/41))
+- *(release)* Mark SemVer pre-releases and serialize tag workflows ([77e2b98](https://github.com/Ghent/capacitarr/commit/77e2b981438cd70540a3c5b54f4b14e233b99300))
+- *(sonarr)* Fetch episode files in one request per poll (#51) ([cbbd949](https://github.com/Ghent/capacitarr/commit/cbbd949c05c45a6cd264121a292a7d2e7316e20b))
+- Failed delete, import, and reset must not lie (#60) ([23649e2](https://github.com/Ghent/capacitarr/commit/23649e21cb3fdedb10145bda8cf56203a7489a3c))
+- Deletion queue overflow and preview scale guards (#59) ([c0c159c](https://github.com/Ghent/capacitarr/commit/c0c159c5a288f1c78678d9afdae071484c3be0c9))
+- Cancel sunset holds when leaving sunset mode ([2a2f09b](https://github.com/Ghent/capacitarr/commit/2a2f09b4078aaae44d57e6e262dc5f68a8114b4e))
+- Honest sunset executor (IntegrationID, unclaim, batch size) ([324f693](https://github.com/Ghent/capacitarr/commit/324f693c857fb8f07947d156bab2cb611f1a1f63))
+- Fold sunset into shared score-filter-expand pipeline ([b0a1d10](https://github.com/Ghent/capacitarr/commit/b0a1d1083cf8fc5204232562de5a2642378db3da))
+- Mode-change exits and sunset hold protocol ([970a97b](https://github.com/Ghent/capacitarr/commit/970a97be5827cfd908f7b4e6b284fd666675ad56))
+- Live-admit unheld candidates when sunset escalate cannot meet target ([c1014b6](https://github.com/Ghent/capacitarr/commit/c1014b6d8eb0a6b44f7842638b13782366e6947b))
+- Posters on create, engine rescore, and DiskGroupPolicy bindings ([4708f29](https://github.com/Ghent/capacitarr/commit/4708f29f0e3ed8622f554d516427c445c6453a79))
+- *(deps)* Patch remaining site CVEs after Dependabot #63 ([1d5dfab](https://github.com/Ghent/capacitarr/commit/1d5dfab758f17e1280507dd6a3b54ff3bb532bec))
+- *(deps)* Resolve Go vulnerabilities reported by govulncheck ([5422427](https://github.com/Ghent/capacitarr/commit/5422427e694beb8e272bd033205722e1cc56fc55))
+- *(deps)* Resolve frontend vulnerabilities ([6e26f54](https://github.com/Ghent/capacitarr/commit/6e26f54adcee082251da30f380b655ccefc37c1b))
+- *(security)* Allow the Nuxt import map through CSP ([0dbad5a](https://github.com/Ghent/capacitarr/commit/0dbad5a509d08f254eeb1aad6d20599ab6f253be)) ([#78](https://github.com/Ghent/capacitarr/issues/78)) — reported by @LowkeyBiggy
+- *(plex)* Decode on-deck Rating array and request GUIDs ([f867ac9](https://github.com/Ghent/capacitarr/commit/f867ac9df6f64a04e9d434a7806bd274b9188257))
+- *(db)* Keep existing preferences when seeding defaults ([ef3e3e5](https://github.com/Ghent/capacitarr/commit/ef3e3e531191507db4771b9acafeabe037c8f995))
+- *(deps)* Resolve remaining site audit findings ([01ee0ba](https://github.com/Ghent/capacitarr/commit/01ee0ba1a0cd8de88da44a66d22e5c4593e18e2a))
+- *(integrations)* Record matching Test results on connection health ([3b7fca2](https://github.com/Ghent/capacitarr/commit/3b7fca20d936dbd69e07aad5e7e5c2be48bcd33e))
+- *(docker)* Follow BASE_URL for healthchecks, cookies, and the icon ([313ae83](https://github.com/Ghent/capacitarr/commit/313ae839bbda368bc6141f255450a970edee1fcc)) ([#101](https://github.com/Ghent/capacitarr/issues/101))
+- *(deletion)* Keep the worker running after a panic ([ebfaaa1](https://github.com/Ghent/capacitarr/commit/ebfaaa1e3e47a42299472c280117294472fb3244))
+- *(auth)* Reject the proxy placeholder password at login ([d9132aa](https://github.com/Ghent/capacitarr/commit/d9132aaca292581fe6f60fbb0bc80966f5c5fed1))
+- *(deletion)* Keep the grace period when shutting down ([847f4b2](https://github.com/Ghent/capacitarr/commit/847f4b269b82f182ac20630e7a4bdb6753eaf308))
+- *(auth)* Reject stored hashes and empty values as API keys ([7c8363b](https://github.com/Ghent/capacitarr/commit/7c8363b0c22fc3e97fb5f36f79c7db33ae7259cf))
+- *(auth)* End sessions when the password or username changes ([4b1b9c7](https://github.com/Ghent/capacitarr/commit/4b1b9c7f81659e12e9d294a13475eccf924f0de3))
+- *(config)* Stop using a fixed JWT secret in debug mode ([ded133f](https://github.com/Ghent/capacitarr/commit/ded133f17dc1c32881072086bbe8d83c85f29384))
+- *(integrations)* Keep API keys out of logs and errors ([c1cb2e5](https://github.com/Ghent/capacitarr/commit/c1cb2e561b44193ef79e34160db9e3c325248b33))
+- *(deletion)* Report manual deletes that could not be queued ([4295b33](https://github.com/Ghent/capacitarr/commit/4295b33ee70d13f608170d29c6f4aecf0e92c54a))
+- *(api)* Return client errors for invalid input ([a01ff00](https://github.com/Ghent/capacitarr/commit/a01ff00d3de31eb1c1e1a6d4c0ae322a67900b8d))
+
+### 💼 Other
+
+
 ## [3.4.0] - 2026-06-01
 
 ### 🚀 Features
