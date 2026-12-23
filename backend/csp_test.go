@@ -35,6 +35,7 @@ func TestGenerateCSPNonce_Unique(t *testing.T) {
 
 // sampleNuxtHTML mirrors the inline script structure of a real Nuxt build.
 const sampleNuxtHTML = `<!DOCTYPE html><html><head>` +
+	`<script type="importmap">{"imports":{"#entry":"/_assets/DmIJM9dq.js"}}</script>` +
 	`<script type="text/javascript">(function(){var t=localStorage.getItem('capacitarr:theme')})()</script>` +
 	`<script type="module" src="/_assets/DmIJM9dq.js" crossorigin></script>` +
 	`<script>window.__NUXT__={};window.__NUXT__.config={public:{appVersion:"1.5.0"}}</script>` +
@@ -48,6 +49,12 @@ func TestInjectNoncePlaceholders(t *testing.T) {
 	// The theme/splash script must get a nonce placeholder
 	if !strings.Contains(result, `<script type="text/javascript" nonce="__CSP_NONCE__">`) {
 		t.Error("theme/splash script missing nonce placeholder")
+	}
+
+	// The import map must get a nonce placeholder. If CSP blocks it, the browser
+	// cannot resolve "#entry" and the app never starts.
+	if !strings.Contains(result, `<script type="importmap" nonce="__CSP_NONCE__">`) {
+		t.Error("import map missing nonce placeholder")
 	}
 
 	// The __NUXT__ config script must get a nonce placeholder
@@ -71,10 +78,10 @@ func TestInjectNoncePlaceholders_NoDoubleInjection(t *testing.T) {
 	secondBytes, _ := injectNoncePlaceholders(first)
 	second := string(secondBytes)
 
-	// Count placeholder occurrences — should be exactly 2 (one per inline script)
+	// Count placeholder occurrences — should be exactly 3 (one per inline script)
 	count := strings.Count(second, cspNoncePlaceholder)
-	if count != 2 {
-		t.Errorf("placeholder count after double injection = %d, want 2", count)
+	if count != 3 {
+		t.Errorf("placeholder count after double injection = %d, want 3", count)
 	}
 }
 
@@ -89,10 +96,10 @@ func TestApplyNonce(t *testing.T) {
 	if !strings.Contains(result, `nonce="abc123_test-nonce"`) {
 		t.Error("nonce value not found in result")
 	}
-	// Should appear exactly twice (theme + __NUXT__ scripts)
+	// Should appear exactly three times (import map + theme + __NUXT__ scripts)
 	count := strings.Count(result, `nonce="abc123_test-nonce"`)
-	if count != 2 {
-		t.Errorf("nonce attribute count = %d, want 2", count)
+	if count != 3 {
+		t.Errorf("nonce attribute count = %d, want 3", count)
 	}
 }
 
