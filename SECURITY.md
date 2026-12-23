@@ -101,7 +101,7 @@ Gitleaks scans the entire git history for accidentally committed secrets. The fo
 |--------------------------|--------|
 | `*_test.go` | Go test files contain fake API keys (`valid-api-key-12345`, `secret12345678`) and test JWT tokens used as fixtures in middleware, integration, and auth tests |
 | `docs/reference/api/` | API documentation contains example JWT tokens (`eyJhbGciOiJIUzI1NiIs...`) and example API keys (`ck_a1b2c3d4e5f6...`) in curl command examples |
-| `docs/plans/` | Historical pointer only. Plan documents may reference example credentials in design discussions |
+| `docs/plans/` | Historical plan files in git history may reference example credentials in design discussions |
 
 **All allowlisted patterns are documented in `.gitleaks.toml` with rationale.** Gitleaks remains active for all production source code, configuration files, and scripts.
 
