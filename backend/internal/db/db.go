@@ -93,23 +93,8 @@ func Init(cfg *config.Config) (*gorm.DB, error) {
 	}
 
 	// Ensure default preferences exist with strictly safe defaults
-	var pref PreferenceSet
-	if err := database.FirstOrCreate(&pref, PreferenceSet{
-		ID:                    1,
-		DefaultDiskGroupMode:  ModeDryRun,
-		LogLevel:              LogLevelInfo,
-		AuditLogRetentionDays: 30,
-		PollIntervalSeconds:   300,
-		TiebreakerMethod:      TiebreakerSizeDesc,
-		DeletionsEnabled:      true,
-		SnoozeDurationHours:   24,
-		CheckForUpdates:       true,
-		DeadContentMinDays:    90,
-		StaleContentDays:      180,
-		SunsetDays:            30,
-		SunsetLabel:           "capacitarr-sunset",
-		BackupRetentionDays:   7,
-	}).Error; err != nil {
+	pref, err := seedDefaultPreferences(database)
+	if err != nil {
 		slog.Error("Failed to seed default preferences", "component", "db", "operation", "seed_preferences", "error", err)
 	}
 
@@ -126,6 +111,33 @@ func Init(cfg *config.Config) (*gorm.DB, error) {
 	slog.Info("Database initialized successfully", "component", "db",
 		"path", cfg.Database, "journalMode", journalMode, "maxOpenConns", 1)
 	return database, nil
+}
+
+// seedDefaultPreferences returns the preferences row, creating it with the
+// defaults when it does not exist yet. An existing row is returned unchanged,
+// whatever its values. The lookup must match on the ID alone: GORM's
+// FirstOrCreate also matches on every non-zero field it is given, so a row the
+// user had changed would look missing, and the insert would then fail on the
+// primary key.
+func seedDefaultPreferences(database *gorm.DB) (PreferenceSet, error) {
+	pref := PreferenceSet{
+		ID:                    1,
+		DefaultDiskGroupMode:  ModeDryRun,
+		LogLevel:              LogLevelInfo,
+		AuditLogRetentionDays: 30,
+		PollIntervalSeconds:   300,
+		TiebreakerMethod:      TiebreakerSizeDesc,
+		DeletionsEnabled:      true,
+		SnoozeDurationHours:   24,
+		CheckForUpdates:       true,
+		DeadContentMinDays:    90,
+		StaleContentDays:      180,
+		SunsetDays:            30,
+		SunsetLabel:           "capacitarr-sunset",
+		BackupRetentionDays:   7,
+	}
+	err := database.Where(PreferenceSet{ID: 1}).Attrs(pref).FirstOrCreate(&pref).Error
+	return pref, err
 }
 
 // AutoMigrateAll applies the idempotent post-migration schema fixups that
