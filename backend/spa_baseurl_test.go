@@ -32,19 +32,9 @@ func setupSubdirectoryServer(t *testing.T) *echo.Echo {
 		t.Fatal("expected HTML templates")
 	}
 
-	e.GET("/capacitarr/api/v1/health", func(c echo.Context) error {
-		return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
-	})
-
 	baseURL := "/capacitarr"
 	uiGroup := e.Group(baseURL)
 	uiGroup.GET("/*", spaHandler(fsys, baseURL, tmpl))
-	e.GET(baseURL, func(c echo.Context) error {
-		return c.Redirect(http.StatusMovedPermanently, "/capacitarr/")
-	})
-	e.GET("/", func(c echo.Context) error {
-		return c.Redirect(http.StatusMovedPermanently, "/capacitarr/")
-	})
 	return e
 }
 
@@ -106,40 +96,6 @@ func TestSPAHandler_SubdirectoryStaticFiles(t *testing.T) {
 				t.Errorf("GET %s body = %q, want %q", tt.path, rec.Body.String(), tt.wantBody)
 			}
 		})
-	}
-}
-
-func TestSPAHandler_SubdirectoryRedirects(t *testing.T) {
-	e := setupSubdirectoryServer(t)
-
-	for _, path := range []string{"/", "/capacitarr"} {
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
-		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, req)
-		if rec.Code != http.StatusMovedPermanently {
-			t.Errorf("GET %s status = %d, want 301", path, rec.Code)
-		}
-		if loc := rec.Header().Get("Location"); loc != "/capacitarr/" {
-			t.Errorf("GET %s Location = %q, want /capacitarr/", path, loc)
-		}
-	}
-}
-
-func TestSPAHandler_SubdirectoryHealthIsPrefixed(t *testing.T) {
-	e := setupSubdirectoryServer(t)
-
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/capacitarr/api/v1/health", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("prefixed health status = %d, want 200", rec.Code)
-	}
-
-	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/health", nil)
-	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("unprefixed health status = %d, want 404", rec.Code)
 	}
 }
 

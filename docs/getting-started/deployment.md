@@ -76,8 +76,6 @@ services:
       - BASE_URL=/capacitarr/
       - JWT_SECRET=your-secret-here
       - SECURE_COOKIES=true
-    healthcheck:
-      test: ["CMD", "/app/healthcheck.sh"]
 ```
 
 Only `BASE_URL` is needed. The frontend HTML is rewritten at startup to use the correct asset paths, API base URL, Vue Router base path, and icon href. Authentication cookies and the `capacitarr-locale` cookie are scoped to `BASE_URL`. The container healthcheck talks to the container itself and must use the prefixed health path, for example `http://localhost:2187/capacitarr/api/v1/health`. The image healthcheck script reads `BASE_URL` at runtime.

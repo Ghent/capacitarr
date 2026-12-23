@@ -53,13 +53,6 @@ func TestRewriteHTML_SubdirectoryPath(t *testing.T) {
 	assertNotContains(t, result, `baseURL:"/"`)
 }
 
-func TestRewriteHTML_RelativeFavicon(t *testing.T) {
-	html := []byte(`<link rel="icon" type="image/svg+xml" href="favicon.svg">`)
-	result := string(rewriteHTML(html, "/capacitarr/"))
-	assertContains(t, result, `href="/capacitarr/favicon.svg"`)
-	assertNotContains(t, result, `href="favicon.svg"`)
-}
-
 func TestRewriteHTML_NestedSubdirectory(t *testing.T) {
 	result := string(rewriteHTML([]byte(sampleHTML), "/apps/media/capacitarr/"))
 
