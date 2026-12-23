@@ -176,7 +176,7 @@ Semgrep scans all Go and Vue/TypeScript source files (every file tracked by git 
 
 In addition to static analysis, Capacitarr is tested with [OWASP ZAP](https://www.zaproxy.org/) — the industry-standard open-source DAST tool. ZAP makes real HTTP requests with attack payloads against a running instance, testing for the OWASP Top 10 and 50+ additional vulnerability categories.
 
-Run locally: `make build && make security:zap`
+Run locally: `make build && make security:zap`. Follow [`docs/security/zap-scan.md`](docs/security/zap-scan.md) to interpret and record the results.
 
 **Latest baseline (2026-05-29, routine hygiene scan, post v3.3.5):** 119 rules tested (53 active + 66 passive), **118 PASS, 0 FAIL, 1 WARN**
 
