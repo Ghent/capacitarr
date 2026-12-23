@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +12,15 @@ import (
 	"capacitarr/internal/events"
 	"capacitarr/internal/integrations"
 )
+
+func mustIntegrationID(t *testing.T, id uint) *int {
+	t.Helper()
+	if id == 0 || id > uint(math.MaxInt) {
+		t.Fatalf("integration id %d is out of range for TestConnection", id)
+	}
+	n := int(id) //nolint:gosec // G115: id is bounded by math.MaxInt above
+	return &n
+}
 
 func TestIntegrationService_Create(t *testing.T) {
 	database := setupTestDB(t)
@@ -215,9 +225,10 @@ func TestIntegrationService_Delete_KeepsDiskGroupsWhenOthersExist(t *testing.T) 
 }
 
 // TestIntegrationService_TestConnection_NoNotificationEvents verifies that the
-// manual UI test button does NOT publish IntegrationTestFailedEvent or modify
-// DB health state. The user is looking at the result in the UI.
+// manual UI test button does NOT publish IntegrationTestFailedEvent.
+// The user is looking at the result in the UI.
 func TestIntegrationService_TestConnection_NoNotificationEvents(t *testing.T) {
+	integrations.RegisterAllFactories()
 	database := setupTestDB(t)
 	bus := newTestBus(t)
 	svc := NewIntegrationService(database, bus)
@@ -225,10 +236,15 @@ func TestIntegrationService_TestConnection_NoNotificationEvents(t *testing.T) {
 	ch := bus.Subscribe()
 	defer bus.Unsubscribe(ch)
 
-	// Test with an unreachable URL — should NOT publish any events
-	result := svc.TestConnection("sonarr", "http://192.0.2.1:9999", "fake-key", nil)
+	// Fail fast with a mock 401 so the test does not wait on the HTTP timeout.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	result := svc.TestConnection("sonarr", srv.URL, "fake-key", nil)
 	if result.Success {
-		t.Fatal("expected failure for unreachable URL")
+		t.Fatal("expected failure for unauthorized connection")
 	}
 
 	// Drain channel — no notification events should be present
@@ -245,6 +261,266 @@ func TestIntegrationService_TestConnection_NoNotificationEvents(t *testing.T) {
 		case <-timeout:
 			return // good — no notification events
 		}
+	}
+}
+
+func TestIntegrationService_TestConnection_PersistsSuccess(t *testing.T) {
+	integrations.RegisterAllFactories()
+	database := setupTestDB(t)
+	bus := newTestBus(t)
+	svc := NewIntegrationService(database, bus)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v3/system/status" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"version":"3.0.0"}`))
+	}))
+	defer srv.Close()
+
+	ic := db.IntegrationConfig{
+		Type: "sonarr", Name: "Firefly Sonarr", URL: srv.URL, APIKey: "key1",
+		LastError: "connection reset by peer", ConsecutiveFailures: 3,
+	}
+	if err := database.Create(&ic).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	result := svc.TestConnection("sonarr", srv.URL, "key1", mustIntegrationID(t, ic.ID))
+	if !result.Success {
+		t.Fatalf("expected success, got %q", result.Error)
+	}
+
+	var updated db.IntegrationConfig
+	if err := database.First(&updated, ic.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updated.LastError != "" {
+		t.Errorf("expected LastError cleared, got %q", updated.LastError)
+	}
+	if updated.ConsecutiveFailures != 0 {
+		t.Errorf("expected ConsecutiveFailures 0, got %d", updated.ConsecutiveFailures)
+	}
+	if updated.LastSync != nil {
+		t.Error("connection test must not set LastSync")
+	}
+}
+
+func TestIntegrationService_TestConnection_PersistsFailure(t *testing.T) {
+	integrations.RegisterAllFactories()
+	database := setupTestDB(t)
+	bus := newTestBus(t)
+	svc := NewIntegrationService(database, bus)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	ic := db.IntegrationConfig{
+		Type: "sonarr", Name: "Firefly Sonarr", URL: srv.URL, APIKey: "key1",
+		LastError: "old error", ConsecutiveFailures: 2,
+	}
+	if err := database.Create(&ic).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	result := svc.TestConnection("sonarr", ic.URL, ic.APIKey, mustIntegrationID(t, ic.ID))
+	if result.Success {
+		t.Fatal("expected failure for unauthorized connection")
+	}
+
+	var updated db.IntegrationConfig
+	if err := database.First(&updated, ic.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updated.LastError == "" || updated.LastError == "old error" {
+		t.Errorf("expected LastError replaced with the new failure, got %q", updated.LastError)
+	}
+	if updated.ConsecutiveFailures != 3 {
+		t.Errorf("expected ConsecutiveFailures 3, got %d", updated.ConsecutiveFailures)
+	}
+}
+
+func TestIntegrationService_TestConnection_WithoutIDDoesNotPersist(t *testing.T) {
+	integrations.RegisterAllFactories()
+	database := setupTestDB(t)
+	bus := newTestBus(t)
+	svc := NewIntegrationService(database, bus)
+
+	ic := db.IntegrationConfig{
+		Type: "sonarr", Name: "Firefly Sonarr", URL: "http://localhost:8989", APIKey: "key1",
+		LastError: "keep me", ConsecutiveFailures: 4,
+	}
+	if err := database.Create(&ic).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	result := svc.TestConnection("sonarr", srv.URL, "fake-key", nil)
+	if result.Success {
+		t.Fatal("expected failure for unauthorized connection")
+	}
+
+	var updated db.IntegrationConfig
+	if err := database.First(&updated, ic.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updated.LastError != "keep me" {
+		t.Errorf("expected LastError unchanged, got %q", updated.LastError)
+	}
+	if updated.ConsecutiveFailures != 4 {
+		t.Errorf("expected ConsecutiveFailures unchanged, got %d", updated.ConsecutiveFailures)
+	}
+}
+
+func TestIntegrationService_TestConnection_ChangedCredentialsDoNotPersist(t *testing.T) {
+	integrations.RegisterAllFactories()
+	database := setupTestDB(t)
+	bus := newTestBus(t)
+	svc := NewIntegrationService(database, bus)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	ic := db.IntegrationConfig{
+		Type: "sonarr", Name: "Firefly Sonarr", URL: "http://localhost:8989", APIKey: "key1",
+		LastError: "keep me", ConsecutiveFailures: 4,
+	}
+	if err := database.Create(&ic).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	result := svc.TestConnection("sonarr", srv.URL, "other-key", mustIntegrationID(t, ic.ID))
+	if result.Success {
+		t.Fatal("expected failure for unauthorized connection")
+	}
+
+	var updated db.IntegrationConfig
+	if err := database.First(&updated, ic.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updated.LastError != "keep me" {
+		t.Errorf("expected LastError unchanged, got %q", updated.LastError)
+	}
+	if updated.ConsecutiveFailures != 4 {
+		t.Errorf("expected ConsecutiveFailures unchanged, got %d", updated.ConsecutiveFailures)
+	}
+}
+
+func TestIntegrationService_TestConnection_DisabledPersistsWithoutHealthTracking(t *testing.T) {
+	integrations.RegisterAllFactories()
+	database := setupTestDB(t)
+	bus := newTestBus(t)
+	svc := NewIntegrationService(database, bus)
+	healthSvc := NewIntegrationHealthService(svc, bus)
+	svc.SetHealthReporter(healthSvc)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	ic := db.IntegrationConfig{
+		Type: "sonarr", Name: "Firefly Sonarr", URL: srv.URL, APIKey: "key1",
+		LastError: "old error", ConsecutiveFailures: 1, Enabled: true,
+	}
+	if err := database.Create(&ic).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Model(&ic).Update("enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	healthSvc.seed()
+
+	result := svc.TestConnection("sonarr", ic.URL, ic.APIKey, mustIntegrationID(t, ic.ID))
+	if result.Success {
+		t.Fatal("expected failure for unauthorized connection")
+	}
+
+	var updated db.IntegrationConfig
+	if err := database.First(&updated, ic.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updated.LastError == "" || updated.LastError == "old error" {
+		t.Errorf("expected LastError replaced with the new failure, got %q", updated.LastError)
+	}
+	if updated.ConsecutiveFailures != 2 {
+		t.Errorf("expected ConsecutiveFailures 2, got %d", updated.ConsecutiveFailures)
+	}
+	if healthSvc.TrackedCount() != 0 {
+		t.Errorf("expected disabled integration to stay untracked, got %d", healthSvc.TrackedCount())
+	}
+}
+
+func TestIntegrationService_TestConnection_EnabledUpdatesHealth(t *testing.T) {
+	integrations.RegisterAllFactories()
+	database := setupTestDB(t)
+	bus := newTestBus(t)
+	svc := NewIntegrationService(database, bus)
+	healthSvc := NewIntegrationHealthService(svc, bus)
+	svc.SetHealthReporter(healthSvc)
+
+	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"version":"3.0.0"}`))
+	}))
+	defer okSrv.Close()
+
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer failSrv.Close()
+
+	ic := db.IntegrationConfig{
+		Type: "sonarr", Name: "Firefly Sonarr", URL: failSrv.URL, APIKey: "key1",
+		Enabled: true, LastError: "old error", ConsecutiveFailures: 2,
+	}
+	if err := database.Create(&ic).Error; err != nil {
+		t.Fatal(err)
+	}
+	healthSvc.seed()
+
+	failResult := svc.TestConnection("sonarr", ic.URL, ic.APIKey, mustIntegrationID(t, ic.ID))
+	if failResult.Success {
+		t.Fatal("expected failure for unauthorized connection")
+	}
+	if healthSvc.IsHealthy(ic.ID) {
+		t.Error("expected enabled integration to be unhealthy after failed test")
+	}
+	if healthSvc.HealthyIDs()[ic.ID] {
+		t.Error("expected failed integration absent from HealthyIDs")
+	}
+
+	if err := database.Model(&ic).Update("url", okSrv.URL).Error; err != nil {
+		t.Fatal(err)
+	}
+	healthSvc.Refresh(ic.ID)
+
+	okResult := svc.TestConnection("sonarr", okSrv.URL, ic.APIKey, mustIntegrationID(t, ic.ID))
+	if !okResult.Success {
+		t.Fatalf("expected success, got %q", okResult.Error)
+	}
+	if !healthSvc.IsHealthy(ic.ID) {
+		t.Error("expected enabled integration to be healthy after successful test")
+	}
+	if !healthSvc.HealthyIDs()[ic.ID] {
+		t.Error("expected recovered integration in HealthyIDs")
+	}
+
+	var updated db.IntegrationConfig
+	if err := database.First(&updated, ic.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updated.LastSync != nil {
+		t.Error("connection test must not set LastSync")
 	}
 }
 
@@ -684,7 +960,11 @@ func TestIntegrationService_PartialUpdate(t *testing.T) {
 	database.Create(&original)
 
 	// Seed a LastError so we can verify it gets cleared
-	database.Model(&original).Updates(map[string]any{"last_error": "connection refused", "last_sync": time.Now()})
+	database.Model(&original).Updates(map[string]any{
+		"last_error":           "connection refused",
+		"last_sync":            time.Now(),
+		"consecutive_failures": 3,
+	})
 
 	ch := bus.Subscribe()
 	defer bus.Unsubscribe(ch)
@@ -713,6 +993,9 @@ func TestIntegrationService_PartialUpdate(t *testing.T) {
 	}
 	if reloaded.LastSync != nil {
 		t.Error("expected LastSync to be cleared")
+	}
+	if reloaded.ConsecutiveFailures != 0 {
+		t.Errorf("expected ConsecutiveFailures to be cleared, got %d", reloaded.ConsecutiveFailures)
 	}
 
 	// Verify event

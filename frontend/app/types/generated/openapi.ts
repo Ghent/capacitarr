@@ -395,8 +395,10 @@ export interface paths {
          *     Returns `success: true` on success, or `success: false` with an
          *     error message on failure. Note: the HTTP status is always 200 —
          *     the `success` field indicates the test result.
-         *     Optionally pass `integrationId` to invalidate the rule value cache
-         *     for that integration on successful test.
+         *     Optionally pass `integrationId` to record the result on that saved
+         *     integration (`lastError` and `consecutiveFailures`) only when the
+         *     tested credentials match the stored type, URL, and API key. On a
+         *     matching success, the rule value cache is also invalidated.
          */
         post: operations["testIntegrationConnection"];
         delete?: never;
@@ -1806,7 +1808,7 @@ export interface components {
             /** Format: uri */
             url: string;
             apiKey: string;
-            /** @description Optional — invalidates rule value cache for this integration on success */
+            /** @description Optional — records lastError and consecutiveFailures only when the tested credentials match this saved integration, and invalidates its rule value cache on a matching success */
             integrationId?: number | null;
         };
         /**

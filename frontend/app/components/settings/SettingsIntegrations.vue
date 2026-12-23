@@ -103,6 +103,13 @@
           <component :is="ClockIcon" class="w-3.5 h-3.5 shrink-0" />
           <span>Synced <DateDisplay :date="integration.lastSync" /></span>
         </div>
+        <div
+          v-if="testFeedback[integration.id]?.kind === 'success'"
+          class="flex items-start gap-2 text-emerald-600 min-w-0"
+        >
+          <component :is="CheckCircleIcon" class="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <span class="text-xs">{{ $t('settings.integrationTestSuccess') }}</span>
+        </div>
         <div v-if="integration.lastError" class="space-y-1">
           <div class="flex items-start gap-2 text-red-500 min-w-0">
             <component :is="AlertTriangleIcon" class="w-3.5 h-3.5 shrink-0 mt-0.5" />
@@ -112,15 +119,33 @@
             {{ $t('settings.integrationErrorHint') }}
           </p>
           <div v-if="integration.consecutiveFailures > 0" class="flex items-center gap-1.5 pl-5.5">
-            <span class="relative flex h-2 w-2 shrink-0">
+            <span v-if="integration.enabled" class="relative flex h-2 w-2 shrink-0">
               <span
                 class="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"
               />
               <span class="relative inline-flex rounded-full h-2 w-2 bg-amber-500" />
             </span>
-            <span class="text-xs text-amber-500 font-medium">
-              Attempting recovery ({{ integration.consecutiveFailures }}
-              {{ integration.consecutiveFailures === 1 ? 'failure' : 'failures' }})
+            <span
+              class="text-xs font-medium"
+              :class="integration.enabled ? 'text-amber-500' : 'text-muted-foreground'"
+            >
+              {{
+                integration.enabled
+                  ? $t('settings.integrationRecovering', {
+                      count: integration.consecutiveFailures,
+                      failures:
+                        integration.consecutiveFailures === 1
+                          ? $t('settings.integrationFailureSingular')
+                          : $t('settings.integrationFailurePlural'),
+                    })
+                  : $t('settings.integrationFailureCount', {
+                      count: integration.consecutiveFailures,
+                      failures:
+                        integration.consecutiveFailures === 1
+                          ? $t('settings.integrationFailureSingular')
+                          : $t('settings.integrationFailurePlural'),
+                    })
+              }}
             </span>
           </div>
         </div>
@@ -197,8 +222,18 @@
 
       <UiCardFooter class="border-t border-border flex items-center justify-between">
         <div class="flex gap-2">
-          <UiButton variant="outline" size="sm" @click="testConnection(integration)">
-            {{ $t('common.test') }}
+          <UiButton
+            variant="outline"
+            size="sm"
+            :disabled="testingId === integration.id"
+            @click="testConnection(integration)"
+          >
+            <component
+              :is="LoaderCircleIcon"
+              v-if="testingId === integration.id"
+              class="w-3.5 h-3.5 animate-spin"
+            />
+            {{ testingId === integration.id ? $t('common.testing') : $t('common.test') }}
           </UiButton>
           <UiButton variant="outline" size="sm" @click="openEditModal(integration)">
             {{ $t('common.edit') }}
@@ -398,10 +433,16 @@
         <UiAlert v-if="formError" variant="destructive">
           <UiAlertDescription>{{ formError }}</UiAlertDescription>
         </UiAlert>
+        <UiAlert v-else-if="formSuccess">
+          <UiAlertDescription>{{ formSuccess }}</UiAlertDescription>
+        </UiAlert>
       </form>
 
       <UiDialogFooter class="flex items-center justify-between">
-        <UiButton variant="outline" @click="testFormConnection"> Test Connection </UiButton>
+        <UiButton variant="outline" :disabled="testingForm" @click="testFormConnection">
+          <component :is="LoaderCircleIcon" v-if="testingForm" class="w-3.5 h-3.5 animate-spin" />
+          {{ testingForm ? $t('common.testing') : 'Test Connection' }}
+        </UiButton>
         <div class="flex gap-2">
           <UiButton variant="ghost" @click="showModal = false">Cancel</UiButton>
           <UiButton :disabled="saving" @click="onSubmit">
@@ -457,6 +498,7 @@ import {
   KeyIcon,
   ClockIcon,
   AlertTriangleIcon,
+  CheckCircleIcon,
   LogInIcon,
   LayersIcon,
   TvIcon,
@@ -485,6 +527,10 @@ const showModal = ref(false);
 const editingIntegration = ref<IntegrationConfig | null>(null);
 const saving = ref(false);
 const formError = ref('');
+const formSuccess = ref('');
+const testingId = ref<number | null>(null);
+const testingForm = ref(false);
+const testFeedback = ref<Record<number, { kind: 'success' | 'error' }>>({});
 
 type IntegrationType = NonNullable<IntegrationConfig['type']>;
 
@@ -661,6 +707,7 @@ function openAddModal() {
     addImportExclusion: true,
   });
   formError.value = '';
+  formSuccess.value = '';
   showModal.value = true;
 }
 
@@ -680,6 +727,7 @@ function openEditModal(integration: IntegrationConfig) {
     addImportExclusion: integration.addImportExclusion ?? true,
   });
   formError.value = '';
+  formSuccess.value = '';
   showModal.value = true;
 }
 
@@ -718,6 +766,10 @@ async function deleteIntegration(integration: IntegrationConfig) {
 }
 
 async function testConnection(integration: IntegrationConfig) {
+  testingId.value = integration.id;
+  testFeedback.value = Object.fromEntries(
+    Object.entries(testFeedback.value).filter(([id]) => Number(id) !== integration.id),
+  );
   try {
     const result = await api.POST('/integrations/test', {
       body: {
@@ -728,37 +780,56 @@ async function testConnection(integration: IntegrationConfig) {
       },
     });
     if (result.success) {
-      toast.success('Connection successful!');
+      testFeedback.value = { ...testFeedback.value, [integration.id]: { kind: 'success' } };
+      toast.success(t('settings.integrationTestSuccess'));
     } else {
-      toast.error(`Connection failed: ${result.error}`);
+      const message = t('settings.integrationTestFailed', {
+        error: result.error || t('settings.integrationTestError'),
+      });
+      testFeedback.value = { ...testFeedback.value, [integration.id]: { kind: 'error' } };
+      toast.error(message);
     }
-    // Silently refetch to reflect updated lastError / lastSync status
     await fetchIntegrations(false);
   } catch {
-    toast.error('Connection test failed');
+    toast.error(t('settings.integrationTestError'));
+  } finally {
+    testingId.value = null;
   }
 }
 
+function formMatchesSavedCredentials() {
+  const saved = editingIntegration.value;
+  if (!saved) return false;
+  if (formState.type !== saved.type || formState.url !== saved.url) return false;
+  return formState.apiKey === '' || isMaskedApiKey(formState.apiKey);
+}
+
 async function testFormConnection() {
+  testingForm.value = true;
+  formError.value = '';
+  formSuccess.value = '';
   try {
     const result = await api.POST('/integrations/test', {
       body: {
         type: formState.type,
         url: formState.url,
         apiKey: formState.apiKey,
-        integrationId: editingIntegration.value?.id,
+        integrationId: formMatchesSavedCredentials() ? editingIntegration.value?.id : undefined,
       },
     });
     if (result.success) {
-      formError.value = '';
-      toast.success('Connection successful!');
+      formSuccess.value = t('settings.integrationTestSuccess');
+      toast.success(t('settings.integrationTestSuccess'));
     } else {
-      formError.value = result.error || 'Connection failed';
-      toast.error(formError.value);
+      formError.value = result.error || t('settings.integrationTestError');
+      toast.error(t('settings.integrationTestFailed', { error: formError.value }));
     }
+    if (editingIntegration.value) await fetchIntegrations(false);
   } catch {
-    formError.value = 'Connection test failed';
-    toast.error('Connection test failed');
+    formError.value = t('settings.integrationTestError');
+    toast.error(formError.value);
+  } finally {
+    testingForm.value = false;
   }
 }
 
