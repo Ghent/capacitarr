@@ -1,5 +1,3 @@
-import { cookiePathFromBaseURL } from '~/utils/cookiePath';
-
 /**
  * Restore and persist the UI locale in a BASE_URL-scoped cookie.
  * i18n cookie detection is disabled in nuxt.config.ts because that module
@@ -14,7 +12,6 @@ export default defineNuxtPlugin({
   async setup(nuxtApp) {
     const localeCookie = useLocaleCookie();
     const i18n = nuxtApp.$i18n;
-    const cookiePath = cookiePathFromBaseURL(useRuntimeConfig().app.baseURL);
     const savedLocale = localeCookie.value;
     const matchedLocale = i18n.locales.value
       .map((entry) => (typeof entry === 'string' ? entry : entry.code))
@@ -26,14 +23,6 @@ export default defineNuxtPlugin({
       }
     } else if (i18n.locale.value) {
       localeCookie.value = i18n.locale.value;
-    }
-
-    if (cookiePath !== '/' && import.meta.client) {
-      // Drop a legacy locale cookie that i18n previously wrote at path "/".
-      document.cookie = 'capacitarr-locale=; Max-Age=0; path=/';
-      if (i18n.locale.value) {
-        localeCookie.value = i18n.locale.value;
-      }
     }
 
     watch(i18n.locale, (value) => {

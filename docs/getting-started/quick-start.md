@@ -25,12 +25,6 @@ services:
       - PGID=1000
     volumes:
       - capacitarr-config:/config
-    healthcheck:
-      test: ["CMD", "/app/healthcheck.sh"]
-      interval: 30s
-      timeout: 5s
-      start_period: 15s
-      retries: 3
     security_opt:
       - no-new-privileges:true
     cap_drop:

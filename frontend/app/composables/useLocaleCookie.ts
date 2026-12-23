@@ -1,5 +1,3 @@
-import { cookiePathFromBaseURL } from '~/utils/cookiePath';
-
 /**
  * Locale cookie scoped to Nuxt app.baseURL / runtime BASE_URL.
  *
@@ -10,7 +8,7 @@ import { cookiePathFromBaseURL } from '~/utils/cookiePath';
 export function useLocaleCookie() {
   const config = useRuntimeConfig();
   return useCookie<string | null>('capacitarr-locale', {
-    path: cookiePathFromBaseURL(config.app.baseURL),
+    path: config.app.baseURL || '/',
     sameSite: 'lax',
     maxAge: 60 * 60 * 24 * 365,
   });
