@@ -18,6 +18,7 @@ type Config struct {
 	JWTSecret     string `json:"-"`
 	CORSOrigins   []string
 	SecureCookies bool
+	OIDC          OIDCConfig
 }
 
 // Load reads environment variables and returns a populated Config.
@@ -87,5 +88,6 @@ func Load() *Config {
 		JWTSecret:     jwtSecret,
 		CORSOrigins:   corsOrigins,
 		SecureCookies: secureCookies,
+		OIDC:          loadOIDC(baseURL),
 	}
 }

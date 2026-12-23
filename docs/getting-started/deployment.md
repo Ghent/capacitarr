@@ -175,7 +175,7 @@ If you use Cloudflare in front of your reverse proxy, note that Cloudflare's fre
 
 ## Authentication Proxies (Authelia / Authentik / Organizr)
 
-You can put an authentication proxy in front of Capacitarr. You then sign in twice: once to the proxy, and once to Capacitarr with its own username and password.
+You can put an authentication proxy in front of Capacitarr. You then sign in twice: once to the proxy, and once to Capacitarr with its own username and password. To use your provider's login for Capacitarr as well, set up [OIDC](configuration.md#oidc-experimental).
 
 If other apps use Capacitarr's API through the proxy, they cannot complete the proxy's login. Let `/api/v1/` through without it. Capacitarr still requires a session or an API key there.
 

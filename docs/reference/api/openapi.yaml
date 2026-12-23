@@ -208,6 +208,41 @@ paths:
         "500":
           $ref: "#/components/responses/InternalServerError"
 
+  /auth/oidc/login:
+    get:
+      operationId: oidcLogin
+      tags: [Auth]
+      summary: Start an OIDC sign-in
+      description: Redirects the browser to the configured OpenID Connect provider, or back to the login page if the provider cannot be reached.
+      security: []
+      responses:
+        "302":
+          description: Redirect to the provider or the login page
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /auth/oidc/callback:
+    get:
+      operationId: oidcCallback
+      tags: [Auth]
+      summary: Finish an OIDC sign-in
+      description: The provider sends the browser here. Starts a session and redirects to the app, or to the login page if the sign-in was refused.
+      security: []
+      parameters:
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirect to the app or the login page
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /auth/password:
     put:
       operationId: changePassword
@@ -1670,6 +1705,9 @@ paths:
                   initialized:
                     type: boolean
                     description: True if at least one user exists
+                  oidc:
+                    type: boolean
+                    description: True if OIDC sign-in is configured
 
   /activity/recent:
     get:

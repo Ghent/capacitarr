@@ -261,7 +261,7 @@ const techStack = {
     'Event Bus',
     'SSE Broadcaster',
   ],
-  auth: ['JWT', 'bcrypt', 'API Key', 'Plex OAuth'],
+  auth: ['JWT', 'bcrypt', 'API Key', 'OIDC', 'Plex OAuth'],
   infrastructure: ['Docker', 'Alpine Linux'],
 };
 

@@ -168,16 +168,22 @@ func generateRequestID() string {
 	return fmt.Sprintf("%x", b)
 }
 
-// redactRequestURI replaces apikey query values so request logs cannot leak
-// integration credentials passed as ?apikey=. Other query params are kept.
+// redactRequestURI replaces query values that are credentials: API keys, and the
+// code and state of an OIDC sign-in. Other query params are kept.
 func redactRequestURI(uri string) string {
 	u, err := url.Parse(uri)
 	if err != nil {
 		return uri
 	}
 	q := u.Query()
-	if q.Has("apikey") {
-		q.Set("apikey", "[redacted]")
+	redacted := false
+	for _, key := range []string{"apikey", "code", "state"} {
+		if q.Has(key) {
+			q.Set(key, "[redacted]")
+			redacted = true
+		}
+	}
+	if redacted {
 		u.RawQuery = q.Encode()
 	}
 	return u.String()
