@@ -1,3 +1,14 @@
+## [3.5.0-rc.3] - 2026-12-23
+
+### 🐛 Bug Fixes
+
+- *(deps)* Resolve Go vulnerabilities reported by govulncheck ([5422427](https://github.com/Ghent/capacitarr/commit/5422427e694beb8e272bd033205722e1cc56fc55))
+- *(deps)* Resolve frontend vulnerabilities ([6e26f54](https://github.com/Ghent/capacitarr/commit/6e26f54adcee082251da30f380b655ccefc37c1b))
+- *(security)* Allow the Nuxt import map through CSP ([0dbad5a](https://github.com/Ghent/capacitarr/commit/0dbad5a509d08f254eeb1aad6d20599ab6f253be)) ([#78](https://github.com/Ghent/capacitarr/issues/78)) — reported by @LowkeyBiggy
+- *(plex)* Decode on-deck Rating array and request GUIDs ([f867ac9](https://github.com/Ghent/capacitarr/commit/f867ac9df6f64a04e9d434a7806bd274b9188257))
+- *(db)* Keep existing preferences when seeding defaults ([ef3e3e5](https://github.com/Ghent/capacitarr/commit/ef3e3e531191507db4771b9acafeabe037c8f995))
+- *(deps)* Resolve remaining site audit findings ([01ee0ba](https://github.com/Ghent/capacitarr/commit/01ee0ba1a0cd8de88da44a66d22e5c4593e18e2a))
+- *(integrations)* Record matching Test results on connection health ([3b7fca2](https://github.com/Ghent/capacitarr/commit/3b7fca20d936dbd69e07aad5e7e5c2be48bcd33e))
 ## [3.5.0-rc.2] - 2026-09-26
 
 ### 🚀 Features
