@@ -50,6 +50,7 @@ Capacitarr is designed as a **self-hosted, single-instance** application for hom
 - **Sessions:** HMAC-SHA256 signed JWTs that expire after 1 day by default (configurable to 7, 30, or 90), accepted only while a matching session is stored in the database. Logging out ends the session. Changing the password or username ends all of them. Set `JWT_SECRET` to keep sessions across restarts
 - **API keys:** SHA-256 hashed before storage; plaintext shown once on generation and never stored
 - **Single account:** there is one owner. Accounts that the `AUTH_HEADER` feature of earlier versions created are removed, or cannot sign in until the owner sets a password
+- **OIDC (optional, experimental):** authorization code flow with PKCE, state, and nonce. Only the subject in `OIDC_ALLOWED_USER` can sign in, and gets the same stored session as a password login. Password login stays available
 - **Password reset:** `capacitarr reset-password` runs in the container and needs an interactive terminal, so only someone with access to the server can use it. The password is never an argument, displayed, or logged
 - **Login rate limit:** 10 attempts per connecting address per 15 minutes. `X-Forwarded-For` is ignored
 

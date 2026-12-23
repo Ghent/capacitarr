@@ -29,6 +29,11 @@ func TestRedactRequestURI(t *testing.T) {
 			expected: "/api/v1/arr?apikey=%5Bredacted%5D&id=12",
 		},
 		{
+			name:     "OIDC code and state redacted",
+			input:    "/api/v1/auth/oidc/callback?code=secret&state=secret",
+			expected: "/api/v1/auth/oidc/callback?code=%5Bredacted%5D&state=%5Bredacted%5D",
+		},
+		{
 			name:     "invalid url returned unchanged",
 			input:    "://bad",
 			expected: "://bad",

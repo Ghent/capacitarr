@@ -87,6 +87,17 @@
             </UiButton>
           </form>
 
+          <UiButton
+            v-if="oidcEnabled && !isSetupMode"
+            as-child
+            variant="outline"
+            class="mt-3 w-full"
+          >
+            <a :href="`${config.public.apiBaseUrl}/api/v1/auth/oidc/login`">
+              {{ $t('login.oidcSignIn') }}
+            </a>
+          </UiButton>
+
           <!-- Password reset runs on the server, so this only shows the command -->
           <UiCollapsible v-if="!isSetupMode" data-slot="forgot-password" class="mt-4 text-sm">
             <UiCollapsibleTrigger
@@ -127,12 +138,19 @@ const state = reactive({
 const loading = ref(false);
 const errorMsg = ref('');
 const isSetupMode = ref(false);
+const oidcEnabled = ref(false);
 const isLoading = ref(true);
+
+// The OIDC callback returns here with the reason when a sign-in did not work.
+const oidcResult = useRoute().query.oidc;
+if (oidcResult === 'denied') errorMsg.value = t('login.oidcDenied');
+else if (oidcResult) errorMsg.value = t('login.oidcFailed');
 
 onMounted(async () => {
   try {
     const data = await ofetch(`${config.public.apiBaseUrl}/api/v1/auth/status`);
     isSetupMode.value = !data.initialized;
+    oidcEnabled.value = data.oidc;
   } catch {
     // If the status check fails, default to login mode
     isSetupMode.value = false;

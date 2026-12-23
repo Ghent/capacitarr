@@ -17,6 +17,8 @@ import yaml
 NO_VALID_REQUEST = {
     "POST /approval-queue/group/approve": "no collection is seeded",
     "POST /approval-queue/group/reject": "no collection is seeded",
+    "GET /auth/oidc/login": "needs an OIDC provider",
+    "GET /auth/oidc/callback": "needs an OIDC provider",
     "POST /migration/execute": "needs a 1.x database",
     "POST /migration/dismiss": "needs a 1.x database",
     "GET /events": "never completes; only its authentication is checked",

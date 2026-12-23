@@ -38,6 +38,7 @@ type Registry struct {
 	Settings             *SettingsService
 	Integration          *IntegrationService
 	Auth                 *AuthService
+	OIDC                 *OIDCService
 	NotificationChannel  *NotificationChannelService
 	NotificationDispatch *NotificationDispatchService
 	Data                 *DataService
@@ -88,6 +89,7 @@ func NewRegistry(database *gorm.DB, bus *events.EventBus, cfg *config.Config) *R
 	dbBackupSvc := NewDatabaseBackupService(database, bus, cfg.Database)
 	previewSvc := NewPreviewService(database, bus)
 
+	authSvc := NewAuthService(database, bus, cfg)
 	reg := &Registry{
 		DB:                   database,
 		Bus:                  bus,
@@ -101,7 +103,8 @@ func NewRegistry(database *gorm.DB, bus *events.EventBus, cfg *config.Config) *R
 		Preview:              previewSvc,
 		Settings:             settingsSvc,
 		Integration:          integrationSvc,
-		Auth:                 NewAuthService(database, bus, cfg),
+		Auth:                 authSvc,
+		OIDC:                 NewOIDCService(authSvc, cfg),
 		NotificationChannel:  notifChannelSvc,
 		NotificationDispatch: notifDispatch,
 		Data:                 NewDataService(database, bus),

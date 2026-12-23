@@ -9,6 +9,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 
+	"capacitarr/internal/config"
 	"capacitarr/internal/services"
 )
 
@@ -16,6 +17,35 @@ import (
 type loginRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+}
+
+// setSessionCookies stores a new session in the browser.
+func setSessionCookies(c echo.Context, cfg *config.Config, token string, expires time.Time) {
+	// Set HttpOnly JWT cookie for secure transport.
+	// Secure flag is conditional on SECURE_COOKIES=true (for HTTPS deployments).
+	c.SetCookie(&http.Cookie{ //nolint:gosec // nosemgrep — Secure flag is conditionally set via cfg.SecureCookies for HTTPS deployments; not all self-hosted environments use HTTPS
+		Name:     "jwt",
+		Value:    token,
+		Expires:  expires,
+		HttpOnly: true,
+		Secure:   cfg.SecureCookies,
+		Path:     cfg.BaseURL,
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	// Set a non-HttpOnly cookie so the SPA can detect auth state.
+	// This cookie contains no secrets (just "true") — the JWT cookie above is the sensitive one.
+	// HttpOnly is intentionally false so JavaScript can read it for auth state detection.
+	// Secure flag is conditional on SECURE_COOKIES=true (for HTTPS deployments).
+	c.SetCookie(&http.Cookie{ //nolint:gosec // nosemgrep — HttpOnly intentionally false: cookie contains no secrets (just "true"), allows SPA JavaScript auth state detection. Secure flag conditional via cfg.SecureCookies
+		Name:     "authenticated",
+		Value:    "true",
+		Expires:  expires,
+		HttpOnly: false,
+		Secure:   cfg.SecureCookies,
+		Path:     cfg.BaseURL,
+		SameSite: http.SameSiteLaxMode,
+	})
 }
 
 // RegisterAuthRoutes sets up login, logout, password change, first-user
@@ -30,7 +60,7 @@ func RegisterAuthRoutes(public *echo.Group, protected *echo.Group, reg *services
 			return apiError(c, http.StatusInternalServerError, "Failed to check auth status")
 		}
 
-		return c.JSON(http.StatusOK, map[string]any{"initialized": initialized})
+		return c.JSON(http.StatusOK, map[string]any{"initialized": initialized, "oidc": reg.OIDC.Enabled()})
 	})
 
 	// Rate-limit login endpoint: 10 attempts per IP per 15-minute window
@@ -66,34 +96,11 @@ func RegisterAuthRoutes(public *echo.Group, protected *echo.Group, reg *services
 			return apiError(c, http.StatusUnauthorized, "Invalid credentials")
 		}
 
-		// Set HttpOnly JWT cookie for secure transport.
-		// Secure flag is conditional on SECURE_COOKIES=true (for HTTPS deployments).
-		c.SetCookie(&http.Cookie{ //nolint:gosec // nosemgrep — Secure flag is conditionally set via cfg.SecureCookies for HTTPS deployments; not all self-hosted environments use HTTPS
-			Name:     "jwt",
-			Value:    tokenString,
-			Expires:  expires,
-			HttpOnly: true,
-			Secure:   cfg.SecureCookies,
-			Path:     cfg.BaseURL,
-			SameSite: http.SameSiteLaxMode,
-		})
-
-		// Set a non-HttpOnly cookie so the SPA can detect auth state.
-		// This cookie contains no secrets (just "true") — the JWT cookie above is the sensitive one.
-		// HttpOnly is intentionally false so JavaScript can read it for auth state detection.
-		// Secure flag is conditional on SECURE_COOKIES=true (for HTTPS deployments).
-		c.SetCookie(&http.Cookie{ //nolint:gosec // nosemgrep — HttpOnly intentionally false: cookie contains no secrets (just "true"), allows SPA JavaScript auth state detection. Secure flag conditional via cfg.SecureCookies
-			Name:     "authenticated",
-			Value:    "true",
-			Expires:  expires,
-			HttpOnly: false,
-			Secure:   cfg.SecureCookies,
-			Path:     cfg.BaseURL,
-			SameSite: http.SameSiteLaxMode,
-		})
-
+		setSessionCookies(c, cfg, tokenString, expires)
 		return c.JSON(http.StatusOK, map[string]string{"message": "success"})
 	}, IPRateLimit(loginRL))
+
+	registerOIDCRoutes(public, reg)
 
 	// Logout is public so an expired JWT can still clear cookies. RequireAuth
 	// would 401 before the cookies could be invalidated.

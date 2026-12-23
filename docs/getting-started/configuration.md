@@ -20,6 +20,40 @@ Capacitarr is configured entirely through environment variables. All variables a
 
 Capacitarr has one account, which you create at your first login. Signing in starts a session that lasts 1 day, or 7, 30, or 90 days if you change it under **Settings** → **Security**. A change applies from your next sign-in. Without `JWT_SECRET`, a restart always signs you out. Logging out ends the session, and changing your username or password ends all of them. If you forget your password, see [Forgotten Password](../guides/troubleshooting.md#forgotten-password).
 
+### OIDC (experimental)
+
+You can sign in through an OpenID Connect provider such as Authelia, Authentik, Keycloak, or Pocket ID. This is optional and off by default. It adds a button to the login page and signs you in to the same account as your password.
+
+!!! note
+    OIDC is experimental. It has only been tested with Dex, so please report problems with other providers on GitHub.
+
+| Variable | Description |
+|----------|-------------|
+| `OIDC_ISSUER` | Address of the provider, exactly as it appears in its discovery document. Use HTTPS. |
+| `OIDC_CLIENT_ID` | Client ID from the provider |
+| `OIDC_CLIENT_SECRET` | Client secret from the provider |
+| `OIDC_REDIRECT_URL` | The address you open Capacitarr at, followed by `api/v1/auth/oidc/callback`. Include `BASE_URL` if you use it. |
+| `OIDC_ALLOWED_USER` | The subject (`sub`) of the one user who may sign in |
+
+To set it up:
+
+1. Create your account in Capacitarr with a username and password, if you have not done so.
+2. Register Capacitarr with your provider as a confidential client that authenticates with a secret. Set the redirect URI to the same value as `OIDC_REDIRECT_URL`.
+3. Set all variables except `OIDC_ALLOWED_USER` and restart Capacitarr.
+4. Select **Sign in with OIDC**. Capacitarr refuses the sign-in and writes your subject to its log.
+5. Check that the attempt in the log is yours, set `OIDC_ALLOWED_USER` to that subject, and restart again.
+
+```yaml
+environment:
+  - OIDC_ISSUER=https://auth.example.com
+  - OIDC_CLIENT_ID=capacitarr
+  - OIDC_CLIENT_SECRET=your-client-secret
+  - OIDC_REDIRECT_URL=https://capacitarr.example.com/api/v1/auth/oidc/callback
+  - OIDC_ALLOWED_USER=your-subject
+```
+
+Your password keeps working, so a problem with the provider cannot lock you out. Logging out of Capacitarr does not log you out of the provider.
+
 ## CORS
 
 | Variable | Default | Required | Description |
