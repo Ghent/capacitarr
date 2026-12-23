@@ -52,19 +52,15 @@ func Load() *Config {
 
 	jwtSecret := os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
-		if debug {
-			jwtSecret = "development_secret_do_not_use_in_production"
-			slog.Warn("Using default JWT secret — this is only acceptable in debug mode", "component", "config")
-		} else {
-			// Generate a random secret for this run and warn the user
-			bytes := make([]byte, 32)
-			if _, err := rand.Read(bytes); err != nil {
-				slog.Error("Failed to generate random JWT secret", "component", "config", "operation", "generate_jwt_secret", "error", err)
-				os.Exit(1)
-			}
-			jwtSecret = hex.EncodeToString(bytes)
-			slog.Warn("No JWT_SECRET set — generated a random secret for this session. Sessions will not persist across restarts. Set JWT_SECRET environment variable for persistent sessions.", "component", "config")
+		// Generate a random secret for this run and warn the user. Debug mode gets
+		// no fixed default: a public secret lets anyone forge a login.
+		bytes := make([]byte, 32)
+		if _, err := rand.Read(bytes); err != nil {
+			slog.Error("Failed to generate random JWT secret", "component", "config", "operation", "generate_jwt_secret", "error", err)
+			os.Exit(1)
 		}
+		jwtSecret = hex.EncodeToString(bytes)
+		slog.Warn("No JWT_SECRET set — generated a random secret for this session. Sessions will not persist across restarts. Set JWT_SECRET environment variable for persistent sessions.", "component", "config")
 	}
 
 	// CORS origins configuration
