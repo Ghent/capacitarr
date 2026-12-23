@@ -18,7 +18,7 @@
     "@nuxt/ui": "^4.8.1",
     "@nuxtjs/sitemap": "^8.0.11",
     "mermaid": "^11.16.1",
-    "nuxt": "^4.5.1",
+    "nuxt": "^4.6.4",
     "tailwindcss": "^4.2.2"
   },
   "packageManager": "pnpm@10.32.1",
