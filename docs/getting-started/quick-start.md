@@ -135,15 +135,6 @@ This is purely a session-signing key — it is not a password and is never expos
 
 ---
 
-## Mobile Access (PWA)
-
-Capacitarr is a Progressive Web App — you can add it to your phone's home screen for a native app-like experience:
-
-- **iOS:** Open Capacitarr in Safari → tap the Share button → tap "Add to Home Screen"
-- **Android:** Open Capacitarr in Chrome → tap the menu (⋮) → tap "Add to Home Screen" or "Install app"
-
-The PWA runs in standalone mode (no browser chrome) and caches static assets for faster loads.
-
 ## Back Up Your Configuration
 
 Once you've configured integrations, rules, and preferences, export your settings as a backup:

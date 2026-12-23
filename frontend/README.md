@@ -1,6 +1,6 @@
 # Capacitarr frontend
 
-Nuxt 4 SPA (`ssr: false`) for Capacitarr. shadcn-vue / Reka UI, ECharts, `@tanstack/vue-virtual`, `@nuxtjs/i18n`, vue-sonner, PWA via `@vite-pwa/nuxt`.
+Nuxt 4 SPA (`ssr: false`) for Capacitarr. shadcn-vue / Reka UI, ECharts, `@tanstack/vue-virtual`, `@nuxtjs/i18n`, vue-sonner.
 
 ## Scripts
 
@@ -40,7 +40,3 @@ Commit the result. CI fails if the generated file drifts.
 `app/locales/en.json` is the source of truth. Edit that file only. The other locale files stay copies until a real translation pass.
 
 New user-visible strings, including toasts, go through `$t()` / `t()`.
-
-## PWA
-
-`@vite-pwa/nuxt` caches static assets only. Workbox `navigateFallbackDenylist` excludes `/api/` so API responses are never cached as the SPA shell.
