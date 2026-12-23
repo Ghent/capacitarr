@@ -387,3 +387,26 @@ func TestAuthService_EnsureProxyUser(t *testing.T) {
 		t.Fatalf("Second EnsureProxyUser error: %v", err)
 	}
 }
+
+func TestAuthService_ValidateAPIKey_RejectsStoredHashAndEmptyKey(t *testing.T) {
+	database := setupTestDB(t)
+	svc := NewAuthService(database, newTestBus(t), testConfig())
+
+	if err := database.Create(&db.AuthConfig{Username: "admin", Password: "x"}).Error; err != nil {
+		t.Fatalf("Failed to seed user: %v", err)
+	}
+	if _, err := svc.ValidateAPIKey(""); err == nil {
+		t.Error("empty key must not match an account without an API key")
+	}
+
+	key, err := svc.GenerateAPIKey("admin")
+	if err != nil {
+		t.Fatalf("GenerateAPIKey error: %v", err)
+	}
+	if _, err := svc.ValidateAPIKey(HashAPIKey(key)); err == nil {
+		t.Error("stored hash must not be accepted as an API key")
+	}
+	if _, err := svc.ValidateAPIKey(key); err != nil {
+		t.Errorf("real key rejected: %v", err)
+	}
+}
