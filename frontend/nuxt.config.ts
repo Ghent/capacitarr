@@ -113,6 +113,12 @@ export default defineNuxtConfig({
   compatibilityDate: '2025-01-15',
 
   vite: {
+    build: {
+      // Never inline fonts as data: URIs — the backend's CSP (font-src 'self')
+      // blocks them. Other assets keep Vite's default size limit.
+      assetsInlineLimit: (filePath) =>
+        /\.(woff2?|ttf|otf|eot)$/i.test(filePath) ? false : undefined,
+    },
     // Spread the tailwindcss plugin array — @tailwindcss/vite returns Plugin[]
     // from its bundled vite types which differ from Nuxt's internal vite types
     // due to Rollup generic variance. The cast through unknown is the standard
