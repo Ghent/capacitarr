@@ -74,7 +74,7 @@ jobs:
       - name: Create go:embed placeholder
         run: mkdir -p backend/frontend/dist && touch backend/frontend/dist/.gitkeep
       - name: Run tests
-        run: cd backend && go test -v ./... -count=1
+        run: cd backend && go test -race -v ./... -count=1
 
   test-frontend:
     name: "Test: Frontend (Vitest)"
