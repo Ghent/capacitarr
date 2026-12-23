@@ -2361,9 +2361,6 @@ func TestDeletionService_DrainAll_SortsByScoreDescending(t *testing.T) {
 	ch := bus.Subscribe()
 	defer bus.Unsubscribe(ch)
 
-	svc.Start()
-	defer svc.Stop()
-
 	// Enqueue 4 items in WRONG order (ascending score — lowest first).
 	// drainAll() must re-sort them so highest score is processed first.
 	items := []struct {
@@ -2390,6 +2387,10 @@ func TestDeletionService_DrainAll_SortsByScoreDescending(t *testing.T) {
 			t.Fatalf("enqueue returned error: %v", err)
 		}
 	}
+
+	// Start only once everything is queued, or a drain could see a partial queue.
+	svc.Start()
+	defer svc.Stop()
 
 	// Wait for all items to be processed
 	drainBatchEvent(t, ch)
@@ -2615,5 +2616,87 @@ func TestEnqueue_DedupSameMediaKey(t *testing.T) {
 	}
 	if svc.QueueLen() != 1 {
 		t.Errorf("expected 1 queued job after duplicate enqueue, got %d", svc.QueueLen())
+	}
+}
+
+// panickingIntegration panics for one title and deletes everything else.
+type panickingIntegration struct {
+	mockIntegration
+	panicOn string
+}
+
+func (p *panickingIntegration) DeleteMediaItem(item integrations.MediaItem, opts integrations.DeleteOptions) error {
+	if item.Title == p.panicOn {
+		panic("boom")
+	}
+	return p.mockIntegration.DeleteMediaItem(item, opts)
+}
+
+// panickingModeReader panics on its first lookup, which happens in drainAll
+// before processJob takes over.
+type panickingModeReader struct {
+	mockDiskGroupModeReader
+	calls int
+}
+
+func (p *panickingModeReader) GetByID(id uint) (*db.DiskGroup, error) {
+	p.calls++
+	if p.calls == 1 {
+		panic("boom")
+	}
+	return p.mockDiskGroupModeReader.GetByID(id)
+}
+
+func TestDeletionService_WorkerSurvivesPanic(t *testing.T) {
+	groupID := uint(1)
+	tests := []struct {
+		name       string
+		panicOn    string
+		modes      DiskGroupResolver
+		job        deleteJob
+		wantFailed int64
+	}{
+		{"in job", "Serenity", &mockDiskGroupModeReader{}, deleteJob{}, 1},
+		{"outside job", "", &panickingModeReader{}, deleteJob{EnqueuedMode: db.ModeAuto, DiskGroupID: &groupID}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bus := newTestBus(t)
+			svc := newTestDeletionService(bus, NewAuditLogService(setupTestDB(t)))
+			svc.SetDependencies(DeletionDeps{
+				Settings:      &mockSettingsReader{deletionsEnabled: true},
+				Engine:        &mockEngineStatsWriter{},
+				Metrics:       &mockDeletionStatsWriter{},
+				Approval:      &mockApprovalReturner{},
+				Snoozer:       &mockApprovalSnoozer{},
+				DiskGroups:    tt.modes,
+				Clients:       &mockClientResolver{},
+				SunsetCleaner: &mockSunsetQueueCleaner{},
+			})
+			// Queue both jobs before the worker starts so one drain sees both.
+			client := &panickingIntegration{panicOn: tt.panicOn}
+			first := tt.job
+			first.Client, first.Score = client, 1
+			first.Item = integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 100}
+			second := deleteJob{Client: client, Item: integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 100}}
+			for _, job := range []deleteJob{first, second} {
+				if err := svc.enqueue(job); err != nil {
+					t.Fatalf("enqueue returned error: %v", err)
+				}
+			}
+			svc.Start()
+			defer svc.Stop()
+
+			deadline := time.Now().Add(testEventTimeout)
+			for svc.Processed() < 1 {
+				if time.Now().After(deadline) {
+					t.Fatal("worker did not process the next job after a panic")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if got := svc.Failed(); got != tt.wantFailed {
+				t.Errorf("Failed() = %d, want %d", got, tt.wantFailed)
+			}
+		})
 	}
 }
