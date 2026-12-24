@@ -18,7 +18,7 @@ import (
 )
 
 // resetPasswordCommand is the argument that runs a password reset instead of the
-// server: docker exec -it capacitarr capacitarr reset-password
+// server: docker exec -it CONTAINER_NAME capacitarr reset-password
 const resetPasswordCommand = "reset-password"
 
 // runResetPassword sets a new owner password from an interactive terminal. The
@@ -26,7 +26,7 @@ const resetPasswordCommand = "reset-password"
 func runResetPassword(out io.Writer) int {
 	stdin := int(os.Stdin.Fd()) //nolint:gosec // G115: a file descriptor fits in an int
 	if !term.IsTerminal(stdin) {
-		_, _ = fmt.Fprintln(out, "This command needs a terminal. With Docker, use: docker exec -it capacitarr capacitarr reset-password")
+		_, _ = fmt.Fprintln(out, "This command needs a terminal. With Docker, use: docker exec -it CONTAINER_NAME capacitarr reset-password")
 		return 1
 	}
 	err := resetPassword(out, func(prompt string) (string, error) {
@@ -77,7 +77,7 @@ func resetPassword(out io.Writer, readPassword func(prompt string) (string, erro
 	}
 
 	_, _ = fmt.Fprintf(out, "Resetting the password for %q.\n", owner.Username)
-	first, err := readPassword(fmt.Sprintf("New password (at least %d characters): ", services.MinPasswordLength))
+	first, err := readPassword(fmt.Sprintf("New password (at least %d characters, hidden while you type): ", services.MinPasswordLength))
 	if err != nil {
 		return err
 	}
