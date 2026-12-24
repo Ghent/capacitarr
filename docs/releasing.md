@@ -53,7 +53,7 @@ You need [git-cliff](https://git-cliff.org/) 2.12.0 and npm.
    ```
 
    This runs `scripts/release.sh`. It works out the version, adds the new section to `CHANGELOG.md`, and updates the `package.json` files. It does not commit or tag.
-3. **Review the section.** If users have to do something when they upgrade, add an `### ⚠️ Upgrade Notes for vX.Y.Z` section at the top of it. Use short paragraphs under `####` headings that say who each part is for, such as "If you use a custom healthcheck", not one long list. Every breaking change needs one.
+3. **Review the section.** If users have to do something when they upgrade, add a `## ⚠️ Upgrade Notes for vX.Y.Z` section at the top of it, and a `## What's Changed in vX.Y.Z` heading before the generated lists. Give each topic its own `###` heading with an emoji that says who it is for, such as "🩺 If you use a custom healthcheck", followed by short paragraphs. Do not use one long list, or `####` headings, which GitHub shows at the size of normal text. Every breaking change needs one.
 4. **Run a DAST scan** and record it, as described in [`security/zap-scan.md`](security/zap-scan.md). Keep only the last report for each release.
 5. **Run `make ci`**, commit as `chore(release): vX.Y.Z`, and merge the pull request.
 6. **Tag the merged commit on `main`.** This publishes the release:
