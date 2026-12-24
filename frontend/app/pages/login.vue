@@ -105,11 +105,18 @@
             >
               {{ $t('login.forgotPassword') }}
             </UiCollapsibleTrigger>
-            <UiCollapsibleContent class="mt-3 space-y-2">
-              <p class="text-muted-foreground">{{ $t('login.forgotPasswordHint') }}</p>
-              <code class="block select-all break-words rounded-md bg-muted px-3 py-2 text-xs"
-                >docker exec -it capacitarr capacitarr reset-password</code
-              >
+            <UiCollapsibleContent class="mt-3">
+              <ol class="list-decimal space-y-2 pl-5 text-muted-foreground">
+                <li>{{ $t('login.forgotPasswordStep1') }}</li>
+                <li>
+                  {{ $t('login.forgotPasswordStep2') }}
+                  <code
+                    class="mt-2 block select-all break-words rounded-md bg-muted px-3 py-2 text-xs text-foreground"
+                    >docker exec -it CONTAINER_NAME capacitarr reset-password</code
+                  >
+                </li>
+                <li>{{ $t('login.forgotPasswordStep3') }}</li>
+              </ol>
             </UiCollapsibleContent>
           </UiCollapsible>
         </UiCardContent>

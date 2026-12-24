@@ -77,7 +77,7 @@ func Load() *Config {
 	secureCookies := strings.ToLower(os.Getenv("SECURE_COOKIES")) == "true"
 
 	if os.Getenv("AUTH_HEADER") != "" {
-		slog.Warn("AUTH_HEADER is no longer supported and is ignored. Sign in with your Capacitarr username and password. If you never chose a password, set one with: docker exec -it capacitarr capacitarr reset-password", "component", "config")
+		slog.Warn("AUTH_HEADER is no longer supported and is ignored. Sign in with your Capacitarr username and password. If you never chose a password, set one with: docker exec -it CONTAINER_NAME capacitarr reset-password", "component", "config")
 	}
 
 	return &Config{

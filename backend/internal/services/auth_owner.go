@@ -63,7 +63,7 @@ func (s *AuthService) EnsureOwner() error {
 			"component", "auth", "removed", len(accounts)-1, "owner", owner.Username)
 	}
 	if !hasPassword {
-		slog.Warn("Your account has no password yet. Set one with: docker exec -it capacitarr capacitarr reset-password",
+		slog.Warn("Your account has no password yet. Set one with: docker exec -it CONTAINER_NAME capacitarr reset-password",
 			"component", "auth", "username", owner.Username)
 	}
 	return nil

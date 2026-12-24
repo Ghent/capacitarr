@@ -4,7 +4,7 @@
 
 - **Back up `/config` first.** This release changes the database schema.
 - **`AUTH_HEADER` is removed.** Anyone who could reach Capacitarr directly could use that header to sign in without a password. You now sign in with your Capacitarr username and password, even behind an authentication proxy.
-- **If you only ever signed in through a proxy,** or forgot your password, set one after the upgrade: `docker exec -it capacitarr capacitarr reset-password`. See [Upgrading from `AUTH_HEADER`](https://github.com/Ghent/capacitarr/blob/main/docs/getting-started/deployment.md#upgrading-from-auth_header).
+- **If you only ever signed in through a proxy,** or forgot your password, set one after the upgrade: `docker exec -it CONTAINER_NAME capacitarr reset-password`. Replace `CONTAINER_NAME` with the name of your container, usually `capacitarr`. See [Upgrading from `AUTH_HEADER`](https://github.com/Ghent/capacitarr/blob/main/docs/getting-started/deployment.md#upgrading-from-auth_header).
 - **There is one account.** Extra accounts that the proxy created are deleted, along with their API keys. Generate a new key if an app stops connecting.
 - **Everyone has to sign in again** once. You can choose how long you stay signed in under Settings → Security.
 - **Sign-in with OIDC is new and experimental.** It has only been tested with Dex. See the [setup guide](https://github.com/Ghent/capacitarr/blob/main/docs/getting-started/configuration.md#oidc-experimental).
