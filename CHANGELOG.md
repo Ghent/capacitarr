@@ -62,6 +62,7 @@
 - *(api)* Return client errors for invalid input ([a01ff00](https://github.com/Ghent/capacitarr/commit/a01ff00d3de31eb1c1e1a6d4c0ae322a67900b8d))
 - *(deletion)* Keep the pace when queued items are cancelled ([191197e](https://github.com/Ghent/capacitarr/commit/191197e17f4d55ed9e24819beeab87ce16016fa4))
 - *(deletion)* Keep cancelled sunset items out of the queue after a restart ([b51104c](https://github.com/Ghent/capacitarr/commit/b51104c9b7acdf9ba14b543d62acab28f4180cfe))
+- *(i18n)* Show English text when a translation is missing ([2573b3b](https://github.com/Ghent/capacitarr/commit/2573b3bdf2c21b962e156ba95aed089050372327)) ([#103](https://github.com/Ghent/capacitarr/issues/103))
 
 ## [3.4.0] - 2026-06-01
 
