@@ -53,11 +53,6 @@ checksum:
   name_template: "checksums.txt"
   algorithm: sha256
 
-changelog:
-  # Changelog is managed by git-cliff and committed before tagging.
-  # GoReleaser should not generate its own changelog.
-  disable: true
-
 release:
   github:
     owner: Ghent
@@ -66,6 +61,8 @@ release:
   # they are not marked Latest. Stable tags remain full releases.
   prerelease: auto
   # CI passes the CHANGELOG.md section of the tag via --release-notes.
+  # Do NOT add "changelog: disable: true": it drops the --release-notes
+  # content and publishes an empty page.
   # Do NOT set header/footer here — they override the --release-notes content.
   mode: replace
   extra_files: []

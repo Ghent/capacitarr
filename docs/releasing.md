@@ -53,7 +53,7 @@ You need [git-cliff](https://git-cliff.org/) 2.12.0 and npm.
    ```
 
    This runs `scripts/release.sh`. It works out the version, adds the new section to `CHANGELOG.md`, and updates the `package.json` files. It does not commit or tag.
-3. **Review the section.** If users have to do something when they upgrade, add an `### ⚠️ Upgrade Notes for vX.Y.Z` list at the top of it. Every breaking change needs one.
+3. **Review the section.** If users have to do something when they upgrade, add an `### ⚠️ Upgrade Notes for vX.Y.Z` section at the top of it. Use short paragraphs under `####` headings that say who each part is for, such as "If you use a custom healthcheck", not one long list. Every breaking change needs one.
 4. **Run a DAST scan** and record it, as described in [`security/zap-scan.md`](security/zap-scan.md). Keep only the last report for each release.
 5. **Run `make ci`**, commit as `chore(release): vX.Y.Z`, and merge the pull request.
 6. **Tag the merged commit on `main`.** This publishes the release:
@@ -145,6 +145,7 @@ These jobs are defined in `.github/workflows/release.yml`.
 |-----|---------------|---------|
 | `changelog` | `awk` | Extract the section for the tagged version from `CHANGELOG.md` |
 | `goreleaser` | `goreleaser/goreleaser-action@v6` (GoReleaser v2.14.1) | Cross-compile binaries, create GitHub Release with assets |
+| `verify-release-notes` | `gh`, `diff` | Fail if the published notes differ from `CHANGELOG.md` |
 | `docker-build` | `docker/setup-buildx-action` + GHCR login | Build and push multi-arch Docker images to GHCR |
 | `docker-mirror-dockerhub` | `crane copy` | Mirror from GHCR to Docker Hub (`continue-on-error`) |
 | `discord-notify` | `scripts/discord-release-notify.sh` | Send release notification to Discord (`continue-on-error`) |

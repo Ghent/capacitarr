@@ -53,13 +53,13 @@ QUOTE=$(printf '%s\n' "$QUOTES" | grep -v '^$' | shuf -n 1)
 #   - Convert [**breaking**] tags to emoji
 #   - Strip commit hash links: ([abc1234](https://...)) → removed
 #   - Convert scope italics: *(scope)* → **scope:**
-#   - Convert ### headers → **bold**
+#   - Convert ### and #### headers → **bold**
 #   - Convert - bullets → • bullets
 NOTES=$(sed \
   -e 's/ \[\*\*breaking\*\*\]/ ⚠️ **BREAKING**/g' \
   -e 's/ (\[[a-f0-9]*\]([^)]*))//g' \
   -e 's/\*(\([^)]*\))\*/**\1:**/g' \
-  -e 's/^### \(.*\)/**\1**/g' \
+  -e 's/^###\{1,\} \(.*\)/**\1**/g' \
   -e 's/^- /• /' \
   release_notes.md)
 

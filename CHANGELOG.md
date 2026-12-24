@@ -2,17 +2,47 @@
 
 ### ⚠️ Upgrade Notes for v4.0.0
 
-- **Back up `/config` first.** This release changes the database schema.
-- **`AUTH_HEADER` is removed.** Anyone who could reach Capacitarr directly could use that header to sign in without a password. You now sign in with your Capacitarr username and password, even behind an authentication proxy.
-- **If you only ever signed in through a proxy,** or forgot your password, set one after the upgrade: `docker exec -it CONTAINER_NAME capacitarr reset-password`. Replace `CONTAINER_NAME` with the name of your container, usually `capacitarr`. See [Upgrading from `AUTH_HEADER`](https://github.com/Ghent/capacitarr/blob/main/docs/getting-started/deployment.md#upgrading-from-auth_header).
-- **There is one account.** Extra accounts that the proxy created are deleted, along with their API keys. Generate a new key if an app stops connecting.
-- **Everyone has to sign in again** once. You can choose how long you stay signed in under Settings → Security.
-- **Sign-in with OIDC is new and experimental.** It has only been tested with Dex. See the [setup guide](https://github.com/Ghent/capacitarr/blob/main/docs/getting-started/configuration.md#oidc-experimental).
-- **Replace keys if you have shared logs.** Earlier logs can contain Plex tokens, Tautulli keys, and webhook URLs.
-- **Debug mode no longer has a fixed JWT secret.** Without `JWT_SECRET`, sessions end at each restart.
-- **Custom healthchecks** must include `BASE_URL` in the path. The image now has a built-in healthcheck that does this, so you can remove your own.
-- **Installing Capacitarr as an app (PWA)** is no longer supported.
-- **If your Docker image tag is `:3`,** change it to `:4` or `:stable` to get this release.
+#### Before you upgrade
+
+Back up your `/config` folder. This release changes the database.
+
+If your Docker image tag is `:3`, change it to `:4` or `:stable`. Otherwise you will stay on version 3.
+
+#### Signing in
+
+Everyone has to sign in again once after the upgrade. You can now choose how long you stay signed in under **Settings → Security**.
+
+You can also sign in with OIDC. This is experimental and has only been tested with Dex. See the [setup guide](https://github.com/Ghent/capacitarr/blob/main/docs/getting-started/configuration.md#oidc-experimental).
+
+#### If you use `AUTH_HEADER`
+
+`AUTH_HEADER` is removed, because anyone who could reach Capacitarr directly could use it to sign in without a password. You now sign in with your Capacitarr username and password, even behind an authentication proxy.
+
+If you never set a password, or forgot it, run this command after the upgrade. Replace `CONTAINER_NAME` with the name of your container, usually `capacitarr`:
+
+```bash
+docker exec -it CONTAINER_NAME capacitarr reset-password
+```
+
+Capacitarr now has one account. Extra accounts that the proxy created are deleted, along with their API keys. If an app stops connecting, generate a new key under **Settings → Security**.
+
+For details, see [Upgrading from `AUTH_HEADER`](https://github.com/Ghent/capacitarr/blob/main/docs/getting-started/deployment.md#upgrading-from-auth_header).
+
+#### If you have shared your logs
+
+Logs from earlier versions can contain Plex tokens, Tautulli keys, and webhook URLs. Replace any that may have been in logs you shared.
+
+#### If you use a custom healthcheck
+
+The image now has its own healthcheck, so you can remove yours. If you keep it and use `BASE_URL`, include that in the healthcheck path.
+
+#### If you installed Capacitarr as an app (PWA)
+
+This is no longer supported. Open Capacitarr in your browser instead.
+
+#### If you run in debug mode
+
+Debug mode no longer uses a fixed JWT secret. Set `JWT_SECRET`, or you will be signed out at each restart.
 
 ### 🚀 Features
 
