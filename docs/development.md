@@ -24,6 +24,7 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - A mode change runs exit compensation, then the next engine run admits under the new preset. Exit never converts holds into live deletes.
 - Leaving sunset cancels that group's sunset holds and restores labels and posters. Leaving approval dismisses engine-queued pending/rejected items and keeps `user_initiated` holds and snoozes.
 - Sunset keeps existing holds when usage falls below the sunset threshold. Escalation happens only at the critical threshold.
+- An item belongs to one disk group: the most specific mount that holds its path, matched by whole directory names. Use `db.BestMount`, never a string prefix.
 - Approval and sunset stay in separate tables. Do not add a fifth mode pill.
 
 ## Scale and failure visibility

@@ -132,7 +132,7 @@ func TestEvaluateDiskGroup_QueueFullStopsDispatch(t *testing.T) {
 	}
 
 	queued := o.EvaluateDiskGroup(
-		acc, group, items, integrations.NewIntegrationRegistry(), 1,
+		acc, group, []string{group.MountPath}, items, integrations.NewIntegrationRegistry(), 1,
 		db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc},
 		map[string]int{"file_size": 10},
 		nil,
@@ -150,6 +150,41 @@ func TestEvaluateDiskGroup_QueueFullStopsDispatch(t *testing.T) {
 	}
 	if ga.QueueFullSkipped == 0 {
 		t.Error("expected QueueFullSkipped > 0")
+	}
+}
+
+// A full disk must only admit items that are on it. Deleting from a disk with a
+// similar name, or from a nested mount, would free nothing on this one.
+func TestEvaluateDiskGroup_AdmitsOnlyItemsOnItsDisk(t *testing.T) {
+	const gib int64 = 1024 * 1024 * 1024
+	mounts := []string{"/media", "/media/tv", "/media/tv2"}
+	item := func(title, path string) integrations.MediaItem {
+		it := twoGBItem(title)
+		it.Path = path
+		return it
+	}
+	items := []integrations.MediaItem{
+		item("Serenity", "/media/movies/Serenity"),
+		item("Firefly", "/media/tv/Firefly"),
+		item("Firefly 2", "/media/tv2/Firefly"),
+	}
+	for mount, want := range map[string]string{"/media": "Serenity", "/media/tv": "Firefly", "/media/tv2": "Firefly 2"} {
+		t.Run(mount, func(t *testing.T) {
+			del := &capturingDeletion{}
+			o := New(Deps{Approval: &stubApproval{}, Deletion: del, Bus: &stubPublisher{}})
+			group := db.DiskGroup{
+				ID: 1, MountPath: mount, Mode: db.ModeDryRun,
+				TotalBytes: 10 * gib, UsedBytes: 9 * gib, ThresholdPct: 80, TargetPct: 20,
+			}
+			o.EvaluateDiskGroup(
+				NewRunAccumulator(), group, mounts, items, integrations.NewIntegrationRegistry(), 1,
+				db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc}, map[string]int{"file_size": 10}, nil,
+				&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}},
+			)
+			if len(del.titles) != 1 || del.titles[0] != want {
+				t.Errorf("admitted %v, want only %q", del.titles, want)
+			}
+		})
 	}
 }
 
@@ -347,7 +382,7 @@ func TestEvaluateDiskGroup_DryRunAndSunsetAdmitSameTitles(t *testing.T) {
 		Integrations: integrationsSvc,
 		Bus:          &stubPublisher{},
 	})
-	dryOrch.EvaluateDiskGroup(NewRunAccumulator(), dryGroup, items, registry, 1, prefs, weights, nil, evalCtx)
+	dryOrch.EvaluateDiskGroup(NewRunAccumulator(), dryGroup, []string{dryGroup.MountPath}, items, registry, 1, prefs, weights, nil, evalCtx)
 
 	sunCap := &capturingSunset{}
 	sunGroup := group
@@ -359,7 +394,7 @@ func TestEvaluateDiskGroup_DryRunAndSunsetAdmitSameTitles(t *testing.T) {
 		Sunset:       sunCap,
 		Bus:          &stubPublisher{},
 	})
-	sunOrch.EvaluateDiskGroup(NewRunAccumulator(), sunGroup, items, registry, 1, prefs, weights, nil, evalCtx)
+	sunOrch.EvaluateDiskGroup(NewRunAccumulator(), sunGroup, []string{sunGroup.MountPath}, items, registry, 1, prefs, weights, nil, evalCtx)
 
 	dryTitles := sortedCopy(dryDel.titles)
 	sunTitles := sortedCopy(sunCap.titles)
@@ -425,7 +460,7 @@ func TestEvaluateDiskGroup_SunsetMisconfigured(t *testing.T) {
 		Mode:         db.ModeSunset,
 	}
 	queued := o.EvaluateDiskGroup(
-		NewRunAccumulator(), group, []integrations.MediaItem{twoGBItem("One")},
+		NewRunAccumulator(), group, []string{group.MountPath}, []integrations.MediaItem{twoGBItem("One")},
 		integrations.NewIntegrationRegistry(), 1,
 		db.PreferenceSet{}, map[string]int{"file_size": 10}, nil,
 		&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}},
@@ -463,7 +498,7 @@ func TestEvaluateDiskGroup_SunsetBelowEvaluateAtKeepsHolds(t *testing.T) {
 		Mode:         db.ModeSunset,
 	}
 	queued := o.EvaluateDiskGroup(
-		NewRunAccumulator(), group, []integrations.MediaItem{twoGBItem("One")},
+		NewRunAccumulator(), group, []string{group.MountPath}, []integrations.MediaItem{twoGBItem("One")},
 		integrations.NewIntegrationRegistry(), 1,
 		db.PreferenceSet{SunsetDays: 30}, map[string]int{"file_size": 10}, nil,
 		&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}},
@@ -507,7 +542,7 @@ func TestEvaluateDiskGroup_SunsetEscalateStep3_LiveAdmitsUnheld(t *testing.T) {
 		sizedMovie("ExtraB", "extra-b", 8),
 	}
 	queued := o.EvaluateDiskGroup(
-		NewRunAccumulator(), sunsetEscalateGroup(), items, registryWithDeleter(), 1,
+		NewRunAccumulator(), sunsetEscalateGroup(), []string{sunsetEscalateGroup().MountPath}, items, registryWithDeleter(), 1,
 		db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc, SunsetDays: 30},
 		map[string]int{"file_size": 10}, nil,
 		&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}},
@@ -571,7 +606,7 @@ func TestEvaluateDiskGroup_SunsetEscalateStep3_SkipsHeldAndSnoozed(t *testing.T)
 		sizedMovie("ExtraA", "extra-a", 8),
 	}
 	o.EvaluateDiskGroup(
-		NewRunAccumulator(), sunsetEscalateGroup(), items, registryWithDeleter(), 1,
+		NewRunAccumulator(), sunsetEscalateGroup(), []string{sunsetEscalateGroup().MountPath}, items, registryWithDeleter(), 1,
 		db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc, SunsetDays: 30},
 		map[string]int{"file_size": 10}, nil,
 		&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}},
@@ -598,7 +633,7 @@ func TestEvaluateDiskGroup_SunsetEscalateStep3_SkipWhenHeldSetUnknown(t *testing
 		sizedMovie("ExtraA", "extra-a", 8),
 	}
 	queued := o.EvaluateDiskGroup(
-		NewRunAccumulator(), sunsetEscalateGroup(), items, registryWithDeleter(), 1,
+		NewRunAccumulator(), sunsetEscalateGroup(), []string{sunsetEscalateGroup().MountPath}, items, registryWithDeleter(), 1,
 		db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc, SunsetDays: 30},
 		map[string]int{"file_size": 10}, nil,
 		&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}},
@@ -640,7 +675,7 @@ func TestEvaluateDiskGroup_SunsetEscalateStep3_NoLiveWhenStepsMeetTarget(t *test
 		sizedMovie("ExtraA", "extra-a", 8),
 	}
 	queued := o.EvaluateDiskGroup(
-		NewRunAccumulator(), sunsetEscalateGroup(), items, registryWithDeleter(), 1,
+		NewRunAccumulator(), sunsetEscalateGroup(), []string{sunsetEscalateGroup().MountPath}, items, registryWithDeleter(), 1,
 		db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc, SunsetDays: 30},
 		map[string]int{"file_size": 10}, nil,
 		&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}},
@@ -704,7 +739,7 @@ func TestEvaluateDiskGroup_SunsetEscalateStep3_SameFilterExpand(t *testing.T) {
 		},
 	}
 	o.EvaluateDiskGroup(
-		NewRunAccumulator(), sunsetEscalateGroup(), items, registryWithDeleter(), 1,
+		NewRunAccumulator(), sunsetEscalateGroup(), []string{sunsetEscalateGroup().MountPath}, items, registryWithDeleter(), 1,
 		db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc, SunsetDays: 30},
 		map[string]int{"file_size": 10}, nil,
 		&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}},
