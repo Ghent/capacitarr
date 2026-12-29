@@ -33,6 +33,11 @@ type deleteJob struct {
 	AddImportExclusion bool   // When true, tell the *arr server to add the item to its import exclusion list on delete
 }
 
+// key is the job's hold identity. Title and type are display fields only.
+func (j deleteJob) key() string {
+	return db.HoldKey(j.DiskGroupID, j.Item.IntegrationID, j.Item.ExternalID)
+}
+
 // DeleteJobSummary is a serialisable snapshot of a queued deletion job,
 // suitable for API responses. It deliberately excludes the Integration
 // client to avoid exposing internal state.
@@ -41,6 +46,7 @@ type DeleteJobSummary struct {
 	MediaType       string  `json:"mediaType"`
 	SizeBytes       int64   `json:"sizeBytes"`
 	IntegrationID   uint    `json:"integrationId"`
+	ExternalID      string  `json:"externalId"`
 	Score           float64 `json:"score"`
 	PosterURL       string  `json:"posterUrl,omitempty"`
 	CollectionGroup string  `json:"collectionGroup,omitempty"`
@@ -89,8 +95,7 @@ type DeletionService struct {
 	batchFailed    atomic.Int64
 
 	// Cancellation skip-list. Items are added via CancelDeletion() and
-	// checked in processJob(). The map key is produced by cancelKey() which
-	// delegates to db.MediaKey() for a consistent key format.
+	// checked in processJob(). The map key is deleteJob.key().
 	cancelled sync.Map
 
 	// Parallel tracking slice — holds queued items so callers can list and
@@ -158,7 +163,7 @@ type ApprovalReturner interface {
 // ApprovalSnoozer allows the DeletionService to create snoozed entries in the
 // approval queue without importing ApprovalService directly.
 type ApprovalSnoozer interface {
-	CreateSnoozedEntry(mediaName, mediaType string, integrationID uint, diskGroupID *uint, snoozeDurationHours int) (*time.Time, error)
+	CreateSnoozedEntry(mediaName, mediaType string, integrationID uint, externalID string, diskGroupID *uint, snoozeDurationHours int) (*time.Time, error)
 }
 
 // DiskGroupModeReader allows the DeletionService to look up the per-disk-group

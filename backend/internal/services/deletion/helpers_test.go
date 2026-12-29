@@ -145,25 +145,34 @@ func (s *AuditLogService) FailIntent(id uint) error {
 	return nil
 }
 
+// auditKey is the hold identity of a dry-run audit entry.
+func auditKey(e db.AuditLogEntry) string {
+	var integrationID uint
+	if e.IntegrationID != nil {
+		integrationID = *e.IntegrationID
+	}
+	return db.HoldKey(e.DiskGroupID, integrationID, e.ExternalID)
+}
+
 func (s *AuditLogService) UpsertDryRun(entry db.AuditLogEntry) error {
 	entry.CreatedAt = time.Now().UTC()
 	entry.Action = db.ActionDryDelete
 
 	var existing db.AuditLogEntry
 	result := s.db.Where(
-		"media_name = ? AND media_type = ? AND action = ?",
-		entry.MediaName, entry.MediaType, db.ActionDryDelete,
+		"disk_group_id IS ? AND integration_id IS ? AND external_id = ? AND action = ?",
+		entry.DiskGroupID, entry.IntegrationID, entry.ExternalID, db.ActionDryDelete,
 	).First(&existing)
 
 	if result.Error == nil {
 		return s.db.Model(&existing).Updates(map[string]any{
+			"media_name":     entry.MediaName,
+			"media_type":     entry.MediaType,
 			"score_details":  entry.ScoreDetails,
 			"size_bytes":     entry.SizeBytes,
 			"score":          entry.Score,
 			"trigger":        entry.Trigger,
 			"dry_run_reason": entry.DryRunReason,
-			"integration_id": entry.IntegrationID,
-			"disk_group_id":  entry.DiskGroupID,
 			"created_at":     entry.CreatedAt,
 		}).Error
 	}
@@ -181,7 +190,7 @@ func (s *AuditLogService) BulkUpsertDryRun(entries []db.AuditLogEntry) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		orConditions := tx.Where("1 = 0")
 		for _, e := range entries {
-			orConditions = orConditions.Or("media_name = ? AND media_type = ?", e.MediaName, e.MediaType)
+			orConditions = orConditions.Or("disk_group_id IS ? AND integration_id IS ? AND external_id = ?", e.DiskGroupID, e.IntegrationID, e.ExternalID)
 		}
 
 		var existing []db.AuditLogEntry
@@ -191,24 +200,24 @@ func (s *AuditLogService) BulkUpsertDryRun(entries []db.AuditLogEntry) error {
 
 		existingMap := make(map[string]uint, len(existing))
 		for _, e := range existing {
-			existingMap[db.MediaKey(e.MediaName, e.MediaType)] = e.ID
+			existingMap[auditKey(e)] = e.ID
 		}
 
 		var toCreate []db.AuditLogEntry
 		for _, entry := range entries {
 			entry.Action = db.ActionDryDelete
 			entry.CreatedAt = now
-			key := db.MediaKey(entry.MediaName, entry.MediaType)
+			key := auditKey(entry)
 
 			if id, exists := existingMap[key]; exists {
 				if err := tx.Model(&db.AuditLogEntry{}).Where("id = ?", id).Updates(map[string]any{
+					"media_name":     entry.MediaName,
+					"media_type":     entry.MediaType,
 					"score_details":  entry.ScoreDetails,
 					"size_bytes":     entry.SizeBytes,
 					"score":          entry.Score,
 					"trigger":        entry.Trigger,
 					"dry_run_reason": entry.DryRunReason,
-					"integration_id": entry.IntegrationID,
-					"disk_group_id":  entry.DiskGroupID,
 					"created_at":     now,
 				}).Error; err != nil {
 					return fmt.Errorf("failed to update dry-run entry %q: %w", entry.MediaName, err)

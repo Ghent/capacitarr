@@ -213,8 +213,9 @@ def seed(api):
     }])
     queued = wait_for("approved items to be queued for deletion", lambda: (
         lambda q: q if len(q) >= 3 else None)(api.ok("GET", "/deletion-queue")[0]))
-    api.ok("POST", "/deletion-queue/snooze", {k: queued[0][k] for k in ("mediaName", "mediaType")})
-    api.ok("DELETE", "/deletion-queue?mediaName={}&mediaType=movie".format(urllib.parse.quote(queued[1]["mediaName"])))
+    identity = ("diskGroupId", "integrationId", "externalId")
+    api.ok("POST", "/deletion-queue/snooze", {k: queued[0][k] for k in identity})
+    api.ok("DELETE", "/deletion-queue?" + urllib.parse.urlencode({k: queued[1][k] for k in identity}))
 
     rule = {"integrationId": main, "field": "title", "operator": "contains", "value": "Serenity", "effect": "lean_keep", "enabled": True}
     rules = [api.ok("POST", "/custom-rules", {**rule, "value": f"Serenity {n}"})[0]["id"] for n in range(3)]

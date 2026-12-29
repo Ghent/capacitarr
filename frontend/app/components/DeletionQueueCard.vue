@@ -155,7 +155,7 @@ const progressPercent = computed(() => {
         <div class="space-y-1.5">
           <div
             v-for="(item, idx) in queuedItems"
-            :key="`${item.mediaName}:${item.mediaType}`"
+            :key="deletionQueueKey(item)"
             v-motion
             v-bind="listItem(idx * 30)"
             class="flex items-center gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2"
@@ -183,7 +183,7 @@ const progressPercent = computed(() => {
                 class="h-7 w-7 p-0 text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10 dark:hover:bg-amber-500/20"
                 :aria-label="t('deletion.snoozeItem')"
                 :title="t('deletion.snoozeItem')"
-                @click="snoozeItem(item.mediaName, item.mediaType)"
+                @click="snoozeItem(item)"
               >
                 <ClockIcon class="h-4 w-4" />
               </UiButton>
@@ -193,7 +193,7 @@ const progressPercent = computed(() => {
                 class="h-7 w-7 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10 dark:hover:bg-destructive/20"
                 :aria-label="t('deletion.cancelItem')"
                 :title="t('deletion.cancelItem')"
-                @click="cancelItem(item.mediaName, item.mediaType)"
+                @click="cancelItem(item)"
               >
                 <XIcon class="h-4 w-4" />
               </UiButton>

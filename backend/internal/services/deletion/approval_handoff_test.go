@@ -220,7 +220,7 @@ func TestApprovalService_ExecuteApproval_QueueFullLeavesPending(t *testing.T) {
 
 	for i := 0; i < 500; i++ {
 		if err := deletionSvc.enqueue(deleteJob{
-			Item: integrations.MediaItem{Title: fmt.Sprintf("Filler-%d", i), Type: "movie"},
+			Item: integrations.MediaItem{Title: fmt.Sprintf("Filler-%d", i), ExternalID: fmt.Sprintf("Filler-%d", i), Type: "movie"},
 		}); err != nil {
 			t.Fatalf("failed to fill queue: %v", err)
 		}

@@ -144,3 +144,20 @@ func TestFormatValidKeys_RealMaps(t *testing.T) {
 		})
 	}
 }
+
+func TestHoldKey(t *testing.T) {
+	group1, group11 := uint(1), uint(11)
+	keys := map[string]bool{}
+	for _, key := range []string{
+		db.HoldKey(nil, 1, "1"),
+		db.HoldKey(&group1, 1, "1"),
+		db.HoldKey(&group11, 1, "1"),
+		db.HoldKey(&group1, 11, "1"),
+		db.HoldKey(&group1, 1, "11"),
+	} {
+		if keys[key] {
+			t.Errorf("HoldKey %q is not unique", key)
+		}
+		keys[key] = true
+	}
+}

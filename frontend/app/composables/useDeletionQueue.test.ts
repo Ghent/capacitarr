@@ -47,13 +47,40 @@ describe('useDeletionQueue cancel', () => {
     _resetDeletionQueueSSE();
   });
 
-  it('DELETEs the queued item with mediaName and mediaType query params', async () => {
-    mockApiFetch.mockResolvedValue([]);
-    const { cancelItem } = useDeletionQueue();
-    await cancelItem('Firefly', 'show');
+  const queued = (diskGroupId: number | undefined, integrationId: number, externalId: string) => ({
+    mediaName: 'Serenity',
+    mediaType: 'movie',
+    sizeBytes: 1,
+    score: 1,
+    diskGroupId,
+    integrationId,
+    externalId,
+  });
+  const target = queued(1, 1, '42');
+  // Same title and type as the target, but different items.
+  const others = [queued(2, 1, '42'), queued(1, 2, '42'), queued(1, 1, '7')];
+
+  it('cancels only the item with the same identity', async () => {
+    mockUseState('deletionQueueItems', () => [target, ...others]);
+    mockApiFetch.mockResolvedValue(undefined);
+    const { cancelItem, queuedItems } = useDeletionQueue();
+    await cancelItem(target);
 
     expect(mockApiFetch).toHaveBeenCalledWith('/deletion-queue', {
-      query: { mediaName: 'Firefly', mediaType: 'show' },
+      query: { diskGroupId: 1, integrationId: 1, externalId: '42' },
     });
+    expect(queuedItems.value).toEqual(others);
+  });
+
+  it('snoozes only the item with the same identity', async () => {
+    mockUseState('deletionQueueItems', () => [target, ...others]);
+    mockApiFetch.mockResolvedValue(undefined);
+    const { snoozeItem, queuedItems } = useDeletionQueue();
+    await snoozeItem(target);
+
+    expect(mockApiFetch).toHaveBeenCalledWith('/deletion-queue/snooze', {
+      body: { diskGroupId: 1, integrationId: 1, externalId: '42' },
+    });
+    expect(queuedItems.value).toEqual(others);
   });
 });

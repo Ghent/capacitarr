@@ -81,7 +81,7 @@ func (s *DeletionService) releaseQueue() {
 		}
 		// The skip-list is only in memory, so an unclaimed item that the user
 		// cancelled would be queued again after the restart.
-		if s.IsCancelled(job.Item.Title, string(job.Item.Type)) {
+		if s.isJobCancelled(job) {
 			continue
 		}
 		if err := s.sunsetCleaner.UnclaimExpired(job.SunsetQueueItemID); err != nil {
@@ -188,7 +188,7 @@ drainLoop:
 // willCancel reports whether processJob will cancel a job instead of deleting it:
 // the user cancelled it, or its disk group's mode changed since it was queued.
 func (s *DeletionService) willCancel(job deleteJob) bool {
-	if s.IsCancelled(job.Item.Title, string(job.Item.Type)) {
+	if s.isJobCancelled(job) {
 		return true
 	}
 	if job.EnqueuedMode == "" {
@@ -223,8 +223,8 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 	}
 
 	// Check cancellation skip-list before doing any work.
-	if s.IsCancelled(job.Item.Title, string(job.Item.Type)) {
-		s.cancelled.Delete(cancelKey(job.Item.Title, string(job.Item.Type)))
+	if s.isJobCancelled(job) {
+		s.cancelled.Delete(job.key())
 
 		s.processed.Add(1)
 		s.batchSucceeded.Add(1)

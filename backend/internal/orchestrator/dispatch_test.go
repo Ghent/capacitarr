@@ -368,7 +368,7 @@ func sortedCopy(titles []string) []string {
 func TestEvaluateDiskGroup_DryRunAndSunsetAdmitSameTitles(t *testing.T) {
 	group, items, prefs, weights, evalCtx := sameCandidateLibrary()
 	approval := &snoozeApproval{keys: map[string]bool{
-		db.MediaKey("Skip Me", string(integrations.MediaTypeMovie)): true,
+		db.ItemKey(1, "m-skip"): true,
 	}}
 	integrationsSvc := &stubIntegrations{collectionDeletion: true}
 	registry := integrations.NewIntegrationRegistry()
@@ -591,7 +591,7 @@ func TestEvaluateDiskGroup_SunsetEscalateStep3_SkipsHeldAndSnoozed(t *testing.T)
 	del := &capturingDeletion{}
 	o := New(Deps{
 		Approval: &snoozeApproval{keys: map[string]bool{
-			db.MediaKey("SnoozeMe", string(integrations.MediaTypeMovie)): true,
+			db.ItemKey(1, "snooze"): true,
 		}},
 		Deletion:     del,
 		Integrations: &stubIntegrations{},
@@ -699,7 +699,7 @@ func TestEvaluateDiskGroup_SunsetEscalateStep3_SameFilterExpand(t *testing.T) {
 	del := &capturingDeletion{}
 	o := New(Deps{
 		Approval: &snoozeApproval{keys: map[string]bool{
-			db.MediaKey("Skip Me", string(integrations.MediaTypeMovie)): true,
+			db.ItemKey(1, "m-skip"): true,
 		}},
 		Deletion:     del,
 		Integrations: &stubIntegrations{collectionDeletion: true},
@@ -763,5 +763,26 @@ func TestEvaluateDiskGroup_SunsetEscalateStep3_SameFilterExpand(t *testing.T) {
 	}
 	if !live["The Avengers"] || !live["Iron Man"] {
 		t.Errorf("collection expand should live-admit both MCU members, got %v", del.titles)
+	}
+}
+
+// Snoozing one item must not protect another item that shares its title.
+func TestFilterCandidates_SnoozeMatchesIdentityNotTitle(t *testing.T) {
+	item := func(integrationID uint, externalID string) engine.EvaluatedItem {
+		return engine.EvaluatedItem{Score: 1, Item: integrations.MediaItem{
+			Title: "Serenity", Type: integrations.MediaTypeMovie, IntegrationID: integrationID, ExternalID: externalID,
+		}}
+	}
+	filtered, stats := filterCandidates(
+		[]engine.EvaluatedItem{item(1, "1"), item(1, "2"), item(2, "1")},
+		map[string]bool{db.ItemKey(1, "1"): true},
+	)
+	if stats.snoozed != 1 || len(filtered) != 2 {
+		t.Fatalf("snoozed=%d kept=%d, want 1 and 2", stats.snoozed, len(filtered))
+	}
+	for _, ev := range filtered {
+		if ev.Item.IntegrationID == 1 && ev.Item.ExternalID == "1" {
+			t.Error("the snoozed item was kept as a candidate")
+		}
 	}
 }

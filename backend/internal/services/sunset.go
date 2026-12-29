@@ -41,7 +41,7 @@ type SunsetDeps struct {
 	Preview       PreviewLibrary        // Optional: last fetched library for engine rescore
 	PosterOverlay *PosterOverlayService // Optional: if set, posters are applied on create and restored on cancel
 	Mapping       *MappingService       // Persistent TMDb→NativeID mapping; replaces ephemeral BuildMappingMaps()
-	SnoozedKeys   map[string]bool       // MediaKey set; escalate skips these (spec §4.3 / §6.4)
+	SnoozedKeys   map[string]bool       // ItemKey set; escalate skips these (spec §4.3 / §6.4)
 	Rules         []db.CustomRule       // Same enabled rules as Admit (slice I)
 	EvalCtx       *engine.EvaluationContext
 }
@@ -446,7 +446,7 @@ func (s *SunsetService) Escalate(diskGroupID uint, targetBytes int64, deps Sunse
 		if freedBytes >= targetBytes {
 			break
 		}
-		if deps.SnoozedKeys[db.MediaKey(item.MediaName, item.MediaType)] {
+		if deps.SnoozedKeys[db.ItemKey(item.IntegrationID, item.ExternalID)] {
 			continue
 		}
 		if s.processExpiredItem(item, prefs, deps) {
@@ -472,7 +472,7 @@ func (s *SunsetService) Escalate(diskGroupID uint, targetBytes int64, deps Sunse
 		if freedBytes >= targetBytes {
 			break
 		}
-		if deps.SnoozedKeys[db.MediaKey(item.MediaName, item.MediaType)] {
+		if deps.SnoozedKeys[db.ItemKey(item.IntegrationID, item.ExternalID)] {
 			continue
 		}
 		if s.processExpiredItem(item, prefs, deps) {

@@ -1241,8 +1241,12 @@ export interface paths {
         post?: never;
         /**
          * Cancel a pending deletion
-         * @description Remove a specific item from the deletion queue and snooze it.
-         *     `mediaName` and `mediaType` are query parameters.
+         * @description Cancel one queued deletion. The item is identified by the
+         *     `diskGroupId`, `integrationId`, and `externalId` that
+         *     `GET /deletion-queue` returns for it, because titles are not unique.
+         *
+         *     `mediaName` and `mediaType` still work without them if exactly one
+         *     queued item matches. They will be removed in the next major version.
          */
         delete: operations["cancelDeletion"];
         options?: never;
@@ -1259,7 +1263,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Snooze a deletion queue item */
+        /**
+         * Snooze a deletion queue item
+         * @description Identify the item by `integrationId`, `externalId`, and `diskGroupId`,
+         *     as for `DELETE /deletion-queue`. The deprecated `mediaName` and
+         *     `mediaType` work under the same conditions.
+         */
         post: operations["snoozeDeletion"];
         delete?: never;
         options?: never;
@@ -2554,6 +2563,8 @@ export interface components {
              * @example 1
              */
             integrationId?: number | null;
+            /** @description External ID in the integration. Set on dry-run entries. */
+            externalId?: string;
             diskGroupId?: number | null;
             collectionGroup?: string;
             /** Format: date-time */
@@ -2884,6 +2895,9 @@ export interface components {
             /** Format: int64 */
             sizeBytes: number;
             integrationId: number;
+            externalId: string;
+            /** @description Absent when the item has no disk group */
+            diskGroupId?: number;
             /** Format: double */
             score: number;
             posterUrl?: string;
@@ -5119,9 +5133,21 @@ export interface operations {
     };
     cancelDeletion: {
         parameters: {
-            query: {
-                mediaName: string;
-                mediaType: string;
+            query?: {
+                /** @description Omit only if the queued item has no `diskGroupId` */
+                diskGroupId?: number;
+                integrationId?: number;
+                externalId?: string;
+                /**
+                 * @deprecated
+                 * @description Send `integrationId` and `externalId` instead
+                 */
+                mediaName?: string;
+                /**
+                 * @deprecated
+                 * @description Send `integrationId` and `externalId` instead
+                 */
+                mediaType?: string;
             };
             header?: never;
             path?: never;
@@ -5129,14 +5155,41 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deletion cancelled and item snoozed */
+            /** @description Deletion cancelled */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
+            /** @description Invalid query parameter, or neither identity was sent */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
+            /** @description Item is not in the deletion queue */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Only a name and type were sent, and several queued items match */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     snoozeDeletion: {
@@ -5149,8 +5202,20 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    mediaName: string;
-                    mediaType: string;
+                    /** @description Omit only if the queued item has no `diskGroupId` */
+                    diskGroupId?: number;
+                    integrationId?: number;
+                    externalId?: string;
+                    /**
+                     * @deprecated
+                     * @description Send `integrationId` and `externalId` instead
+                     */
+                    mediaName?: string;
+                    /**
+                     * @deprecated
+                     * @description Send `integrationId` and `externalId` instead
+                     */
+                    mediaType?: string;
                 };
             };
         };
@@ -5165,6 +5230,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description Item is not in the deletion queue */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Only a name and type were sent, and several queued items match */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

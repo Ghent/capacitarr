@@ -411,6 +411,7 @@ Permanent, append-only history of deletions and dry-runs:
 | `action` | TEXT | `deleted`, `dry_run`, `dry_delete` |
 | `size_bytes` | INTEGER | File size |
 | `integration_id` | INTEGER | FK to `integration_configs` (nullable — preserved on integration delete) |
+| `external_id` | TEXT | External ID in the integration. Set on dry-run entries, which are upserted by hold identity |
 | `created_at` | DATETIME | Row creation |
 
 ### Activity Events

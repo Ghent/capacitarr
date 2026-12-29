@@ -2119,42 +2119,93 @@ paths:
       tags: [Deletion Queue]
       summary: Cancel a pending deletion
       description: |
-        Remove a specific item from the deletion queue and snooze it.
-        `mediaName` and `mediaType` are query parameters.
+        Cancel one queued deletion. The item is identified by the
+        `diskGroupId`, `integrationId`, and `externalId` that
+        `GET /deletion-queue` returns for it, because titles are not unique.
+
+        `mediaName` and `mediaType` still work without them if exactly one
+        queued item matches. They will be removed in the next major version.
       parameters:
+        - name: diskGroupId
+          in: query
+          description: Omit only if the queued item has no `diskGroupId`
+          schema:
+            type: integer
+        - name: integrationId
+          in: query
+          schema:
+            type: integer
+        - name: externalId
+          in: query
+          schema:
+            type: string
         - name: mediaName
           in: query
-          required: true
+          deprecated: true
+          description: Send `integrationId` and `externalId` instead
           schema:
             type: string
         - name: mediaType
           in: query
-          required: true
+          deprecated: true
+          description: Send `integrationId` and `externalId` instead
           schema:
             type: string
       responses:
         "200":
-          description: Deletion cancelled and item snoozed
+          description: Deletion cancelled
+        "400":
+          description: Invalid query parameter, or neither identity was sent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Item is not in the deletion queue
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Only a name and type were sent, and several queued items match
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /deletion-queue/snooze:
     post:
       operationId: snoozeDeletion
       tags: [Deletion Queue]
       summary: Snooze a deletion queue item
+      description: |
+        Identify the item by `integrationId`, `externalId`, and `diskGroupId`,
+        as for `DELETE /deletion-queue`. The deprecated `mediaName` and
+        `mediaType` work under the same conditions.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [mediaName, mediaType]
               properties:
+                diskGroupId:
+                  type: integer
+                  description: Omit only if the queued item has no `diskGroupId`
+                integrationId:
+                  type: integer
+                externalId:
+                  type: string
                 mediaName:
                   type: string
+                  deprecated: true
+                  description: Send `integrationId` and `externalId` instead
                 mediaType:
                   type: string
+                  deprecated: true
+                  description: Send `integrationId` and `externalId` instead
       responses:
         "200":
           description: Item snoozed
@@ -2162,6 +2213,12 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           description: Item is not in the deletion queue
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Only a name and type were sent, and several queued items match
           content:
             application/json:
               schema:
@@ -3917,6 +3974,9 @@ components:
           nullable: true
           description: FK to integration (nullable — preserved when integration is deleted)
           example: 1
+        externalId:
+          type: string
+          description: External ID in the integration. Set on dry-run entries.
         diskGroupId:
           type: integer
           nullable: true
@@ -4431,6 +4491,11 @@ components:
           format: int64
         integrationId:
           type: integer
+        externalId:
+          type: string
+        diskGroupId:
+          type: integer
+          description: Absent when the item has no disk group
         score:
           type: number
           format: double
@@ -4438,7 +4503,7 @@ components:
           type: string
         collectionGroup:
           type: string
-      required: [mediaName, mediaType, sizeBytes, integrationId, score]
+      required: [mediaName, mediaType, sizeBytes, integrationId, externalId, score]
 
     DeletionCompletedItem:
       type: object

@@ -147,12 +147,12 @@ describe('useApi', () => {
 
       const api = useApi();
       await api.DELETE('/deletion-queue', {
-        query: { mediaName: 'Firefly', mediaType: 'show' },
+        query: { integrationId: 1, externalId: '42' },
       });
 
       expect(mockFetchInstance).toHaveBeenCalledWith('/api/v1/deletion-queue', {
         method: 'DELETE',
-        query: { mediaName: 'Firefly', mediaType: 'show' },
+        query: { integrationId: 1, externalId: '42' },
       });
     });
   });

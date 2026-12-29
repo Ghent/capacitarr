@@ -149,14 +149,16 @@ type mockApprovalSnoozer struct {
 	calledName          string
 	calledType          string
 	calledIntegrationID uint
+	calledExternalID    string
 	calledDiskGroupID   *uint
 	calledDuration      int
 }
 
-func (m *mockApprovalSnoozer) CreateSnoozedEntry(name, mediaType string, integrationID uint, diskGroupID *uint, duration int) (*time.Time, error) {
+func (m *mockApprovalSnoozer) CreateSnoozedEntry(name, mediaType string, integrationID uint, externalID string, diskGroupID *uint, duration int) (*time.Time, error) {
 	m.calledName = name
 	m.calledType = mediaType
 	m.calledIntegrationID = integrationID
+	m.calledExternalID = externalID
 	m.calledDiskGroupID = diskGroupID
 	m.calledDuration = duration
 	t := time.Now().Add(time.Duration(duration) * time.Hour)

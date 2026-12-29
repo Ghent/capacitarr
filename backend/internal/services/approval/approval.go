@@ -189,31 +189,31 @@ func (s *ApprovalService) Dismiss(entryID uint) error {
 	return nil
 }
 
+// whereIdentity matches the hold identity. IS also matches a NULL disk group.
+const whereIdentity = "disk_group_id IS ? AND integration_id = ? AND external_id = ?"
+
 // UpsertPending creates or updates a pending approval queue item.
-// If a pending entry for the same media already exists, it is updated.
+// If a pending entry with the same hold identity already exists, it is updated.
 // Returns true if a new entry was created, false if updated.
 func (s *ApprovalService) UpsertPending(item db.ApprovalQueueItem) (bool, error) {
 	item.Status = db.StatusPending
 	now := time.Now().UTC()
 
 	var existing db.ApprovalQueueItem
-	result := s.db.Where(
-		"media_name = ? AND media_type = ? AND status = ?",
-		item.MediaName, item.MediaType, db.StatusPending,
-	).First(&existing)
+	result := s.db.Where(whereIdentity, item.DiskGroupID, item.IntegrationID, item.ExternalID).
+		Where("status = ?", db.StatusPending).First(&existing)
 
 	if result.Error == nil {
 		// Update existing pending entry
 		if err := s.db.Model(&existing).Updates(map[string]any{
-			"score_details":  item.ScoreDetails,
-			"size_bytes":     item.SizeBytes,
-			"score":          item.Score,
-			"poster_url":     item.PosterURL,
-			"integration_id": item.IntegrationID,
-			"external_id":    item.ExternalID,
-			"disk_group_id":  item.DiskGroupID,
-			"trigger":        item.Trigger,
-			"updated_at":     now,
+			"media_name":    item.MediaName,
+			"media_type":    item.MediaType,
+			"score_details": item.ScoreDetails,
+			"size_bytes":    item.SizeBytes,
+			"score":         item.Score,
+			"poster_url":    item.PosterURL,
+			"trigger":       item.Trigger,
+			"updated_at":    now,
 		}).Error; err != nil {
 			return false, fmt.Errorf("failed to update pending entry: %w", err)
 		}
@@ -230,7 +230,7 @@ func (s *ApprovalService) UpsertPending(item db.ApprovalQueueItem) (bool, error)
 }
 
 // BulkUpsertPending creates or updates multiple pending approval queue items in a
-// single transaction. Items are matched on (media_name, media_type) with status='pending'.
+// single transaction. Items are matched on the hold identity with status='pending'.
 // Returns the number of items created and updated.
 func (s *ApprovalService) BulkUpsertPending(items []db.ApprovalQueueItem) (created int, updated int, err error) {
 	if len(items) == 0 {
@@ -240,25 +240,15 @@ func (s *ApprovalService) BulkUpsertPending(items []db.ApprovalQueueItem) (creat
 	now := time.Now().UTC()
 
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		// Step 1: Collect all (media_name, media_type) pairs and load existing pending entries in one query.
+		// Step 1: Load existing pending entries for all identities in one query.
 		// SQLite doesn't support row-value IN clauses, so we build an OR chain.
 		// For typical batch sizes (10-100 items), this is efficient and avoids N+1.
-		type mediaKey struct {
-			name     string
-			typeName string
-		}
-		keys := make([]mediaKey, len(items))
-		for i, item := range items {
-			keys[i] = mediaKey{name: item.MediaName, typeName: item.MediaType}
-		}
-
 		var existing []db.ApprovalQueueItem
 		query := tx.Where("status = ?", db.StatusPending)
 
-		// Build OR conditions for each (media_name, media_type) pair
 		orConditions := tx.Where("1 = 0") // start with false
-		for _, k := range keys {
-			orConditions = orConditions.Or("media_name = ? AND media_type = ?", k.name, k.typeName)
+		for _, item := range items {
+			orConditions = orConditions.Or(whereIdentity, item.DiskGroupID, item.IntegrationID, item.ExternalID)
 		}
 		query = query.Where(orConditions)
 
@@ -266,10 +256,10 @@ func (s *ApprovalService) BulkUpsertPending(items []db.ApprovalQueueItem) (creat
 			return fmt.Errorf("failed to load existing pending entries: %w", err)
 		}
 
-		// Build lookup map: "name|type" → existing entry ID
+		// Build lookup map: hold identity → existing entry ID
 		existingMap := make(map[string]uint, len(existing))
 		for _, e := range existing {
-			existingMap[db.MediaKey(e.MediaName, e.MediaType)] = e.ID
+			existingMap[db.HoldKey(e.DiskGroupID, e.IntegrationID, e.ExternalID)] = e.ID
 		}
 
 		// Step 2: Partition items into creates and updates
@@ -277,7 +267,7 @@ func (s *ApprovalService) BulkUpsertPending(items []db.ApprovalQueueItem) (creat
 		var toUpdate []db.ApprovalQueueItem
 		for i := range items {
 			items[i].Status = db.StatusPending
-			key := db.MediaKey(items[i].MediaName, items[i].MediaType)
+			key := db.HoldKey(items[i].DiskGroupID, items[i].IntegrationID, items[i].ExternalID)
 			if _, exists := existingMap[key]; exists {
 				toUpdate = append(toUpdate, items[i])
 			} else {
@@ -297,18 +287,17 @@ func (s *ApprovalService) BulkUpsertPending(items []db.ApprovalQueueItem) (creat
 
 		// Step 4: Batch update existing entries (one UPDATE per item, but within the same tx)
 		for _, item := range toUpdate {
-			key := db.MediaKey(item.MediaName, item.MediaType)
+			key := db.HoldKey(item.DiskGroupID, item.IntegrationID, item.ExternalID)
 			id := existingMap[key]
 			if err := tx.Model(&db.ApprovalQueueItem{}).Where("id = ?", id).Updates(map[string]any{
-				"score_details":  item.ScoreDetails,
-				"size_bytes":     item.SizeBytes,
-				"score":          item.Score,
-				"poster_url":     item.PosterURL,
-				"integration_id": item.IntegrationID,
-				"external_id":    item.ExternalID,
-				"disk_group_id":  item.DiskGroupID,
-				"trigger":        item.Trigger,
-				"updated_at":     now,
+				"media_name":    item.MediaName,
+				"media_type":    item.MediaType,
+				"score_details": item.ScoreDetails,
+				"size_bytes":    item.SizeBytes,
+				"score":         item.Score,
+				"poster_url":    item.PosterURL,
+				"trigger":       item.Trigger,
+				"updated_at":    now,
 			}).Error; err != nil {
 				return fmt.Errorf("failed to update pending entry %q: %w", item.MediaName, err)
 			}
@@ -323,11 +312,11 @@ func (s *ApprovalService) BulkUpsertPending(items []db.ApprovalQueueItem) (creat
 
 // IsSnoozed checks if a media item is currently snoozed (rejected with an active snooze window).
 // When diskGroupID is non-nil, the check is scoped to that specific disk group.
-func (s *ApprovalService) IsSnoozed(mediaName, mediaType string, diskGroupID ...uint) bool {
+func (s *ApprovalService) IsSnoozed(integrationID uint, externalID string, diskGroupID ...uint) bool {
 	var count int64
 	query := s.db.Model(&db.ApprovalQueueItem{}).Where(
-		"media_name = ? AND media_type = ? AND status = ? AND snoozed_until IS NOT NULL AND snoozed_until > ?",
-		mediaName, mediaType, db.StatusRejected, time.Now().UTC(),
+		"integration_id = ? AND external_id = ? AND status = ? AND snoozed_until IS NOT NULL AND snoozed_until > ?",
+		integrationID, externalID, db.StatusRejected, time.Now().UTC(),
 	)
 	if len(diskGroupID) > 0 {
 		query = query.Where("disk_group_id = ?", diskGroupID[0])
@@ -342,7 +331,7 @@ func (s *ApprovalService) SetListSnoozedKeysError(err error) {
 	s.listSnoozedKeysErr = err
 }
 
-// ListSnoozedKeys returns the set of db.MediaKey keys that are currently
+// ListSnoozedKeys returns the set of db.ItemKey keys that are currently
 // snoozed for the given disk group in a single query. Rows with a NULL
 // disk_group_id are treated as global snoozes and match every group.
 // The caller can do O(1) map lookups instead of per-item IsSnoozed() DB queries.
@@ -351,12 +340,12 @@ func (s *ApprovalService) ListSnoozedKeys(diskGroupID uint) (map[string]bool, er
 		return nil, s.listSnoozedKeysErr
 	}
 	type row struct {
-		MediaName string
-		MediaType string
+		IntegrationID uint
+		ExternalID    string
 	}
 	var rows []row
 	err := s.db.Model(&db.ApprovalQueueItem{}).
-		Select("media_name, media_type").
+		Select("integration_id, external_id").
 		Where("status = ? AND snoozed_until IS NOT NULL AND snoozed_until > ? AND (disk_group_id = ? OR disk_group_id IS NULL)",
 			db.StatusRejected, time.Now().UTC(), diskGroupID).
 		Find(&rows).Error
@@ -365,7 +354,7 @@ func (s *ApprovalService) ListSnoozedKeys(diskGroupID uint) (map[string]bool, er
 	}
 	keys := make(map[string]bool, len(rows))
 	for _, r := range rows {
-		keys[db.MediaKey(r.MediaName, r.MediaType)] = true
+		keys[db.ItemKey(r.IntegrationID, r.ExternalID)] = true
 	}
 	return keys, nil
 }
@@ -677,7 +666,7 @@ func (s *ApprovalService) ListPendingForDiskGroup(diskGroupID uint) ([]db.Approv
 }
 
 // ReconcileQueue removes pending items for a disk group that are no longer in
-// the provided "still-needed" set. Items whose MediaName+MediaType key is NOT
+// the provided "still-needed" set. Items whose db.ItemKey is NOT
 // in the neededKeys set are dismissed. Returns the number of items dismissed.
 //
 // This is called after each engine evaluation cycle to trim stale entries that
@@ -840,25 +829,21 @@ func (s *ApprovalService) RemoveEntry(entryID uint) error {
 
 // CreateSnoozedEntry creates or updates an approval queue entry with
 // status=rejected and snoozed_until set to now + snoozeDurationHours.
-// If an entry for the same media already exists (any status), it is updated
-// to rejected with the new snooze time. When diskGroupID is non-nil it is
-// persisted (and written onto existing rows) so ListSnoozedKeys can scope
-// the snooze; a nil diskGroupID is stored as NULL and treated as global.
+// If an entry with the same hold identity already exists (any status), it is
+// updated to rejected with the new snooze time. diskGroupID scopes the snooze
+// for ListSnoozedKeys; nil is stored as NULL and treated as global.
 // Returns the snooze expiry time.
-func (s *ApprovalService) CreateSnoozedEntry(mediaName, mediaType string, integrationID uint, diskGroupID *uint, snoozeDurationHours int) (*time.Time, error) {
+func (s *ApprovalService) CreateSnoozedEntry(mediaName, mediaType string, integrationID uint, externalID string, diskGroupID *uint, snoozeDurationHours int) (*time.Time, error) {
 	snoozedUntil := time.Now().UTC().Add(time.Duration(snoozeDurationHours) * time.Hour)
 
 	var existing db.ApprovalQueueItem
-	err := s.db.Where("media_name = ? AND media_type = ?", mediaName, mediaType).First(&existing).Error
+	err := s.db.Where(whereIdentity, diskGroupID, integrationID, externalID).First(&existing).Error
 	if err == nil {
 		// Entry exists — update to snoozed state
 		updates := map[string]any{
 			"status":        db.StatusRejected,
 			"snoozed_until": snoozedUntil,
 			"updated_at":    time.Now().UTC(),
-		}
-		if diskGroupID != nil {
-			updates["disk_group_id"] = *diskGroupID
 		}
 		if err := s.db.Model(&existing).Updates(updates).Error; err != nil {
 			return nil, fmt.Errorf("failed to update snoozed entry: %w", err)
@@ -879,6 +864,7 @@ func (s *ApprovalService) CreateSnoozedEntry(mediaName, mediaType string, integr
 		MediaName:     mediaName,
 		MediaType:     mediaType,
 		IntegrationID: integrationID,
+		ExternalID:    externalID,
 		DiskGroupID:   diskGroupID,
 		Status:        db.StatusRejected,
 		SnoozedUntil:  &snoozedUntil,
