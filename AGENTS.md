@@ -43,7 +43,9 @@ media, so correctness and data safety matter more than speed.
   branch category.
 - Prepare releases with `npm run release`, following `docs/releasing.md`. Do not
   generate the changelog or set version numbers another way.
-- For issue fixes, add `Closes #N` and `Reported-by: @user` trailers.
+- For issue fixes, end the commit message with `Closes #N`, a blank line, then
+  the trailers: `Reported-by: @user` and any `Co-Authored-By`. Without the blank
+  line, Git does not recognize the trailers.
 
 ## Issues and plans
 
