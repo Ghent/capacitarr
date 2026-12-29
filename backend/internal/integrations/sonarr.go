@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -70,35 +69,6 @@ type sonarrEpisodeFile struct {
 	DateAdded    string `json:"dateAdded"`
 }
 
-// sonarrSeasonDateIndex maps seriesID → seasonNumber → latest episodefile.dateAdded.
-type sonarrSeasonDateIndex map[int]map[int]time.Time
-
-func sonarrRecordFileDate(dst map[int]time.Time, f sonarrEpisodeFile) {
-	if f.DateAdded == "" {
-		return
-	}
-	t, err := time.Parse(time.RFC3339, f.DateAdded)
-	if err != nil {
-		return
-	}
-	if existing, ok := dst[f.SeasonNumber]; !ok || t.After(existing) {
-		dst[f.SeasonNumber] = t
-	}
-}
-
-func sonarrIndexEpisodeFiles(files []sonarrEpisodeFile) sonarrSeasonDateIndex {
-	index := make(sonarrSeasonDateIndex)
-	for _, f := range files {
-		seasons := index[f.SeriesID]
-		if seasons == nil {
-			seasons = make(map[int]time.Time)
-			index[f.SeriesID] = seasons
-		}
-		sonarrRecordFileDate(seasons, f)
-	}
-	return index
-}
-
 func sonarrParseEpisodeFiles(body []byte) ([]sonarrEpisodeFile, error) {
 	var files []sonarrEpisodeFile
 	if err := json.Unmarshal(body, &files); err != nil {
@@ -107,26 +77,13 @@ func sonarrParseEpisodeFiles(body []byte) ([]sonarrEpisodeFile, error) {
 	return files, nil
 }
 
-// sonarrFetchAllEpisodeFileDates fetches every episode file in one request
-// (GET /api/v3/episodefile with no seriesId) and groups max(dateAdded) by
-// seriesId + season. Some Sonarr builds reject the unfiltered list (400 unless
-// seriesId or episodeFileIds is set); callers must fall back per series.
-func sonarrFetchAllEpisodeFileDates(doRequest func(string) ([]byte, error)) (sonarrSeasonDateIndex, error) {
-	body, err := doRequest("/api/v3/episodefile")
-	if err != nil {
-		return nil, err
-	}
-	files, err := sonarrParseEpisodeFiles(body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse episode files: %w", err)
-	}
-	return sonarrIndexEpisodeFiles(files), nil
-}
-
 // sonarrFetchEpisodeFileDates fetches episode files for a series and returns
 // a map of seasonNumber → max(dateAdded) for that season. This gives accurate
 // per-season "time in library" dates based on when files were actually imported,
 // rather than when the show was added to Sonarr.
+//
+// This takes one request per series because Sonarr has no way to list files for
+// the whole library: it returns 400 without a seriesId or episodeFileIds.
 func sonarrFetchEpisodeFileDates(doRequest func(string) ([]byte, error), seriesID int) map[int]time.Time {
 	endpoint := fmt.Sprintf("/api/v3/episodefile?seriesId=%d", seriesID)
 	body, err := doRequest(endpoint)
@@ -141,7 +98,13 @@ func sonarrFetchEpisodeFileDates(doRequest func(string) ([]byte, error), seriesI
 
 	seasonDates := make(map[int]time.Time)
 	for _, f := range files {
-		sonarrRecordFileDate(seasonDates, f)
+		t, err := time.Parse(time.RFC3339, f.DateAdded)
+		if err != nil {
+			continue // Missing or invalid date
+		}
+		if existing, ok := seasonDates[f.SeasonNumber]; !ok || t.After(existing) {
+			seasonDates[f.SeasonNumber] = t
+		}
 	}
 	return seasonDates
 }
@@ -211,31 +174,6 @@ func (s *SonarrClient) GetMediaItems() ([]MediaItem, error) {
 
 	items := make([]MediaItem, 0, len(seriesList)*2)
 
-	// Prefer one GET /api/v3/episodefile for the whole library (O(1) HTTP)
-	// instead of one request per series. Fall back to per-series only if the
-	// bulk call fails — some Sonarr versions require seriesId.
-	var (
-		bulkDates    sonarrSeasonDateIndex
-		useBulkDates bool
-	)
-	needsFileDates := false
-	for _, show := range seriesList {
-		if show.Statistics.SizeOnDisk > 0 {
-			needsFileDates = true
-			break
-		}
-	}
-	if needsFileDates {
-		var bulkErr error
-		bulkDates, bulkErr = sonarrFetchAllEpisodeFileDates(s.doRequest)
-		if bulkErr != nil {
-			slog.Warn("Sonarr bulk episodefile fetch failed; falling back to per-series requests",
-				"component", "sonarr", "error", bulkErr)
-		} else {
-			useBulkDates = true
-		}
-	}
-
 	for _, show := range seriesList {
 		if show.Statistics.SizeOnDisk == 0 {
 			continue
@@ -246,12 +184,7 @@ func (s *SonarrClient) GetMediaItems() ([]MediaItem, error) {
 		// Season AddedAt uses episodefile.dateAdded (file import time), not
 		// series.added (entry creation time). Falls back to series.added when
 		// a season has no file dates.
-		var seasonDates map[int]time.Time
-		if useBulkDates {
-			seasonDates = bulkDates[show.ID]
-		} else {
-			seasonDates = sonarrFetchEpisodeFileDates(s.doRequest, show.ID)
-		}
+		seasonDates := sonarrFetchEpisodeFileDates(s.doRequest, show.ID)
 
 		posterURL := arrExtractPosterURL(show.Images, s.URL)
 
@@ -334,25 +267,29 @@ func (s *SonarrClient) DeleteMediaItem(item MediaItem, opts DeleteOptions) error
 		}
 
 		seriesIDStr := parts[0]
-		seasonNumStr := parts[1]
-
-		// To delete a season, we fetch all episode files for the season...
-		filesBody, err := s.doRequest(fmt.Sprintf("/api/v3/episodefile?seriesId=%s&seasonNumber=%s", seriesIDStr, seasonNumStr))
+		seasonNumber, err := strconv.Atoi(parts[1])
 		if err != nil {
-			return fmt.Errorf("failed to fetch episode files for season: %w", err)
+			return fmt.Errorf("invalid season external ID format: %s", item.ExternalID)
 		}
 
-		var files []struct {
-			ID int `json:"id"`
+		// Sonarr can only list files for a whole series: it has no seasonNumber
+		// filter and silently ignores one. Select the season's files here, or
+		// the bulk delete below would remove every season.
+		filesBody, err := s.doRequest(fmt.Sprintf("/api/v3/episodefile?seriesId=%s", seriesIDStr))
+		if err != nil {
+			return fmt.Errorf("failed to fetch episode files for series: %w", err)
 		}
-		if err := json.Unmarshal(filesBody, &files); err != nil {
+
+		files, err := sonarrParseEpisodeFiles(filesBody)
+		if err != nil {
 			return fmt.Errorf("failed to parse episode files: %w", err)
 		}
 
-		// ...and delete them in bulk
-		fileIDs := make([]int, len(files))
-		for i, f := range files {
-			fileIDs[i] = f.ID
+		fileIDs := make([]int, 0, len(files))
+		for _, f := range files {
+			if f.SeasonNumber == seasonNumber {
+				fileIDs = append(fileIDs, f.ID)
+			}
 		}
 
 		if len(fileIDs) == 0 {
