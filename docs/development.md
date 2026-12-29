@@ -13,7 +13,7 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - Route handlers and orchestrators must never use `prefs.DefaultDiskGroupMode` for runtime decisions about existing groups. Always resolve the mode from the disk group itself.
 - The only valid uses of `DefaultDiskGroupMode` are:
   1. `DiskGroupService.Upsert()` — setting mode on newly created groups
-  2. Fallback paths where no disk group association exists (e.g., `resolveCurrentMode()` in deletion worker for legacy queue items without a `DiskGroupID`)
+  2. Fallback paths where no disk group association exists (e.g., a manual delete for an integration that has no disk group). A hold whose disk group was deleted is refused, not deleted under the default
   3. Backup/restore compatibility
 - The worker stats API returns `diskGroupModes` (a JSON map of group ID → mode) rather than a single global mode string.
 - SSE events (`engine_start`, `engine_complete`) carry `diskGroupModes` for real-time UI updates.
@@ -21,6 +21,7 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - Hold identity is `(disk_group_id, integration_id, external_id)`, never title plus type.
 - Approval reconcile and below-threshold clearing must keep `user_initiated` holds and active snoozes. Engine-queued pending/rejected items may be dismissed.
 - Manual delete follows the group's authorization: approval creates a `user_initiated` hold, sunset creates a sunset hold, auto deletes live, dry-run simulates.
+- Reaping a disk group dismisses all of its approval holds.
 - A mode change runs exit compensation, then the next engine run admits under the new preset. Exit never converts holds into live deletes.
 - Leaving sunset cancels that group's sunset holds and restores labels and posters. Leaving approval dismisses engine-queued pending/rejected items and keeps `user_initiated` holds and snoozes.
 - Sunset keeps existing holds when usage falls below the sunset threshold. Escalation happens only at the critical threshold.

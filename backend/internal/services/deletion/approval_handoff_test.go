@@ -117,7 +117,7 @@ func TestApprovalService_ExecuteApproval_UsesPerDiskGroupMode(t *testing.T) {
 
 // TestApprovalService_ExecuteApproval_FallsBackToDefaultMode verifies that
 // ExecuteApproval falls back to DefaultDiskGroupMode when the approval item
-// has no DiskGroupID (e.g. user-initiated items).
+// never had a DiskGroupID, which only a manual delete can create.
 func TestApprovalService_ExecuteApproval_FallsBackToDefaultMode(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)
@@ -155,7 +155,8 @@ func TestApprovalService_ExecuteApproval_FallsBackToDefaultMode(t *testing.T) {
 		Score:         0.70,
 		IntegrationID: ic.ID,
 		ExternalID:    "99",
-		DiskGroupID:   nil, // no disk group — user-initiated
+		DiskGroupID:   nil, // the integration has no disk group
+		UserInitiated: true,
 		Status:        db.StatusPending,
 	}
 	database.Create(&item)
@@ -213,6 +214,7 @@ func TestApprovalService_ExecuteApproval_QueueFullLeavesPending(t *testing.T) {
 		IntegrationID: ic.ID,
 		ExternalID:    "42",
 		Status:        db.StatusPending,
+		UserInitiated: true, // only a manual delete can have no disk group
 	}
 	database.Create(&item)
 
@@ -238,5 +240,54 @@ func TestApprovalService_ExecuteApproval_QueueFullLeavesPending(t *testing.T) {
 	}
 	if got.Status != db.StatusPending {
 		t.Errorf("expected status pending after queue-full, got %s", got.Status)
+	}
+}
+
+// A hold whose disk group is gone must not be deleted under the default mode,
+// which is auto here.
+func TestApprovalService_ExecuteApproval_RefusesWhenDiskGroupGone(t *testing.T) {
+	missing := uint(99)
+	for name, hold := range map[string]db.ApprovalQueueItem{
+		"engine hold orphaned by the group's deletion": {DiskGroupID: nil},
+		"group cannot be loaded":                       {DiskGroupID: &missing, UserInitiated: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			database := setupTestDB(t)
+			bus := newTestBus(t)
+			svc := newTestDeletionService(bus, NewAuditLogService(database))
+			svc.SetDependencies(DeletionDeps{
+				Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeAuto},
+				Engine:        &mockEngineStatsWriter{},
+				Metrics:       &mockDeletionStatsWriter{},
+				Approval:      &mockApprovalReturner{},
+				Snoozer:       &mockApprovalSnoozer{},
+				DiskGroups:    &mockDiskGroupModeReader{}, // GetByID fails
+				Clients:       &mockClientResolver{deleter: &mockIntegration{}},
+				SunsetCleaner: &mockSunsetQueueCleaner{},
+			})
+			hold.MediaName, hold.MediaType, hold.Status = "Serenity", "movie", db.StatusPending
+			hold.IntegrationID, hold.ExternalID = seedIntegration(t, database), "1"
+			if hold.DiskGroupID != nil {
+				if err := database.Create(&db.DiskGroup{ID: missing, MountPath: "/mnt/media"}).Error; err != nil {
+					t.Fatalf("create disk group: %v", err)
+				}
+			}
+			if err := database.Create(&hold).Error; err != nil {
+				t.Fatalf("create hold: %v", err)
+			}
+
+			_, err := approval.NewApprovalService(database, bus).ExecuteApproval(hold.ID, approval.ExecuteApprovalDeps{Deletion: svc})
+			if !errors.Is(err, ErrApprovalDiskGroupGone) {
+				t.Errorf("err = %v, want ErrApprovalDiskGroupGone", err)
+			}
+			if svc.QueueLen() != 0 {
+				t.Error("the item was queued for deletion")
+			}
+			var after db.ApprovalQueueItem
+			database.First(&after, hold.ID)
+			if after.Status != db.StatusPending {
+				t.Errorf("status = %q, want it to stay pending", after.Status)
+			}
+		})
 	}
 }

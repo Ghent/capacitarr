@@ -738,6 +738,24 @@ func (s *ApprovalService) Exit(diskGroupID uint) (int, error) {
 	return count, nil
 }
 
+// DismissAllForDiskGroup removes every approval hold of a disk group that is
+// about to be deleted. Unlike Exit, it also removes user_initiated, snoozed, and
+// approved rows: without the group, no mode authorizes acting on them later.
+func (s *ApprovalService) DismissAllForDiskGroup(diskGroupID uint) (int, error) {
+	result := s.db.Where("disk_group_id = ?", diskGroupID).Delete(&db.ApprovalQueueItem{})
+	if result.Error != nil {
+		return 0, fmt.Errorf("dismiss approval holds for disk group %d: %w", diskGroupID, result.Error)
+	}
+
+	count := int(result.RowsAffected)
+	if count > 0 {
+		s.bus.Publish(events.ApprovalQueueClearedEvent{Count: count})
+		slog.Info("Approval holds dismissed with their disk group",
+			"component", "services", "diskGroupID", diskGroupID, "dismissed", count)
+	}
+	return count, nil
+}
+
 // RecoverOrphans finds approved items that have no corresponding active deletion
 // and requeues them as pending. This handles recovery after crashes or restarts.
 func (s *ApprovalService) RecoverOrphans() (int, error) {

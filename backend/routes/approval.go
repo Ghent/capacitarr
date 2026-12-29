@@ -67,6 +67,10 @@ func RegisterApprovalRoutes(g *echo.Group, reg *services.Registry) {
 			if errors.Is(err, services.ErrApprovalNotFound) {
 				return apiError(c, http.StatusNotFound, "Approval queue entry not found")
 			}
+			if errors.Is(err, services.ErrApprovalDiskGroupGone) {
+				slog.Error("Approval refused", "component", "api", "error", err)
+				return apiError(c, http.StatusConflict, "The item's disk group no longer exists. Dismiss this entry instead.")
+			}
 			slog.Error("Approval execution failed", "error", err)
 			return apiError(c, http.StatusInternalServerError, "Failed to approve entry")
 		}

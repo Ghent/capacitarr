@@ -4360,7 +4360,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Conflict — deletions are disabled in settings */
+            /** @description Conflict — deletions are disabled in settings, or the item's disk group no longer exists */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -13,6 +13,10 @@ import (
 	"capacitarr/internal/services/approval"
 )
 
+// ErrApprovalDiskGroupGone is returned when an approved item belonged to a disk
+// group that can no longer be loaded, so nothing authorizes its deletion.
+var ErrApprovalDiskGroupGone = errors.New("the item's disk group can no longer be loaded")
+
 // EngineDeleteRequest contains everything the engine has already resolved.
 // DiskGroupID is uint (not *uint) because the engine always resolves disk
 // groups during evaluation — it iterates per-disk-group. The intake method
@@ -70,8 +74,8 @@ func (s *DeletionService) QueueFromEngine(req EngineDeleteRequest) error {
 // Performs full resolution: looks up integration → creates client → resolves
 // disk group mode → determines dry-run status.
 func (s *DeletionService) QueueFromApproval(item *db.ApprovalQueueItem) error {
-	if s.clients == nil {
-		return fmt.Errorf("deletion service not fully wired (clients resolver unavailable)")
+	if s.clients == nil || s.diskGroupsFull == nil {
+		return fmt.Errorf("deletion service not fully wired")
 	}
 
 	// 1. Resolve client
@@ -95,17 +99,27 @@ func (s *DeletionService) QueueFromApproval(item *db.ApprovalQueueItem) error {
 		}
 	}
 
-	// 4. Resolve execution mode from disk group or global default
+	// 4. Resolve execution mode from the disk group
 	prefs, err := s.settings.GetPreferences()
 	if err != nil {
 		return fmt.Errorf("failed to load preferences for approval %d: %w", item.ID, err)
 	}
 
-	diskGroupMode := prefs.DefaultDiskGroupMode // fallback
-	if item.DiskGroupID != nil && s.diskGroupsFull != nil {
-		if group, groupErr := s.diskGroupsFull.GetByID(*item.DiskGroupID); groupErr == nil {
-			diskGroupMode = group.Mode
+	var diskGroupMode string
+	switch {
+	case item.DiskGroupID != nil:
+		group, groupErr := s.diskGroupsFull.GetByID(*item.DiskGroupID)
+		if groupErr != nil {
+			return fmt.Errorf("approval %d: %w: %w", item.ID, ErrApprovalDiskGroupGone, groupErr)
 		}
+		diskGroupMode = group.Mode
+	case !item.UserInitiated:
+		// The engine always sets a disk group, so this one was deleted
+		// (ON DELETE SET NULL).
+		return fmt.Errorf("approval %d: %w", item.ID, ErrApprovalDiskGroupGone)
+	default:
+		// A manual delete for an integration without a disk group.
+		diskGroupMode = prefs.DefaultDiskGroupMode
 	}
 
 	forceDryRun := !prefs.DeletionsEnabled || diskGroupMode == db.ModeDryRun
