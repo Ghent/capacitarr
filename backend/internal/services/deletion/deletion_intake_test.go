@@ -537,6 +537,37 @@ func TestQueueManual_ReportsQueueFullSkipped(t *testing.T) {
 	}
 }
 
+// failingGroupResolver cannot tell which disk group an item belongs to.
+type failingGroupResolver struct{ mockDiskGroupModeReader }
+
+func (*failingGroupResolver) ResolveForItem(uint, string) (*db.DiskGroup, error) {
+	return nil, errors.New("no disk group matches")
+}
+
+func TestQueueManual_UnresolvedDiskGroupFailsClosed(t *testing.T) {
+	svc := newTestDeletionService(newTestBus(t), NewAuditLogService(setupTestDB(t)))
+	svc.SetDependencies(DeletionDeps{
+		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeAuto},
+		Engine:        &mockEngineStatsWriter{},
+		Metrics:       &mockDeletionStatsWriter{},
+		Approval:      &mockApprovalReturner{},
+		Snoozer:       &mockApprovalSnoozer{},
+		DiskGroups:    &failingGroupResolver{},
+		Clients:       &mockClientResolver{deleter: &mockIntegration{}},
+		SunsetCleaner: &mockSunsetQueueCleaner{},
+	})
+
+	result, err := svc.QueueManual([]approval.ManualDeleteRequest{
+		{MediaName: "Serenity", MediaType: "movie", IntegrationID: 1, ExternalID: "1"},
+	}, &mockApprovalUpserter{})
+	if err != nil {
+		t.Fatalf("QueueManual returned error: %v", err)
+	}
+	if result.Failed != 1 || result.Queued != 0 || svc.QueueLen() != 0 {
+		t.Errorf("failed=%d queued=%d queue=%d, want 1, 0, 0", result.Failed, result.Queued, svc.QueueLen())
+	}
+}
+
 type mockSunsetHoldCreator struct {
 	items   []db.SunsetQueueItem
 	held    map[string]bool

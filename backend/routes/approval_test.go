@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"capacitarr/internal/db"
+	"capacitarr/internal/engine"
+	"capacitarr/internal/integrations"
+	"capacitarr/internal/services"
 	"capacitarr/internal/testutil"
 )
 
@@ -656,6 +659,52 @@ func TestManualDelete_ResolvesPerDiskGroupMode(t *testing.T) {
 	}
 	if item.Status != db.StatusPending {
 		t.Errorf("Expected status=%q, got %q", db.StatusPending, item.Status)
+	}
+}
+
+// The integration is on an auto group and an approval group. The item's path in
+// the library decides, and an unknown item is not deleted under a guess.
+func TestManualDelete_ResolvesDiskGroupFromPath(t *testing.T) {
+	database := testutil.SetupTestDB(t)
+	e, reg := testutil.SetupTestServerWithRegistry(t, database)
+	ic := db.IntegrationConfig{Type: "sonarr", Name: "Test", URL: "http://localhost:8989", APIKey: "key"}
+	database.Create(&ic)
+	autoGroup := db.DiskGroup{MountPath: "/mnt/auto", Mode: db.ModeAuto}
+	approvalGroup := db.DiskGroup{MountPath: "/mnt/approval", Mode: db.ModeApproval}
+	for _, g := range []*db.DiskGroup{&autoGroup, &approvalGroup} {
+		database.Create(g)
+		database.Create(&db.DiskGroupIntegration{DiskGroupID: g.ID, IntegrationID: ic.ID})
+	}
+
+	reg.Preview.SetPreviewCache([]integrations.MediaItem{
+		{Title: "Firefly", Type: "show", IntegrationID: ic.ID, ExternalID: "1", Path: "/mnt/approval/Firefly"},
+	}, db.PreferenceSet{}, nil, nil, &engine.EvaluationContext{})
+
+	body := fmt.Sprintf(`[
+		{"mediaName":"Firefly","mediaType":"show","integrationId":%[1]d,"externalId":"1"},
+		{"mediaName":"Firefly","mediaType":"show","integrationId":%[1]d,"externalId":"2"}
+	]`, ic.ID)
+	req := testutil.AuthenticatedRequest(t, http.MethodPost, "/api/delete", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var result services.ManualDeleteResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatalf("Failed to parse response: %v", err)
+	}
+	if result.Mode != db.ModeApproval || result.Queued != 1 || result.Failed != 1 {
+		t.Errorf("got %+v, want mode approval with 1 queued and 1 failed", result)
+	}
+	if reg.Deletion.QueueLen() != 0 {
+		t.Error("an item was queued for live deletion")
+	}
+	var holds []db.ApprovalQueueItem
+	database.Find(&holds)
+	if len(holds) != 1 || holds[0].DiskGroupID == nil || *holds[0].DiskGroupID != approvalGroup.ID {
+		t.Errorf("holds = %+v, want one on the approval group", holds)
 	}
 }
 

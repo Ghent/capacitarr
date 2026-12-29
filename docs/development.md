@@ -20,6 +20,7 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - Dry-run and the other presets must be able to select the same candidates for the same library, weights, and rules. Preview is not dry-run: preview scores the library for the UI, while dry-run admits only after the group is at its evaluate threshold.
 - Hold identity is `(disk_group_id, integration_id, external_id)`, never title plus type.
 - Approval reconcile and below-threshold clearing must keep `user_initiated` holds and active snoozes. Engine-queued pending/rejected items may be dismissed.
+- An integration can be on several disk groups. Resolve an item's group with `DiskGroupService.ResolveForItem`, which looks up its path in the library, never from the integration alone.
 - Manual delete follows the group's authorization: approval creates a `user_initiated` hold, sunset creates a sunset hold, auto deletes live, dry-run simulates.
 - Reaping a disk group dismisses all of its approval holds.
 - A mode change runs exit compensation, then the next engine run admits under the new preset. Exit never converts holds into live deletes.

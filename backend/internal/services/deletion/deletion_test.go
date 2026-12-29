@@ -67,7 +67,7 @@ func (m *mockDeletionStatsWriter) IncrementDeletionStats(_ int64) error { return
 // mockDiskGroupModeReader implements DiskGroupResolver for deletion tests.
 type mockDiskGroupModeReader struct {
 	mode        string // If empty, GetByID returns an error (simulates no group found)
-	diskGroupID *uint  // Returned by GetDiskGroupIDForIntegration
+	diskGroupID *uint  // Returned by ResolveForItem; nil means no linked group
 }
 
 func (m *mockDiskGroupModeReader) GetByID(_ uint) (*db.DiskGroup, error) {
@@ -77,8 +77,11 @@ func (m *mockDiskGroupModeReader) GetByID(_ uint) (*db.DiskGroup, error) {
 	return &db.DiskGroup{Mode: m.mode}, nil
 }
 
-func (m *mockDiskGroupModeReader) GetDiskGroupIDForIntegration(_ uint) *uint {
-	return m.diskGroupID
+func (m *mockDiskGroupModeReader) ResolveForItem(_ uint, _ string) (*db.DiskGroup, error) {
+	if m.diskGroupID == nil {
+		return nil, nil
+	}
+	return &db.DiskGroup{ID: *m.diskGroupID, Mode: m.mode}, nil
 }
 
 // mockClientResolver implements ClientResolver for deletion tests.
@@ -2774,7 +2777,7 @@ func (m diskGroupModes) GetByID(id uint) (*db.DiskGroup, error) {
 	return &db.DiskGroup{Mode: m[id]}, nil
 }
 
-func (m diskGroupModes) GetDiskGroupIDForIntegration(_ uint) *uint { return nil }
+func (m diskGroupModes) ResolveForItem(_ uint, _ string) (*db.DiskGroup, error) { return nil, nil }
 
 // Cancelling some jobs must not rush the others past the rate limiter, because
 // the pause between deletions is the user's chance to cancel them too.

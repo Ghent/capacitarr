@@ -4545,7 +4545,9 @@ export interface operations {
                          */
                         queueFullSkipped?: number;
                         /**
-                         * @description Items not queued because of an error, which is logged
+                         * @description Items not queued because of an error, which is logged. This
+                         *     includes an item whose integration is on several disk groups
+                         *     when the library does not show which one holds it.
                          * @example 0
                          */
                         failed?: number;

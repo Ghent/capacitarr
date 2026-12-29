@@ -63,8 +63,11 @@ func (m *mockDiskGroupModeReader) GetByID(_ uint) (*db.DiskGroup, error) {
 	return &db.DiskGroup{Mode: m.mode}, nil
 }
 
-func (m *mockDiskGroupModeReader) GetDiskGroupIDForIntegration(_ uint) *uint {
-	return m.diskGroupID
+func (m *mockDiskGroupModeReader) ResolveForItem(_ uint, _ string) (*db.DiskGroup, error) {
+	if m.diskGroupID == nil {
+		return nil, nil
+	}
+	return &db.DiskGroup{ID: *m.diskGroupID, Mode: m.mode}, nil
 }
 
 type mockClientResolver struct {
