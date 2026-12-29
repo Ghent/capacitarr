@@ -1219,3 +1219,79 @@ func TestDiskGroupService_GetModeForIntegration_NoLink(t *testing.T) {
 		t.Errorf("expected empty mode for unlinked integration, got %q", mode)
 	}
 }
+
+// itemPathsByID is a library that maps external IDs to paths.
+type itemPathsByID map[string]string
+
+func (m itemPathsByID) ItemPath(_ uint, externalID string) (string, error) {
+	if externalID == "error" {
+		return "", ErrNotFound
+	}
+	return m[externalID], nil
+}
+
+func TestDiskGroupService_ResolveForItem(t *testing.T) {
+	database := setupTestDB(t)
+	svc := NewDiskGroupService(database, newTestBus(t))
+	svc.SetItemPathSource(itemPathsByID{
+		"movie":    "/media/movies/Serenity",
+		"nested":   "/media/tv/Firefly",
+		"stale":    "/mnt/gone/Firefly",
+		"offMount": "/elsewhere/Firefly",
+	})
+	multi, single, remounted := *seedTestIntegration(t, database), *seedTestIntegration(t, database), *seedTestIntegration(t, database)
+
+	stale := time.Now()
+	for _, g := range []struct {
+		mount, mode string
+		stale       *time.Time
+		linked      []uint
+	}{
+		{"/media", db.ModeAuto, nil, []uint{multi, single, remounted}},
+		{"/media/tv", db.ModeApproval, nil, []uint{multi}},
+		{"/mnt/gone", db.ModeSunset, &stale, []uint{remounted}},
+	} {
+		group := db.DiskGroup{MountPath: g.mount, TotalBytes: 1000, Mode: g.mode, StaleSince: g.stale}
+		if err := database.Create(&group).Error; err != nil {
+			t.Fatalf("create disk group: %v", err)
+		}
+		for _, integrationID := range g.linked {
+			if err := database.Create(&db.DiskGroupIntegration{DiskGroupID: group.ID, IntegrationID: integrationID}).Error; err != nil {
+				t.Fatalf("link disk group: %v", err)
+			}
+		}
+	}
+
+	tests := []struct {
+		name          string
+		integrationID uint
+		externalID    string
+		wantMode      string // empty means no group
+		wantErr       bool
+	}{
+		{"path decides", multi, "movie", db.ModeAuto, false},
+		{"nested mount wins", multi, "nested", db.ModeApproval, false},
+		{"same group as the engine, even if not linked", single, "nested", db.ModeApproval, false},
+		{"several groups and none matches", multi, "offMount", "", true},
+		{"several groups and unknown item", multi, "unknown", "", true},
+		{"one group and unknown item", single, "unknown", db.ModeAuto, false},
+		{"stale group does not count", remounted, "stale", db.ModeAuto, false},
+		{"library unavailable", multi, "error", "", true},
+		{"no linked group", 999, "movie", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			group, err := svc.ResolveForItem(tt.integrationID, tt.externalID)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			mode := ""
+			if group != nil {
+				mode = group.Mode
+			}
+			if mode != tt.wantMode {
+				t.Errorf("mode = %q, want %q", mode, tt.wantMode)
+			}
+		})
+	}
+}

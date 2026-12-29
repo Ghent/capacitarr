@@ -207,13 +207,20 @@ func (s *DeletionService) QueueManual(items []approval.ManualDeleteRequest, appr
 	}
 
 	for _, item := range items {
-		// 1. Resolve disk group and mode for this item's integration
-		diskGroupID := s.diskGroupsFull.GetDiskGroupIDForIntegration(item.IntegrationID)
+		// 1. Resolve this item's disk group and mode. The default mode applies
+		// only when the integration has no disk group.
+		group, groupErr := s.diskGroupsFull.ResolveForItem(item.IntegrationID, item.ExternalID)
+		if groupErr != nil {
+			slog.Error("Failed to resolve the disk group for manual delete",
+				"component", "services", "media", item.MediaName, "error", groupErr)
+			failed++
+			continue
+		}
+		var diskGroupID *uint
 		resolvedMode := prefs.DefaultDiskGroupMode
-		if diskGroupID != nil && s.diskGroupsFull != nil {
-			if group, groupErr := s.diskGroupsFull.GetByID(*diskGroupID); groupErr == nil {
-				resolvedMode = group.Mode
-			}
+		if group != nil {
+			diskGroupID = &group.ID
+			resolvedMode = group.Mode
 		}
 
 		// Track the first resolved mode for the API response

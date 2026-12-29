@@ -208,7 +208,7 @@ def seed(api):
         api.ok("POST", f"/sunset-queue/{action}")
 
     api.ok("POST", "/delete", [{
-        "mediaName": "Serenity Manual", "mediaType": "movie", "integrationId": main, "externalId": "99",
+        "mediaName": "Serenity 40", "mediaType": "movie", "integrationId": main, "externalId": "40",
         "sizeBytes": 1024, "scoreDetails": "[]", "posterUrl": "", "score": 0.5,
     }])
     queued = wait_for("approved items to be queued for deletion", lambda: (

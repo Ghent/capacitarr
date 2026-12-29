@@ -254,6 +254,22 @@ func (s *PreviewService) GetCachedItems() []integrations.MediaItem {
 	return items
 }
 
+// ItemPath returns the path of a library item, or "" if the library does not
+// have it. Loads the library first if the cache is empty. Implements
+// ItemPathSource for manual deletes.
+func (s *PreviewService) ItemPath(integrationID uint, externalID string) (string, error) {
+	result, err := s.GetPreview(false)
+	if err != nil {
+		return "", err
+	}
+	for _, eval := range result.Items {
+		if eval.Item.IntegrationID == integrationID && eval.Item.ExternalID == externalID {
+			return eval.Item.Path, nil
+		}
+	}
+	return "", nil
+}
+
 // GetCachedScoreMap returns a map of "MediaName|MediaType" → score for all
 // items in the preview cache. Returns an empty map if the cache is empty.
 func (s *PreviewService) GetCachedScoreMap() map[string]float64 {

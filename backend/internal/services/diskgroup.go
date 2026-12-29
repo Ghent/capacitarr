@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -42,6 +43,12 @@ type ApprovalGroupExiter interface {
 	Exit(diskGroupID uint) (int, error)
 }
 
+// ItemPathSource looks up where a library item is stored. Defined as an
+// interface to avoid a direct dependency on PreviewService.
+type ItemPathSource interface {
+	ItemPath(integrationID uint, externalID string) (string, error)
+}
+
 // DiskGroupService manages disk group lifecycle: discovery, reconciliation,
 // threshold configuration, and integration tracking.
 type DiskGroupService struct {
@@ -52,6 +59,7 @@ type DiskGroupService struct {
 	deletionClearer DeletionQueueGroupClearer // optional; wired via SetDeletionClearer()
 	sunsetExiter    SunsetGroupExiter         // optional; wired via SetSunsetExiter()
 	approvalExiter  ApprovalGroupExiter       // optional; wired via SetApprovalExiter()
+	itemPaths       ItemPathSource            // optional; wired via SetItemPathSource()
 }
 
 // NewDiskGroupService creates a new DiskGroupService.
@@ -62,7 +70,7 @@ func NewDiskGroupService(database *gorm.DB, bus *events.EventBus) *DiskGroupServ
 // Wired returns true when all lazily-injected dependencies are non-nil.
 // Used by Registry.Validate() to catch missing wiring at startup.
 func (s *DiskGroupService) Wired() bool {
-	return s.engine != nil && s.settings != nil && s.deletionClearer != nil && s.sunsetExiter != nil && s.approvalExiter != nil
+	return s.engine != nil && s.settings != nil && s.deletionClearer != nil && s.sunsetExiter != nil && s.approvalExiter != nil && s.itemPaths != nil
 }
 
 // SetEngineService wires the EngineService dependency so that threshold changes
@@ -94,6 +102,11 @@ func (s *DiskGroupService) SetSunsetExiter(exiter SunsetGroupExiter) {
 // dismisses engine-queued holds. Nil-safe in onDiskGroupModeChange.
 func (s *DiskGroupService) SetApprovalExiter(exiter ApprovalGroupExiter) {
 	s.approvalExiter = exiter
+}
+
+// SetItemPathSource wires the library lookup that ResolveForItem uses.
+func (s *DiskGroupService) SetItemPathSource(source ItemPathSource) {
+	s.itemPaths = source
 }
 
 // List returns all disk groups.
@@ -164,19 +177,45 @@ func (s *DiskGroupService) GetByID(id uint) (*db.DiskGroup, error) {
 	return &group, nil
 }
 
-// GetDiskGroupIDForIntegration returns the disk group ID linked to a given
-// integration, or nil if the integration has no linked disk group.
-// Used by the deletion intake layer to resolve which disk group a manual
-// delete or approval belongs to.
-func (s *DiskGroupService) GetDiskGroupIDForIntegration(integrationID uint) *uint {
-	var diskGroupID uint
-	if err := s.db.Raw(
-		"SELECT disk_group_id FROM disk_group_integrations WHERE integration_id = ? LIMIT 1",
-		integrationID,
-	).Scan(&diskGroupID).Error; err != nil || diskGroupID == 0 {
-		return nil
+// ResolveForItem returns the disk group that holds an item, or nil if its
+// integration has no linked disk group. Groups can have different modes, so the
+// item's path in the library decides, by the same rule the engine uses. Without
+// a match, an integration with one group uses that group. With several it is an
+// error, because guessing could apply the wrong mode.
+func (s *DiskGroupService) ResolveForItem(integrationID uint, externalID string) (*db.DiskGroup, error) {
+	var linked []db.DiskGroup
+	if err := s.db.Joins("JOIN disk_group_integrations ON disk_group_integrations.disk_group_id = disk_groups.id").
+		Where("disk_group_integrations.integration_id = ?", integrationID).
+		Order("disk_groups.stale_since IS NOT NULL").Find(&linked).Error; err != nil {
+		return nil, fmt.Errorf("failed to load disk groups for integration %d: %w", integrationID, err)
 	}
-	return &diskGroupID
+	if len(linked) == 0 {
+		return nil, nil
+	}
+
+	var active []db.DiskGroup
+	if err := s.db.Where("stale_since IS NULL").Find(&active).Error; err != nil {
+		return nil, fmt.Errorf("failed to load active disk groups: %w", err)
+	}
+	if len(active) > 1 && s.itemPaths != nil {
+		path, err := s.itemPaths.ItemPath(integrationID, externalID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to look up item %q of integration %d: %w", externalID, integrationID, err)
+		}
+		mounts := make([]string, len(active))
+		for i, g := range active {
+			mounts[i] = g.MountPath
+		}
+		if mount, ok := db.BestMount(path, mounts); ok {
+			return &active[slices.Index(mounts, mount)], nil
+		}
+	}
+
+	// Active groups sort first. A stale one only counts if there is no other.
+	if len(linked) == 1 || (linked[0].StaleSince == nil && linked[1].StaleSince != nil) {
+		return &linked[0], nil
+	}
+	return nil, fmt.Errorf("integration %d is on several disk groups and none is known to hold item %q", integrationID, externalID)
 }
 
 // GetModeForIntegration resolves the execution mode for a given integration

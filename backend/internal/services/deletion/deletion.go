@@ -168,11 +168,11 @@ type DiskGroupModeReader interface {
 	GetByID(id uint) (*db.DiskGroup, error)
 }
 
-// DiskGroupResolver extends DiskGroupModeReader with integration-based lookups.
-// Used by the intake layer to resolve the disk group for a given integration.
+// DiskGroupResolver extends DiskGroupModeReader with item-based lookups.
+// Used by the intake layer to resolve the disk group a manual delete belongs to.
 type DiskGroupResolver interface {
 	DiskGroupModeReader
-	GetDiskGroupIDForIntegration(integrationID uint) *uint
+	ResolveForItem(integrationID uint, externalID string) (*db.DiskGroup, error)
 }
 
 // ClientResolver creates a MediaDeleter and retrieves config from an integration ID.
