@@ -269,6 +269,8 @@
   "settings.generateApiKey": "生成 API Key",
   "settings.regenerateApiKey": "重新生成 API Key",
   "settings.apiKeyHashedHint": "API key exists but cannot be fully displayed (stored as a hash). Regenerate to see the full key.",
+  "settings.apiKeyCopied": "API Key 已复制",
+  "settings.apiKeyCopyFailed": "无法复制 API Key。请选中文本并手动复制。",
   "settings.deletionSafety": "删除安全",
   "settings.deletionSafetyDesc": "控制 Capacitarr 是否可以永久删除媒体文件",
   "settings.deletionSafetyExplain": "启用后，当评分引擎标记项目进行删除时，Capacitarr 将从存储中永久删除媒体文件。文件无法恢复。",

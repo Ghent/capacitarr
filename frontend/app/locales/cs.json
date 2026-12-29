@@ -269,6 +269,8 @@
   "settings.generateApiKey": "Vygenerovat API Key",
   "settings.regenerateApiKey": "Přegenerovat API Key",
   "settings.apiKeyHashedHint": "API key exists but cannot be fully displayed (stored as a hash). Regenerate to see the full key.",
+  "settings.apiKeyCopied": "API Key zkopírován",
+  "settings.apiKeyCopyFailed": "API Key se nepodařilo zkopírovat. Označte text a zkopírujte ho ručně.",
   "settings.deletionSafety": "Bezpečnost Mazání",
   "settings.deletionSafetyDesc": "Kontrolujte, zda Capacitarr může trvale mazat mediální soubory",
   "settings.deletionSafetyExplain": "Když je povoleno, Capacitarr trvale smaže mediální soubory z vašeho úložiště, když bodovací modul označí položky ke smazání. Soubory nelze obnovit.",

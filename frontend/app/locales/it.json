@@ -269,6 +269,8 @@
   "settings.generateApiKey": "Genera API Key",
   "settings.regenerateApiKey": "Rigenera API Key",
   "settings.apiKeyHashedHint": "API key exists but cannot be fully displayed (stored as a hash). Regenerate to see the full key.",
+  "settings.apiKeyCopied": "API Key copiata",
+  "settings.apiKeyCopyFailed": "Impossibile copiare l'API Key. Seleziona il testo e copialo manualmente.",
   "settings.deletionSafety": "Sicurezza Eliminazione",
   "settings.deletionSafetyDesc": "Controlla se Capacitarr può eliminare permanentemente i file multimediali",
   "settings.deletionSafetyExplain": "Quando attivato, Capacitarr eliminerà permanentemente i file multimediali dal tuo storage quando il motore di punteggio contrassegna gli elementi per la rimozione. I file non possono essere recuperati.",
