@@ -49,6 +49,7 @@ func buildDSN(dbPath string) string {
 }
 
 // Init opens the SQLite database, runs migrations, and returns the connection.
+// An existing database is backed up first if there are migrations to run.
 //
 // The database is opened with WAL journal mode and a 5-second busy timeout to
 // prevent "database is locked" errors from concurrent goroutine access (poller,
@@ -84,6 +85,14 @@ func Init(cfg *config.Config) (*gorm.DB, error) {
 		return nil, err
 	}
 	sqlDB.SetMaxOpenConns(1)
+
+	if err := backupBeforeMigrations(sqlDB, cfg.Database); err != nil {
+		slog.Error("Could not back up the database before upgrading it, so the upgrade was not started and the database is unchanged. "+
+			"Check that the disk has free space and that the backups folder next to the database is writable, then start again",
+			"component", "db", "operation", "upgrade_backup", "error", err)
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("back up before upgrade: %w", err)
+	}
 
 	if err := RunMigrations(sqlDB); err != nil {
 		slog.Error("Failed to run database migrations", "component", "db", "operation", "migrate", "error", err)
