@@ -269,6 +269,8 @@
   "settings.generateApiKey": "Згенерувати API Key",
   "settings.regenerateApiKey": "Перегенерувати API Key",
   "settings.apiKeyHashedHint": "API key exists but cannot be fully displayed (stored as a hash). Regenerate to see the full key.",
+  "settings.apiKeyCopied": "API Key скопійовано",
+  "settings.apiKeyCopyFailed": "Не вдалося скопіювати API Key. Виділіть текст і скопіюйте його вручну.",
   "settings.deletionSafety": "Безпека Видалення",
   "settings.deletionSafetyDesc": "Контролюйте, чи може Capacitarr остаточно видаляти медіафайли",
   "settings.deletionSafetyExplain": "Коли увімкнено, Capacitarr остаточно видалятиме медіафайли з вашого сховища, коли двигун оцінювання позначає елементи для видалення. Файли неможливо відновити.",

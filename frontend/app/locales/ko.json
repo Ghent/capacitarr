@@ -269,6 +269,8 @@
   "settings.generateApiKey": "API Key 생성",
   "settings.regenerateApiKey": "API Key 재생성",
   "settings.apiKeyHashedHint": "API key exists but cannot be fully displayed (stored as a hash). Regenerate to see the full key.",
+  "settings.apiKeyCopied": "API Key를 복사했습니다",
+  "settings.apiKeyCopyFailed": "API Key를 복사할 수 없습니다. 텍스트를 선택해 직접 복사하세요.",
   "settings.deletionSafety": "삭제 안전",
   "settings.deletionSafetyDesc": "Capacitarr가 미디어 파일을 영구 삭제할 수 있는지 제어합니다",
   "settings.deletionSafetyExplain": "활성화하면, 스코어링 엔진이 항목을 제거 대상으로 플래그할 때 Capacitarr가 스토리지에서 미디어 파일을 영구 삭제합니다. 파일은 복구할 수 없습니다.",

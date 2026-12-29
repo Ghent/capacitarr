@@ -227,9 +227,10 @@
 import { UserIcon, ShieldIcon, KeyIcon, ClockIcon } from 'lucide-vue-next';
 import type { ApiError } from '~/types/api-extra';
 import { toast } from 'vue-sonner';
+import { copyText } from '~/utils/clipboard';
 
 const api = useApi();
-const { locale } = useI18n();
+const { t, locale } = useI18n();
 const { saveStatus, initFields, patchPreference } = useAutoSave();
 
 initFields(['sessionLifetime']);
@@ -394,9 +395,12 @@ async function fetchApiKey() {
   }
 }
 
-function copyApiKey() {
-  navigator.clipboard.writeText(apiKey.value);
-  toast.success('API key copied to clipboard');
+async function copyApiKey() {
+  if (await copyText(apiKey.value)) {
+    toast.success(t('settings.apiKeyCopied'));
+  } else {
+    toast.error(t('settings.apiKeyCopyFailed'));
+  }
 }
 
 onMounted(() => {

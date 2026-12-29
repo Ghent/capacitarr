@@ -269,6 +269,8 @@
   "settings.generateApiKey": "Luo API Key",
   "settings.regenerateApiKey": "Luo API Key Uudelleen",
   "settings.apiKeyHashedHint": "API key exists but cannot be fully displayed (stored as a hash). Regenerate to see the full key.",
+  "settings.apiKeyCopied": "API Key kopioitu",
+  "settings.apiKeyCopyFailed": "API Key -avainta ei voitu kopioida. Valitse teksti ja kopioi se itse.",
   "settings.deletionSafety": "Poiston Turvallisuus",
   "settings.deletionSafetyDesc": "Hallitse voiko Capacitarr pysyvästi poistaa mediatiedostoja",
   "settings.deletionSafetyExplain": "Kun käytössä, Capacitarr poistaa pysyvästi mediatiedostoja tallennustilastasi kun pisteytysmoottori merkitsee kohteita poistettaviksi. Tiedostoja ei voi palauttaa.",

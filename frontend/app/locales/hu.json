@@ -269,6 +269,8 @@
   "settings.generateApiKey": "API Key Generálása",
   "settings.regenerateApiKey": "API Key Újragenerálása",
   "settings.apiKeyHashedHint": "API key exists but cannot be fully displayed (stored as a hash). Regenerate to see the full key.",
+  "settings.apiKeyCopied": "API Key másolva",
+  "settings.apiKeyCopyFailed": "Az API Key másolása nem sikerült. Jelölje ki a szöveget, és másolja ki kézzel.",
   "settings.deletionSafety": "Törlési Biztonság",
   "settings.deletionSafetyDesc": "Szabályozd, hogy a Capacitarr véglegesen törölhet-e médiafájlokat",
   "settings.deletionSafetyExplain": "Bekapcsolva a Capacitarr véglegesen törli a médiafájlokat a tárhelyedről, amikor a pontozó motor elemeket jelöl meg eltávolításra. A fájlok nem állíthatók helyre.",

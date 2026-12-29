@@ -269,6 +269,8 @@
   "settings.generateApiKey": "Generer API Key",
   "settings.regenerateApiKey": "Regenerer API Key",
   "settings.apiKeyHashedHint": "API key exists but cannot be fully displayed (stored as a hash). Regenerate to see the full key.",
+  "settings.apiKeyCopied": "API Key er kopiert",
+  "settings.apiKeyCopyFailed": "Kunne ikke kopiere API Key. Merk teksten og kopier den selv.",
   "settings.deletionSafety": "Slettingssikkerhet",
   "settings.deletionSafetyDesc": "Kontroller om Capacitarr kan permanent slette mediefiler",
   "settings.deletionSafetyExplain": "Når aktivert vil Capacitarr permanent slette mediefiler fra lagringen din når scoringsmotoren flagger elementer for fjerning. Filer kan ikke gjenopprettes.",

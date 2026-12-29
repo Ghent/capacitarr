@@ -269,6 +269,8 @@
   "settings.generateApiKey": "API Key Oluştur",
   "settings.regenerateApiKey": "API Key Yeniden Oluştur",
   "settings.apiKeyHashedHint": "API key exists but cannot be fully displayed (stored as a hash). Regenerate to see the full key.",
+  "settings.apiKeyCopied": "API Key kopyalandı",
+  "settings.apiKeyCopyFailed": "API Key kopyalanamadı. Metni seçip kendiniz kopyalayın.",
   "settings.deletionSafety": "Silme Güvenliği",
   "settings.deletionSafetyDesc": "Capacitarr'ın medya dosyalarını kalıcı olarak silip silemeyeceğini kontrol edin",
   "settings.deletionSafetyExplain": "Etkinleştirildiğinde, puanlama motoru öğeleri kaldırma için işaretlediğinde Capacitarr medya dosyalarını depolamanızdan kalıcı olarak silecektir. Dosyalar kurtarılamaz.",

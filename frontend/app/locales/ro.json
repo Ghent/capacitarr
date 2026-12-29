@@ -269,6 +269,8 @@
   "settings.generateApiKey": "Generează API Key",
   "settings.regenerateApiKey": "Regenerează API Key",
   "settings.apiKeyHashedHint": "API key exists but cannot be fully displayed (stored as a hash). Regenerate to see the full key.",
+  "settings.apiKeyCopied": "API Key copiată",
+  "settings.apiKeyCopyFailed": "API Key nu a putut fi copiată. Selectează textul și copiază-l manual.",
   "settings.deletionSafety": "Siguranța Ștergerii",
   "settings.deletionSafetyDesc": "Controlează dacă Capacitarr poate șterge permanent fișierele media",
   "settings.deletionSafetyExplain": "Când este activat, Capacitarr va șterge permanent fișierele media din stocarea ta când motorul de punctaj marchează elementele pentru eliminare. Fișierele nu pot fi recuperate.",
