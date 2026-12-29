@@ -121,7 +121,7 @@ func TestReschedule(t *testing.T) {
 	}
 
 	newDate := time.Now().UTC().AddDate(0, 0, 60)
-	updated, err := svc.Reschedule(items[0].ID, newDate)
+	updated, err := svc.Reschedule(items[0].ID, newDate, SunsetDeps{})
 	if err != nil {
 		t.Fatalf("Reschedule returned error: %v", err)
 	}

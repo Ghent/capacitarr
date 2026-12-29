@@ -77,17 +77,18 @@ An item stays in the sunset queue until its media is deleted. If that does not h
 |---------------|--------|
 | The deletion failed, for example because Radarr was offline | The item is retried by the daily scan, or by the next engine run if usage is at the critical threshold. |
 | You cancelled or snoozed it in the deletion queue, or cleared that queue | The item leaves the sunset queue. Its original poster is restored and the sunset label is removed. |
+| You rescheduled it in the sunset queue | The item stays in the sunset queue until its new date. |
 | Deletions were turned off | The item stays in the sunset queue and is deleted after you turn deletions on again. |
 | Capacitarr stopped before deleting it | The item is retried by the daily scan. If the deletion may already have started, the item gets a new full countdown instead. |
 
-Cancelling does not protect an item forever. A later engine run can pick it again, with a new full countdown. A snoozed item is not picked until the snooze ends. To protect an item permanently, use a rule.
+Cancelling does not protect an item forever. A later engine run can pick it again, with a new full countdown. A snoozed item is not picked until the snooze ends. To protect an item permanently, use a rule. Rescheduling does not stop an escalation either: if usage is at the critical threshold, the item can be deleted before its new date.
 
 ### Management Actions
 
 | Action | Description |
 |--------|-------------|
 | **Cancel** | Remove a single item from the queue. Restores the original poster and removes the sunset label. If the item is waiting in the deletion queue, that deletion is cancelled too. |
-| **Reschedule** | Change the deletion date for a single item. |
+| **Reschedule** | Change the deletion date for a single item. If the item is waiting in the deletion queue, that deletion is cancelled and the item waits for the new date. Once its media is being deleted, it can no longer be rescheduled. |
 | **Clear All** | Cancel all items in the queue, including those waiting in the deletion queue. Restores all posters and removes all labels. |
 
 ## Media Server Labels

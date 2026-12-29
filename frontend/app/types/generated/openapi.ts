@@ -1190,7 +1190,7 @@ export interface paths {
         delete: operations["cancelSunsetItem"];
         options?: never;
         head?: never;
-        /** Reschedule a sunset item (change deletion date) */
+        /** Reschedule a sunset item (change deletion date, cancel a queued deletion) */
         patch: operations["rescheduleSunsetItem"];
         trace?: never;
     };
@@ -5055,6 +5055,15 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
+            /** @description The item is already being deleted */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     clearSunsetQueue: {

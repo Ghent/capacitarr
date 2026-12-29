@@ -1,4 +1,5 @@
 import type { SunsetQueueItem } from '~/types/api';
+import type { FetchError } from 'ofetch';
 import { toast } from 'vue-sonner';
 import {
   EVENT_SUNSET_CREATED,
@@ -75,8 +76,13 @@ export function useSunsetQueue() {
         });
       }
       toast.success(t('sunset.rescheduledToast', { days: result.daysRemaining }));
-    } catch {
-      toast.error(t('sunset.rescheduleFailedToast'));
+    } catch (e: unknown) {
+      if ((e as FetchError)?.statusCode === 409) {
+        toast.error(t('sunset.rescheduleTooLateToast'));
+        fetchSunsetItems();
+      } else {
+        toast.error(t('sunset.rescheduleFailedToast'));
+      }
     }
   }
 

@@ -9,7 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"capacitarr/internal/db"
+	"capacitarr/internal/integrations"
+	"capacitarr/internal/services"
 	"capacitarr/internal/testutil"
 )
 
@@ -189,5 +193,67 @@ func TestClearSunsetQueue(t *testing.T) {
 	}
 	if cancelled, ok := result["cancelled"].(float64); !ok || int(cancelled) != 3 {
 		t.Errorf("Expected cancelled=3, got %v", result["cancelled"])
+	}
+}
+
+func TestRescheduleSunsetItem_Errors(t *testing.T) {
+	database := testutil.SetupTestDB(t)
+	e, reg := testutil.SetupTestServerWithRegistry(t, database)
+	integrations.RegisterAllFactories()
+
+	reschedule := func(id uint) int {
+		body := fmt.Sprintf(`{"deletionDate":"%s"}`, time.Now().UTC().AddDate(0, 0, 30).Format("2006-01-02"))
+		req := testutil.AuthenticatedRequest(t, http.MethodPatch, fmt.Sprintf("/api/sunset-queue/%d", id), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if got := reschedule(12345); got != http.StatusNotFound {
+		t.Errorf("unknown item: got %d, want 404", got)
+	}
+
+	// Reschedule while Radarr is deleting the movie.
+	var item db.SunsetQueueItem
+	during := make(chan int, 1)
+	radarr := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			during <- reschedule(item.ID)
+		}
+	}))
+	defer radarr.Close()
+
+	if err := database.Model(&db.PreferenceSet{}).Where("id = 1").Update("deletions_enabled", true).Error; err != nil {
+		t.Fatalf("enable deletions: %v", err)
+	}
+	dg := db.DiskGroup{MountPath: "/data", Mode: db.ModeSunset}
+	ic := db.IntegrationConfig{Type: "radarr", Name: "Test", URL: radarr.URL, APIKey: "key", Enabled: true}
+	for _, row := range []any{&dg, &ic} {
+		if err := database.Create(row).Error; err != nil {
+			t.Fatalf("seed %T: %v", row, err)
+		}
+	}
+	item = db.SunsetQueueItem{
+		MediaName: "Serenity", MediaType: "movie", IntegrationID: ic.ID, ExternalID: "7",
+		DiskGroupID: dg.ID, DeletionDate: time.Now().UTC().AddDate(0, 0, -1),
+	}
+	if err := database.Create(&item).Error; err != nil {
+		t.Fatalf("seed item: %v", err)
+	}
+
+	reg.Deletion.SetTestPace(rate.NewLimiter(rate.Inf, 1), time.Millisecond)
+	reg.Deletion.Start()
+	defer reg.Deletion.Stop()
+	if n, err := reg.Sunset.ProcessExpired(services.SunsetDeps{Deletion: reg.Deletion}); err != nil || n != 1 {
+		t.Fatalf("ProcessExpired = %d, %v", n, err)
+	}
+	select {
+	case got := <-during:
+		if got != http.StatusConflict {
+			t.Errorf("item being deleted: got %d, want 409", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("movie was not deleted")
 	}
 }

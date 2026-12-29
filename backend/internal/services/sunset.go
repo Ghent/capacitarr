@@ -237,16 +237,42 @@ func (s *SunsetService) removeHolds(deps SunsetDeps, query string, args ...any) 
 	return items, nil
 }
 
-// Reschedule updates the deletion_date for a sunset item.
-func (s *SunsetService) Reschedule(entryID uint, newDate time.Time) (*db.SunsetQueueItem, error) {
+// ErrSunsetNotFound is returned when a sunset item to reschedule does not exist.
+var ErrSunsetNotFound = errors.New("sunset item not found")
+
+// ErrSunsetDeleting is returned when a sunset item cannot be rescheduled because
+// its media is already being deleted.
+var ErrSunsetDeleting = errors.New("sunset item is already being deleted")
+
+// Reschedule updates the deletion_date for a sunset item. If the item is already
+// queued for deletion, that deletion is cancelled and the item waits for the new
+// date. Returns ErrSunsetDeleting if the deletion can no longer be stopped.
+func (s *SunsetService) Reschedule(entryID uint, newDate time.Time, deps SunsetDeps) (*db.SunsetQueueItem, error) {
 	var item db.SunsetQueueItem
-	if err := s.db.First(&item, entryID).Error; err != nil {
-		return nil, fmt.Errorf("find sunset item %d: %w", entryID, err)
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.First(&item, entryID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrSunsetNotFound
+		} else if err != nil {
+			return fmt.Errorf("find sunset item %d: %w", entryID, err)
+		}
+		updates := map[string]any{"deletion_date": newDate}
+		if item.ExpiredAt != nil {
+			updates["expired_at"] = gorm.Expr("NULL")
+			updates["status"] = db.SunsetStatusPending
+		}
+		if err := tx.Model(&db.SunsetQueueItem{}).Where("id = ?", entryID).Updates(updates).Error; err != nil {
+			return fmt.Errorf("update sunset item %d: %w", entryID, err)
+		}
+		return tx.First(&item, entryID).Error
+	})
+	if err != nil {
+		return nil, err
 	}
 
-	item.DeletionDate = newDate
-	if err := s.db.Save(&item).Error; err != nil {
-		return nil, fmt.Errorf("update sunset item %d: %w", entryID, err)
+	// After releasing the claim, so that no job can start in between. If the
+	// deletion that is already running fails, the item keeps the new date.
+	if deps.Deletion != nil && !deps.Deletion.PostponeForHold(entryID) {
+		return nil, ErrSunsetDeleting
 	}
 
 	s.bus.Publish(events.SunsetRescheduledEvent{
