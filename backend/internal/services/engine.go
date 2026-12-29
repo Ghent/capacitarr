@@ -164,7 +164,9 @@ func (s *EngineService) GetHistory(since time.Duration) ([]EngineHistoryPoint, e
 func (s *EngineService) PruneOldStats(keep int) (int64, error) {
 	// Get the Nth newest run_at timestamp
 	var cutoffRows []db.EngineRunStats
-	s.db.Order("run_at desc").Offset(keep).Limit(1).Find(&cutoffRows)
+	if err := s.db.Order("run_at desc").Offset(keep).Limit(1).Find(&cutoffRows).Error; err != nil {
+		return 0, fmt.Errorf("failed to find engine run stats to prune: %w", err)
+	}
 	if len(cutoffRows) == 0 {
 		return 0, nil // fewer than `keep` entries exist
 	}
@@ -176,15 +178,16 @@ func (s *EngineService) PruneOldStats(keep int) (int64, error) {
 	return result.RowsAffected, nil
 }
 
-// LatestRunStatsID returns the ID of the most recent EngineRunStats row, or 0
-// if no rows exist. Used by the approval flow to attribute deletions to the
-// engine run that originally flagged the item.
-func (s *EngineService) LatestRunStatsID() uint {
-	var row db.EngineRunStats
-	if err := s.db.Order("run_at desc").Select("id").First(&row).Error; err != nil {
-		return 0
+// latestRun returns the most recent engine run, or nil if there is none.
+func (s *EngineService) latestRun() (*db.EngineRunStats, error) {
+	var runs []db.EngineRunStats
+	if err := s.db.Order("run_at desc").Limit(1).Find(&runs).Error; err != nil {
+		return nil, fmt.Errorf("failed to load the last engine run: %w", err)
 	}
-	return row.ID
+	if len(runs) == 0 {
+		return nil, nil
+	}
+	return &runs[0], nil
 }
 
 // IncrementDeletedStats atomically increments the deleted counter and freed bytes
@@ -212,8 +215,12 @@ func (s *EngineService) IncrementDeletedStats(runStatsID uint, sizeBytes int64) 
 // exclusively via the history sparkline API (GetHistory), not the dashboard
 // header stat counters (GetStats).
 func (s *EngineService) RestoreLastRunStats() {
-	var latest db.EngineRunStats
-	if err := s.db.Order("run_at desc").First(&latest).Error; err != nil {
+	latest, err := s.latestRun()
+	if err != nil {
+		slog.Error("Failed to restore engine stats from last run", "component", "engine", "error", err)
+		return
+	}
+	if latest == nil {
 		return // No previous runs — leave at zero
 	}
 
@@ -241,8 +248,12 @@ func (s *EngineService) GetStats() map[string]any {
 	// Use completed_at for lastRunEpoch so the UI shows when the run finished,
 	// not when it started. Fall back to run_at for rows that predate the
 	// completed_at column (they will have NULL completed_at).
-	var latest db.EngineRunStats
-	if err := s.db.Order("run_at desc").First(&latest).Error; err == nil {
+	latest, err := s.latestRun()
+	if err != nil {
+		// Best effort: the counters above are still correct without it.
+		slog.Error("Failed to load the last engine run", "component", "engine", "error", err)
+	}
+	if latest != nil {
 		stats["diskGroupModes"] = latest.DiskGroupModes
 		stats["lastRunFreedBytes"] = latest.FreedBytes
 		if latest.CompletedAt != nil {

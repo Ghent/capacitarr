@@ -22,6 +22,10 @@ import (
 var (
 	ErrWrongPassword = errors.New("password is incorrect")
 	ErrUserNotFound  = errors.New("user not found")
+	// ErrInvalidCredentials means that a username or password is wrong.
+	ErrInvalidCredentials = errors.New("invalid credentials")
+	// ErrInvalidAPIKey means that no account has the given API key.
+	ErrInvalidAPIKey = errors.New("invalid API key")
 )
 
 // BcryptCost is the cost factor for bcrypt password hashing across all auth
@@ -45,15 +49,18 @@ func NewAuthService(database *gorm.DB, bus *events.EventBus, cfg *config.Config)
 // and when it expires.
 func (s *AuthService) Login(username, password string) (string, time.Time, error) {
 	if password == proxyAuthPlaceholder {
-		return "", time.Time{}, fmt.Errorf("invalid credentials")
+		return "", time.Time{}, ErrInvalidCredentials
 	}
 
 	owner, err := s.Owner()
+	if err != nil && !errors.Is(err, ErrUserNotFound) {
+		return "", time.Time{}, err
+	}
 	if err != nil || owner.Username != username {
-		return "", time.Time{}, fmt.Errorf("invalid credentials")
+		return "", time.Time{}, ErrInvalidCredentials
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(owner.Password), []byte(password)); err != nil {
-		return "", time.Time{}, fmt.Errorf("invalid credentials")
+		return "", time.Time{}, ErrInvalidCredentials
 	}
 
 	token, expires, err := s.createSession(owner)
@@ -66,30 +73,30 @@ func (s *AuthService) Login(username, password string) (string, time.Time, error
 
 // ChangePassword verifies the current password, sets a new one, and ends all sessions.
 func (s *AuthService) ChangePassword(username, currentPwd, newPwd string) error {
-	var auth db.AuthConfig
-	if err := s.db.Where("username = ?", username).First(&auth).Error; err != nil {
-		return fmt.Errorf("%w: %v", ErrUserNotFound, err)
+	auth, err := s.GetByUsername(username)
+	if err != nil {
+		return err
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(auth.Password), []byte(currentPwd)); err != nil {
 		return ErrWrongPassword
 	}
 
-	return s.setPassword(&auth, newPwd)
+	return s.setPassword(auth, newPwd)
 }
 
 // ChangeUsername verifies the password, updates the username, and ends all sessions.
 func (s *AuthService) ChangeUsername(currentUser, newUsername, password string) error {
-	var auth db.AuthConfig
-	if err := s.db.Where("username = ?", currentUser).First(&auth).Error; err != nil {
-		return fmt.Errorf("%w: %v", ErrUserNotFound, err)
+	auth, err := s.GetByUsername(currentUser)
+	if err != nil {
+		return err
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(auth.Password), []byte(password)); err != nil {
 		return ErrWrongPassword
 	}
 
-	if err := s.updateCredentials(&auth, map[string]any{"username": newUsername}); err != nil {
+	if err := s.updateCredentials(auth, map[string]any{"username": newUsername}); err != nil {
 		return fmt.Errorf("failed to update username: %w", err)
 	}
 
@@ -140,10 +147,14 @@ func (s *AuthService) Bootstrap(username, password string) (*db.AuthConfig, erro
 }
 
 // GetByUsername looks up a user by username.
+// Returns ErrUserNotFound if there is no such user.
 func (s *AuthService) GetByUsername(username string) (*db.AuthConfig, error) {
 	var auth db.AuthConfig
 	if err := s.db.Where("username = ?", username).First(&auth).Error; err != nil {
-		return nil, fmt.Errorf("user not found: %w", err)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrUserNotFound
+		}
+		return nil, fmt.Errorf("failed to load the user: %w", err)
 	}
 	return &auth, nil
 }
@@ -165,27 +176,29 @@ func (s *AuthService) ValidateAPIKey(plaintextKey string) (*db.AuthConfig, error
 	// hash would otherwise work as a key, and an empty key would match accounts
 	// that have none.
 	if plaintextKey == "" || IsHashedAPIKey(plaintextKey) {
-		return nil, fmt.Errorf("invalid API key")
+		return nil, ErrInvalidAPIKey
 	}
 
 	hashedKey := HashAPIKey(plaintextKey)
 
-	// Fast path: look up by the hashed value (new-style keys)
+	// Matches the hashed value (new-style keys) or a legacy plaintext key.
 	var auth db.AuthConfig
-	if err := s.db.Where("api_key = ?", hashedKey).First(&auth).Error; err == nil {
-		return s.Owner()
+	if err := s.db.Where("api_key IN ?", []string{hashedKey, plaintextKey}).First(&auth).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrInvalidAPIKey
+		}
+		return nil, fmt.Errorf("failed to look up the API key: %w", err)
 	}
 
-	// Slow path: legacy plaintext key — look up directly and upgrade in-place
-	if err := s.db.Where("api_key = ?", plaintextKey).First(&auth).Error; err == nil {
-		if !IsHashedAPIKey(auth.APIKey) {
-			s.db.Model(&auth).Update("api_key", hashedKey)
+	if !IsHashedAPIKey(auth.APIKey) {
+		// Best effort: the key is valid either way, and its next use tries again.
+		if err := s.db.Model(&auth).Update("api_key", hashedKey).Error; err != nil {
+			slog.Error("Failed to upgrade legacy plaintext API key", "component", "auth", "error", err)
+		} else {
 			slog.Info("Upgraded legacy plaintext API key to SHA-256 hash", "component", "auth", "username", auth.Username)
 		}
-		return s.Owner()
 	}
-
-	return nil, fmt.Errorf("invalid API key")
+	return s.Owner()
 }
 
 // apiKeyHashPrefix marks a stored API key as already hashed with SHA-256.
@@ -211,9 +224,9 @@ func IsHashedAPIKey(stored string) bool {
 // GenerateAPIKey creates a new API key, stores its SHA-256 hash and hint,
 // and returns the plaintext key (shown only once).
 func (s *AuthService) GenerateAPIKey(username string) (string, error) {
-	var auth db.AuthConfig
-	if err := s.db.Where("username = ?", username).First(&auth).Error; err != nil {
-		return "", fmt.Errorf("user not found")
+	auth, err := s.GetByUsername(username)
+	if err != nil {
+		return "", err
 	}
 
 	// Generate 32 random bytes → 64 hex characters
@@ -227,7 +240,7 @@ func (s *AuthService) GenerateAPIKey(username string) (string, error) {
 	hashHex := HashAPIKey(plaintext)
 	hint := plaintext[len(plaintext)-4:]
 
-	if err := s.db.Model(&auth).Updates(map[string]any{
+	if err := s.db.Model(auth).Updates(map[string]any{
 		"api_key":      hashHex,
 		"api_key_hint": hint,
 	}).Error; err != nil {

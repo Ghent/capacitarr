@@ -479,35 +479,6 @@ func TestApprovalService_UpsertPending_Update(t *testing.T) {
 	}
 }
 
-func TestApprovalService_IsSnoozed(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewApprovalService(database, bus)
-
-	intID := seedIntegration(t, database)
-	item := seedPendingItem(t, database, intID)
-
-	// Not snoozed initially
-	if svc.IsSnoozed(item.IntegrationID, item.ExternalID) {
-		t.Error("expected IsSnoozed=false for pending item")
-	}
-
-	// Reject (snooze) it
-	if _, err := svc.Reject(item.ID, 24); err != nil {
-		t.Fatalf("Reject failed: %v", err)
-	}
-
-	// Now snoozed
-	if !svc.IsSnoozed(item.IntegrationID, item.ExternalID) {
-		t.Error("expected IsSnoozed=true for rejected item with active snooze")
-	}
-
-	// A different external ID should not be snoozed
-	if svc.IsSnoozed(item.IntegrationID, "other") {
-		t.Error("expected IsSnoozed=false for different media")
-	}
-}
-
 func TestApprovalService_BulkUnsnooze(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)

@@ -2,6 +2,7 @@ package services
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -394,7 +395,10 @@ func (s *PreviewService) buildPreviewFromScratch() (*PreviewResult, error) {
 		// virtual overrides (e.g., sunset-mode disk groups) are honoured
 		// during cold starts too.
 		effective, effErr := s.integrations.IsShowLevelOnlyEffective(id)
-		if effErr == nil && effective {
+		if effErr != nil {
+			return nil, fmt.Errorf("failed to check show-level-only for integration %d: %w", id, effErr)
+		}
+		if effective {
 			filtered := items[:0]
 			for _, item := range items {
 				if item.Type != integrations.MediaTypeSeason {
@@ -532,6 +536,8 @@ func (s *PreviewService) EnrichWithQueueStatus(items []engine.EvaluatedItem) {
 func (s *PreviewService) buildDiskContext() *DiskContext {
 	diskGroups, err := s.diskGroups.List()
 	if err != nil {
+		// Best effort: the scores are still useful without the disk context.
+		slog.Error("Failed to load disk groups for the preview", "component", "preview", "error", err)
 		return nil
 	}
 
@@ -583,6 +589,10 @@ func (s *PreviewService) buildDiskContext() *DiskContext {
 func (s *PreviewService) LoadFromDB() bool {
 	var row db.MediaCache
 	if err := s.database.First(&row, 1).Error; err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			slog.Error("Failed to load persisted media cache", "component", "preview", "error", err)
+			return false
+		}
 		slog.Debug("No persisted media cache found — dashboard will populate on first engine run",
 			"component", "preview")
 		return false

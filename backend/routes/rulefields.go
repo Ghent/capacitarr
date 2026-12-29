@@ -23,7 +23,11 @@ func RegisterRuleFieldRoutes(protected *echo.Group, reg *services.Registry) {
 	// ---------------------------------------------------------
 	protected.GET("/rule-fields", func(c echo.Context) error {
 		serviceType := c.QueryParam("service_type")
-		enrichment := reg.Integration.DetectEnrichment()
+		enrichment, err := reg.Integration.DetectEnrichment()
+		if err != nil {
+			slog.Error("Failed to detect enrichment", "component", "api", "error", err)
+			return apiError(c, http.StatusInternalServerError, "Failed to load rule fields")
+		}
 		fields := reg.Rules.GetFieldDefinitions(serviceType, enrichment)
 		return c.JSON(http.StatusOK, fields)
 	})

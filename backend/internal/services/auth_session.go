@@ -80,7 +80,10 @@ func (s *AuthService) ValidateSession(token string) (string, error) {
 	}
 	var session db.AuthSession
 	if err := s.db.Where("id = ?", claims.ID).First(&session).Error; err != nil {
-		return "", fmt.Errorf("%w: %w", ErrInvalidSession, err)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", ErrInvalidSession
+		}
+		return "", fmt.Errorf("failed to load the session: %w", err)
 	}
 	if !time.Now().Before(session.ExpiresAt) {
 		return "", ErrInvalidSession

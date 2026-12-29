@@ -274,8 +274,14 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 		sunsetDeps.SnoozedKeys = ectx.snoozedKeys
 		freed, released, err := o.sunset.Escalate(group.ID, targetBytes, sunsetDeps)
 		if err != nil {
-			slog.Error("Sunset escalation failed", "component", "poller",
+			// Without the group's holds, step 3 could delete unheld items while
+			// expired ones wait. Leave the group alone until the next run.
+			slog.Error("Sunset escalation failed, skipping it for this run", "component", "poller",
 				"mount", group.MountPath, "error", err)
+			o.bus.Publish(events.EngineErrorEvent{
+				Error: fmt.Sprintf("sunset escalation failed for %s: %v", group.MountPath, err),
+			})
+			return deletionsQueued
 		}
 		groupAcc.FreedBytes += freed
 
@@ -410,7 +416,8 @@ func filterCandidates(candidates []engine.EvaluatedItem, snoozedKeys map[string]
 // expandCollections resolves collection membership for a single candidate.
 // When collection deletion is enabled, the trigger item is expanded into all
 // collection members. Returns the items to process and whether the candidate
-// was skipped (due to protection or snooze on a member).
+// was skipped (due to protection or snooze on a member, or because its
+// collection settings could not be loaded).
 func (o *Orchestrator) expandCollections(ectx *evaluationContext, ev engine.EvaluatedItem, stats *skipStats) ([]processItem, bool) {
 	items := []processItem{{item: ev.Item, score: ev.Score, factors: ev.Factors}}
 
@@ -421,7 +428,13 @@ func (o *Orchestrator) expandCollections(ectx *evaluationContext, ev engine.Eval
 		if !ok {
 			sourceID = ev.Item.IntegrationID
 		}
-		sourceCfg := o.getIntegrationConfig(ectx, sourceID)
+		sourceCfg, err := o.getIntegrationConfig(ectx, sourceID)
+		if err != nil {
+			// Deleting the item alone would bypass members that are protected or snoozed.
+			slog.Error("Failed to load collection settings, skipping candidate", "component", "poller",
+				"media", ev.Item.Title, "integrationID", sourceID, "error", err)
+			return nil, true
+		}
 		if sourceCfg != nil && sourceCfg.CollectionDeletion {
 			enabledCollections = append(enabledCollections, colName)
 		}
@@ -555,10 +568,9 @@ func (o *Orchestrator) dispatchByMode(ectx *evaluationContext, pi processItem, p
 			return 0, 0
 		}
 
-		// Look up integration config for AddImportExclusion setting
-		addImportExclusion := true // safe default
-		if sourceCfg := o.getIntegrationConfig(ectx, pi.item.IntegrationID); sourceCfg != nil {
-			addImportExclusion = sourceCfg.AddImportExclusion
+		addImportExclusion, err := o.addImportExclusion(ectx, pi)
+		if err != nil {
+			return 0, 0
 		}
 
 		if err := o.deletion.QueueFromEngine(services.EngineDeleteRequest{
@@ -862,9 +874,9 @@ func (o *Orchestrator) queueSunsetEscalateLive(ectx *evaluationContext, pi proce
 		return 0, 0
 	}
 
-	addImportExclusion := true
-	if sourceCfg := o.getIntegrationConfig(ectx, pi.item.IntegrationID); sourceCfg != nil {
-		addImportExclusion = sourceCfg.AddImportExclusion
+	addImportExclusion, err := o.addImportExclusion(ectx, pi)
+	if err != nil {
+		return 0, 0
 	}
 
 	if err := o.deletion.QueueFromEngine(services.EngineDeleteRequest{
@@ -893,18 +905,30 @@ func (o *Orchestrator) queueSunsetEscalateLive(ectx *evaluationContext, pi proce
 	return 1, pi.item.SizeBytes
 }
 
+// addImportExclusion reports whether deleting an item should also exclude it from
+// future imports. It logs a failure; the caller skips the item.
+func (o *Orchestrator) addImportExclusion(ectx *evaluationContext, pi processItem) (bool, error) {
+	cfg, err := o.getIntegrationConfig(ectx, pi.item.IntegrationID)
+	if err != nil {
+		slog.Error("Failed to load integration settings, skipping item", "component", "poller",
+			"media", pi.item.Title, "integrationID", pi.item.IntegrationID, "error", err)
+		return false, err
+	}
+	return cfg == nil || cfg.AddImportExclusion, nil
+}
+
 // getIntegrationConfig returns the cached integration config, fetching from
-// the service if not yet cached.
-func (o *Orchestrator) getIntegrationConfig(ectx *evaluationContext, id uint) *db.IntegrationConfig {
+// the service if not yet cached. Returns nil if the integration does not exist.
+func (o *Orchestrator) getIntegrationConfig(ectx *evaluationContext, id uint) (*db.IntegrationConfig, error) {
 	if cfg, ok := ectx.integrationConfigCache[id]; ok {
-		return cfg
+		return cfg, nil
 	}
 	cfg, err := o.integrations.GetByID(id)
-	if err != nil {
-		return nil
+	if err != nil && !errors.Is(err, services.ErrNotFound) {
+		return nil, err
 	}
 	ectx.integrationConfigCache[id] = cfg
-	return cfg
+	return cfg, nil
 }
 
 // normalizePath converts backslash path separators to forward slashes for

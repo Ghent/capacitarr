@@ -1,6 +1,8 @@
 package routes
 
 import (
+	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -8,6 +10,16 @@ import (
 
 	"capacitarr/internal/services"
 )
+
+// authError answers a request that could not be authenticated. A database failure
+// is not a 401, because the UI would sign the user out.
+func authError(c echo.Context, err error) error {
+	if errors.Is(err, services.ErrInvalidAPIKey) || errors.Is(err, services.ErrInvalidSession) || errors.Is(err, services.ErrUserNotFound) {
+		return apiError(c, http.StatusUnauthorized, "Unauthorized")
+	}
+	slog.Error("Failed to check authentication", "component", "auth", "error", err)
+	return apiError(c, http.StatusInternalServerError, "Failed to check authentication")
+}
 
 // RequireAuth returns Echo middleware that authenticates requests with a session token or an API key.
 func RequireAuth(reg *services.Registry) echo.MiddlewareFunc {
@@ -29,7 +41,7 @@ func RequireAuth(reg *services.Registry) echo.MiddlewareFunc {
 				case "ApiKey":
 					auth, err := reg.Auth.ValidateAPIKey(parts[1])
 					if err != nil {
-						return apiError(c, http.StatusUnauthorized, "Unauthorized")
+						return authError(c, err)
 					}
 					c.Set("user", auth.Username)
 					return next(c)
@@ -47,7 +59,7 @@ func RequireAuth(reg *services.Registry) echo.MiddlewareFunc {
 				if apiKey != "" {
 					auth, err := reg.Auth.ValidateAPIKey(apiKey)
 					if err != nil {
-						return apiError(c, http.StatusUnauthorized, "Unauthorized")
+						return authError(c, err)
 					}
 					c.Set("user", auth.Username)
 					return next(c)
@@ -66,7 +78,7 @@ func RequireAuth(reg *services.Registry) echo.MiddlewareFunc {
 			// 4. Check the token against its stored session
 			username, err := reg.Auth.ValidateSession(tokenStr)
 			if err != nil {
-				return apiError(c, http.StatusUnauthorized, "Unauthorized")
+				return authError(c, err)
 			}
 			c.Set("user", username)
 			return next(c)

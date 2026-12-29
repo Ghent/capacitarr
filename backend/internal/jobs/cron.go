@@ -27,6 +27,28 @@ func wrapJob(name string, fn func()) func() {
 	}
 }
 
+// rollup aggregates history since the last checkpoint and then moves the
+// checkpoint. After a failure it stays, so the next run covers the same period.
+func rollup(reg *services.Registry, from, to string, period time.Duration) {
+	start, err := reg.Metrics.GetRollupCheckpoint(to)
+	if err != nil {
+		slog.Error("Failed to load rollup checkpoint", "component", "jobs", "resolution", to, "error", err)
+		return
+	}
+	end := time.Now().UTC().Truncate(period)
+	if start.IsZero() || !end.After(start) {
+		return
+	}
+	if err := reg.Metrics.RollupHistory(from, to, start, end); err != nil {
+		slog.Error("Rollup failed", "component", "jobs", "resolution", to, "error", err)
+		return
+	}
+	if err := reg.Metrics.SetRollupCheckpoint(to, end); err != nil {
+		slog.Error("Failed to persist rollup checkpoint — next tick may reprocess data",
+			"component", "jobs", "resolution", to, "error", err)
+	}
+}
+
 // Start creates and starts the background cron scheduler for time-series rollup and pruning jobs.
 func Start(reg *services.Registry) *cron.Cron {
 	c := cron.New()
@@ -35,16 +57,7 @@ func Start(reg *services.Registry) *cron.Cron {
 	// Uses persisted checkpoints so rollups are idempotent and delay-tolerant.
 	_, err := c.AddFunc("@hourly", wrapJob("hourly_rollup", func() {
 		slog.Info("Running hourly rollup", "component", "jobs")
-		start := reg.Metrics.GetRollupCheckpoint("hourly")
-		end := time.Now().UTC().Truncate(time.Hour)
-		if !start.IsZero() && end.After(start) {
-			if rollupErr := reg.Metrics.RollupHistory("raw", "hourly", start, end); rollupErr != nil {
-				slog.Error("Hourly rollup failed", "component", "jobs", "error", rollupErr)
-			} else if cpErr := reg.Metrics.SetRollupCheckpoint("hourly", end); cpErr != nil {
-				slog.Error("Failed to persist hourly rollup checkpoint — next tick may reprocess data",
-					"component", "jobs", "error", cpErr)
-			}
-		}
+		rollup(reg, "raw", "hourly", time.Hour)
 		// Keep raw data for 2 hours (enough for real-time zooming)
 		if _, pruneErr := reg.Metrics.PruneHistory("raw", time.Now().Add(-2*time.Hour)); pruneErr != nil {
 			slog.Error("Failed to prune raw history", "component", "jobs", "error", pruneErr)
@@ -57,16 +70,7 @@ func Start(reg *services.Registry) *cron.Cron {
 	// 2. Rollup "hourly" to "daily" every day at midnight.
 	_, err = c.AddFunc("@daily", wrapJob("daily_rollup", func() {
 		slog.Info("Running daily rollup", "component", "jobs")
-		start := reg.Metrics.GetRollupCheckpoint("daily")
-		end := time.Now().UTC().Truncate(24 * time.Hour)
-		if !start.IsZero() && end.After(start) {
-			if rollupErr := reg.Metrics.RollupHistory("hourly", "daily", start, end); rollupErr != nil {
-				slog.Error("Daily rollup failed", "component", "jobs", "error", rollupErr)
-			} else if cpErr := reg.Metrics.SetRollupCheckpoint("daily", end); cpErr != nil {
-				slog.Error("Failed to persist daily rollup checkpoint — next tick may reprocess data",
-					"component", "jobs", "error", cpErr)
-			}
-		}
+		rollup(reg, "hourly", "daily", 24*time.Hour)
 		// Keep hourly snapshots for 7 days
 		if _, pruneErr := reg.Metrics.PruneHistory("hourly", time.Now().Add(-7*24*time.Hour)); pruneErr != nil {
 			slog.Error("Failed to prune hourly history", "component", "jobs", "error", pruneErr)
@@ -79,16 +83,7 @@ func Start(reg *services.Registry) *cron.Cron {
 	// 3. Rollup "daily" to "weekly" every week on Sunday at midnight.
 	_, err = c.AddFunc("@weekly", wrapJob("weekly_rollup", func() {
 		slog.Info("Running weekly rollup", "component", "jobs")
-		start := reg.Metrics.GetRollupCheckpoint("weekly")
-		end := time.Now().UTC().Truncate(24 * time.Hour)
-		if !start.IsZero() && end.After(start) {
-			if rollupErr := reg.Metrics.RollupHistory("daily", "weekly", start, end); rollupErr != nil {
-				slog.Error("Weekly rollup failed", "component", "jobs", "error", rollupErr)
-			} else if cpErr := reg.Metrics.SetRollupCheckpoint("weekly", end); cpErr != nil {
-				slog.Error("Failed to persist weekly rollup checkpoint — next tick may reprocess data",
-					"component", "jobs", "error", cpErr)
-			}
-		}
+		rollup(reg, "daily", "weekly", 24*time.Hour)
 		// Keep daily snapshots for 30 days
 		if _, pruneErr := reg.Metrics.PruneHistory("daily", time.Now().Add(-30*24*time.Hour)); pruneErr != nil {
 			slog.Error("Failed to prune daily history", "component", "jobs", "error", pruneErr)

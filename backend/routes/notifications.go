@@ -121,7 +121,10 @@ func RegisterNotificationRoutes(g *echo.Group, reg *services.Registry) {
 		}
 
 		if deleteErr := reg.NotificationChannel.Delete(uint(idNum)); deleteErr != nil {
-			return apiError(c, http.StatusNotFound, "Notification channel not found")
+			if errors.Is(deleteErr, services.ErrNotFound) {
+				return apiError(c, http.StatusNotFound, "Notification channel not found")
+			}
+			return apiError(c, http.StatusInternalServerError, "Failed to delete notification channel")
 		}
 
 		return c.JSON(http.StatusOK, map[string]string{"status": "deleted"})

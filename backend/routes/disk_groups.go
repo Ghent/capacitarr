@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -29,8 +30,12 @@ func RegisterDiskGroupRoutes(g *echo.Group, reg *services.Registry) {
 		}
 
 		group, err := reg.DiskGroup.GetByID(uint(idNum))
-		if err != nil {
+		if errors.Is(err, services.ErrNotFound) {
 			return apiError(c, http.StatusNotFound, "Disk group not found")
+		}
+		if err != nil {
+			slog.Error("Failed to load disk group", "component", "api", "groupID", id, "error", err)
+			return apiError(c, http.StatusInternalServerError, "Failed to load disk group")
 		}
 
 		var req struct {
@@ -87,8 +92,10 @@ func RegisterDiskGroupRoutes(g *echo.Group, reg *services.Registry) {
 				"groupID", id,
 				"error", err.Error(),
 			)
-			// Surface validation errors (from ValidateSunsetConfig) as 400, not 500.
-			return apiError(c, http.StatusBadRequest, err.Error())
+			if errors.Is(err, services.ErrInvalidSunsetConfig) {
+				return apiError(c, http.StatusBadRequest, err.Error())
+			}
+			return apiError(c, http.StatusInternalServerError, "Failed to update disk group")
 		}
 
 		return c.JSON(http.StatusOK, updated)

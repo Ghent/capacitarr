@@ -185,8 +185,8 @@ func (s *DeletionService) willCancel(job deleteJob) bool {
 	if job.EnqueuedMode == "" {
 		return false
 	}
-	currentMode := s.resolveCurrentMode(job.DiskGroupID)
-	return currentMode != "" && currentMode != job.EnqueuedMode
+	currentMode, err := s.resolveCurrentMode(job.DiskGroupID)
+	return err == nil && currentMode != job.EnqueuedMode
 }
 
 // processJob handles a single deletion job. When deferredAuditEntries is non-nil,
@@ -227,8 +227,12 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 	// to DefaultDiskGroupMode for jobs without a group (shouldn't happen, but
 	// keeps the safety net).
 	if job.EnqueuedMode != "" {
-		currentMode := s.resolveCurrentMode(job.DiskGroupID)
-		if currentMode != "" && currentMode != job.EnqueuedMode {
+		currentMode, err := s.resolveCurrentMode(job.DiskGroupID)
+		if err != nil {
+			s.failUnchecked(job, "check execution mode", err)
+			return
+		}
+		if currentMode != job.EnqueuedMode {
 			// Leaving sunset mode cancels the group's holds.
 			s.cancelled.Store(job.key(), cancelDismiss)
 			s.finishCancelled(job, factorsJSON, "execution mode changed since enqueue")
@@ -241,19 +245,7 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 	if job.SunsetQueueItemID != 0 {
 		claimed, err := s.sunsetCleaner.IsClaimed(job.SunsetQueueItemID)
 		if err != nil {
-			slog.Error("Failed to check sunset hold — not deleting",
-				"component", "services", "media", job.Item.Title,
-				"sunsetItemID", job.SunsetQueueItemID, "error", err)
-			s.failed.Add(1)
-			s.batchFailed.Add(1)
-			s.settleHold(job)
-			s.bus.Publish(events.DeletionFailedEvent{
-				MediaName:     job.Item.Title,
-				MediaType:     string(job.Item.Type),
-				IntegrationID: job.Item.IntegrationID,
-				Error:         fmt.Sprintf("check sunset hold: %v", err),
-			})
-			s.publishProgress()
+			s.failUnchecked(job, "check sunset hold", err)
 			return
 		}
 		if !claimed {
@@ -278,6 +270,23 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 		return
 	}
 	s.executeDeletion(job, factorsJSON)
+}
+
+// failUnchecked fails a job without deleting anything, because a check that it
+// depends on could not be made.
+func (s *DeletionService) failUnchecked(job deleteJob, check string, err error) {
+	slog.Error("Failed a safety check — not deleting", "component", "services",
+		"check", check, "media", job.Item.Title, "sunsetItemID", job.SunsetQueueItemID, "error", err)
+	s.failed.Add(1)
+	s.batchFailed.Add(1)
+	s.settleHold(job)
+	s.bus.Publish(events.DeletionFailedEvent{
+		MediaName:     job.Item.Title,
+		MediaType:     string(job.Item.Type),
+		IntegrationID: job.Item.IntegrationID,
+		Error:         fmt.Sprintf("%s: %v", check, err),
+	})
+	s.publishProgress()
 }
 
 // finishCancelled records a job that ends without deleting anything.

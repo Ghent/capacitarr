@@ -10,6 +10,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"capacitarr/internal/db"
+	"capacitarr/internal/db/dbtest"
 	"capacitarr/internal/engine"
 	"capacitarr/internal/events"
 	"capacitarr/internal/integrations"
@@ -247,4 +248,19 @@ func TestPoller_AutoModeE2E(t *testing.T) {
 			t.Error("expected EngineErrorEvent when ListSnoozedKeys fails")
 		}
 	})
+}
+
+// Without the show-level-only setting, single seasons could be deleted against
+// the user's choice, so the integration is left out of the run.
+func TestFetchAllIntegrations_UnknownShowLevelSettingSkipsItems(t *testing.T) {
+	fix := setupPollerE2E(t, false, []integrations.MediaItem{{Title: "Firefly", Type: integrations.MediaTypeSeason, Path: e2eMount + "/tv/firefly"}})
+	if got := fetchAllIntegrations(fix.reg.Integration, fix.reg.Health); len(got.allItems) != 1 {
+		t.Fatalf("items = %d before the failure, want 1", len(got.allItems))
+	}
+
+	// The first read builds the registry; the second is the setting.
+	dbtest.Fail(t, fix.reg.DB, dbtest.Read, "integration_configs", 1)
+	if got := fetchAllIntegrations(fix.reg.Integration, fix.reg.Health); len(got.allItems) != 0 {
+		t.Errorf("items = %d without the setting, want 0", len(got.allItems))
+	}
 }

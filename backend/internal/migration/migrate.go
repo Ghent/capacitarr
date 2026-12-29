@@ -82,7 +82,10 @@ func MigrateFrom(sourcePath string, destDB *gorm.DB) (*Result, error) {
 	// database, this migration was already run. Return early to prevent
 	// duplicate records from double-clicks or race conditions.
 	var existingCount int64
-	if err := destDB.Model(&db.IntegrationConfig{}).Count(&existingCount).Error; err == nil && existingCount > 0 {
+	if err := destDB.Model(&db.IntegrationConfig{}).Count(&existingCount).Error; err != nil {
+		return nil, fmt.Errorf("failed to check for earlier imports: %w", err)
+	}
+	if existingCount > 0 {
 		slog.Warn("Migration skipped — destination already has integrations (idempotency guard)",
 			"component", "migration", "existingIntegrations", existingCount)
 		return &Result{}, nil
@@ -586,8 +589,6 @@ func importAuth(src *gorm.DB, dest *gorm.DB) error {
 		return fmt.Errorf("no auth config in source: %w", err)
 	}
 
-	// Import into 2.0 (clear existing first)
-	dest.Where("1 = 1").Delete(&db.AuthConfig{})
 	target := db.AuthConfig{
 		Username:   source.Username,
 		Password:   source.Password,
@@ -596,5 +597,11 @@ func importAuth(src *gorm.DB, dest *gorm.DB) error {
 		CreatedAt:  source.CreatedAt,
 		UpdatedAt:  time.Now(),
 	}
-	return dest.Create(&target).Error
+	// Import into 2.0 (clear existing first)
+	return dest.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("1 = 1").Delete(&db.AuthConfig{}).Error; err != nil {
+			return fmt.Errorf("failed to clear existing accounts: %w", err)
+		}
+		return tx.Create(&target).Error
+	})
 }

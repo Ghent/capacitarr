@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -145,7 +146,7 @@ func (s *DiskGroupService) GetForecastTarget(diskGroupID *uint) (*DiskGroupForFo
 				}, nil
 			}
 		}
-		return nil, fmt.Errorf("disk group %d not found", *diskGroupID)
+		return nil, fmt.Errorf("disk group %d: %w", *diskGroupID, ErrNotFound)
 	}
 
 	// Default: most degraded group (highest usage percentage)
@@ -171,10 +172,18 @@ func (s *DiskGroupService) GetForecastTarget(diskGroupID *uint) (*DiskGroupForFo
 }
 
 // GetByID returns a single disk group by ID.
+// Returns ErrNotFound if the record does not exist.
 func (s *DiskGroupService) GetByID(id uint) (*db.DiskGroup, error) {
+	return loadDiskGroup(s.db, id)
+}
+
+func loadDiskGroup(tx *gorm.DB, id uint) (*db.DiskGroup, error) {
 	var group db.DiskGroup
-	if err := s.db.First(&group, id).Error; err != nil {
-		return nil, fmt.Errorf("disk group not found: %w", err)
+	if err := tx.First(&group, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("failed to get disk group: %w", err)
 	}
 	return &group, nil
 }
@@ -235,9 +244,9 @@ func (s *DiskGroupService) GetModeForIntegration(integrationID uint) (string, er
 	if diskGroupID == 0 {
 		return "", nil // No link found — caller should fall back to preference
 	}
-	var group db.DiskGroup
-	if err := s.db.First(&group, diskGroupID).Error; err != nil {
-		return "", fmt.Errorf("disk group %d not found for integration %d: %w", diskGroupID, integrationID, err)
+	group, err := s.GetByID(diskGroupID)
+	if err != nil {
+		return "", fmt.Errorf("failed to load disk group %d of integration %d: %w", diskGroupID, integrationID, err)
 	}
 	return group.Mode, nil
 }
@@ -248,11 +257,14 @@ func (s *DiskGroupService) GetModeForIntegration(integrationID uint) (string, er
 // all configuration (thresholds, mode, override) is preserved.
 func (s *DiskGroupService) Upsert(disk integrations.DiskSpace) (*db.DiskGroup, error) {
 	var group db.DiskGroup
-	result := s.db.Where("mount_path = ?", disk.Path).First(&group)
+	err := s.db.Where("mount_path = ?", disk.Path).First(&group).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, fmt.Errorf("failed to look up disk group %q: %w", disk.Path, err)
+	}
 
 	usedBytes := disk.TotalBytes - disk.FreeBytes
 
-	if result.Error != nil {
+	if err != nil {
 		// Create new disk group, inheriting the default mode from preferences.
 		group = db.DiskGroup{
 			MountPath:  disk.Path,
@@ -298,57 +310,55 @@ func (s *DiskGroupService) Upsert(disk integrations.DiskSpace) (*db.DiskGroup, e
 // UpdateThresholds updates the threshold and target percentages for a disk group,
 // along with an optional total-bytes override, and returns the updated group.
 func (s *DiskGroupService) UpdateThresholds(groupID uint, threshold, target float64, totalOverride *int64, mode string, sunsetPct *float64) (*db.DiskGroup, error) {
-	var group db.DiskGroup
-	if err := s.db.First(&group, groupID).Error; err != nil {
-		return nil, fmt.Errorf("disk group not found: %w", err)
-	}
+	var group *db.DiskGroup
+	var oldMode string
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		existing, err := loadDiskGroup(tx, groupID)
+		if err != nil {
+			return err
+		}
+		oldMode = existing.Mode
 
-	// Validate sunset configuration at save-time. Rejects invalid configs
-	// rather than letting them fail silently at engine evaluation time.
-	effectiveMode := mode
-	if effectiveMode == "" {
-		effectiveMode = group.Mode
-	}
-	if err := ValidateSunsetConfig(effectiveMode, sunsetPct, target, threshold); err != nil {
+		// Validate sunset configuration at save-time. Rejects invalid configs
+		// rather than letting them fail silently at engine evaluation time.
+		effectiveMode := mode
+		if effectiveMode == "" {
+			effectiveMode = oldMode
+		}
+		if err := ValidateSunsetConfig(effectiveMode, sunsetPct, target, threshold); err != nil {
+			return err
+		}
+
+		// gorm.Expr("NULL") is required because GORM skips nil pointer values in maps.
+		updates := map[string]any{
+			"threshold_pct":        threshold,
+			"target_pct":           target,
+			"total_bytes_override": gorm.Expr("NULL"),
+		}
+		if totalOverride != nil && *totalOverride > 0 {
+			updates["total_bytes_override"] = *totalOverride
+		}
+		if mode != "" {
+			updates["mode"] = mode
+			// Only sunset mode has a sunset threshold.
+			updates["sunset_pct"] = gorm.Expr("NULL")
+			if mode == db.ModeSunset {
+				updates["sunset_pct"] = *sunsetPct // ValidateSunsetConfig requires it
+			}
+		}
+		if err := tx.Model(existing).Updates(updates).Error; err != nil {
+			return fmt.Errorf("failed to update thresholds: %w", err)
+		}
+
+		group, err = loadDiskGroup(tx, groupID)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 
-	oldMode := group.Mode
-
-	updates := map[string]any{
-		"threshold_pct": threshold,
-		"target_pct":    target,
-	}
-	if totalOverride != nil && *totalOverride > 0 {
-		updates["total_bytes_override"] = *totalOverride
-	}
-	if mode != "" {
-		updates["mode"] = mode
-	}
-	if err := s.db.Model(&group).Updates(updates).Error; err != nil {
-		return nil, fmt.Errorf("failed to update thresholds: %w", err)
-	}
-	// GORM's Updates() skips nil/zero values in maps, so clearing the override
-	// requires a separate Update call to explicitly set the column to NULL.
-	if totalOverride == nil || *totalOverride == 0 {
-		if err := s.db.Model(&group).Update("total_bytes_override", gorm.Expr("NULL")).Error; err != nil {
-			return nil, fmt.Errorf("failed to clear override: %w", err)
-		}
-	}
-	// Handle sunset_pct: set if mode is sunset and value provided, clear otherwise
-	if mode == db.ModeSunset && sunsetPct != nil {
-		if err := s.db.Model(&group).Update("sunset_pct", *sunsetPct).Error; err != nil {
-			return nil, fmt.Errorf("failed to set sunset threshold: %w", err)
-		}
-	} else if mode != "" && mode != db.ModeSunset {
-		// Clear sunset_pct when switching away from sunset mode
-		if err := s.db.Model(&group).Update("sunset_pct", gorm.Expr("NULL")).Error; err != nil {
-			return nil, fmt.Errorf("failed to clear sunset threshold: %w", err)
-		}
-	}
-
 	if mode != "" && mode != oldMode {
-		s.onDiskGroupModeChange(group, oldMode, mode)
+		s.onDiskGroupModeChange(*group, oldMode, mode)
 	}
 
 	s.bus.Publish(events.ThresholdChangedEvent{
@@ -366,9 +376,7 @@ func (s *DiskGroupService) UpdateThresholds(groupID uint, threshold, target floa
 			"component", "diskgroup_service", "mount", group.MountPath, "status", status)
 	}
 
-	// Reload the updated group
-	s.db.First(&group, groupID)
-	return &group, nil
+	return group, nil
 }
 
 // onDiskGroupModeChange runs OnExit for the old preset, clears in-flight
@@ -560,11 +568,13 @@ func (s *DiskGroupService) ListWithIntegrations() ([]DiskGroupWithIntegrations, 
 		IntegrationType string
 	}
 	var rows []linkRow
-	s.db.Table("disk_group_integrations").
+	if err := s.db.Table("disk_group_integrations").
 		Select("disk_group_integrations.disk_group_id, disk_group_integrations.integration_id, integration_configs.name AS integration_name, integration_configs.type AS integration_type").
 		Joins("JOIN integration_configs ON integration_configs.id = disk_group_integrations.integration_id").
 		Where("disk_group_integrations.disk_group_id IN ?", groupIDs).
-		Scan(&rows)
+		Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("failed to load disk group integrations: %w", err)
+	}
 
 	// Build a map of group ID → integration info
 	linkMap := make(map[uint][]IntegrationInfo)
@@ -613,9 +623,9 @@ func (s *DiskGroupService) markStaleByID(id uint, mountPath string) error {
 // MarkStale sets stale_since = NOW() on a single disk group if it is not
 // already stale (idempotent — does not reset the clock on already-stale groups).
 func (s *DiskGroupService) MarkStale(id uint) error {
-	var group db.DiskGroup
-	if err := s.db.First(&group, id).Error; err != nil {
-		return fmt.Errorf("disk group not found: %w", err)
+	group, err := s.GetByID(id)
+	if err != nil {
+		return fmt.Errorf("failed to mark disk group %d stale: %w", id, err)
 	}
 	if group.StaleSince != nil {
 		return nil // Already stale — don't reset the clock

@@ -123,6 +123,7 @@ func setupPosterOverlayTestFull(t *testing.T) (
 	// Pre-seed the poster cache with a test image so the service skips HTTP download
 	testPoster := createTestPosterJPEG(300, 450)
 	item = db.SunsetQueueItem{
+		ID:        1,
 		MediaName: "Firefly",
 		MediaType: "show",
 		TmdbID:    &tmdbID,
@@ -340,6 +341,7 @@ func TestPosterOverlay_LongTitle(t *testing.T) {
 	longName := "Serenity: The Complete Extended Director's Cut Ultimate Edition With Bonus Features and Commentary — A Joss Whedon Film"
 	testPoster := createTestPosterJPEG(300, 450)
 	item := db.SunsetQueueItem{
+		ID:        1,
 		MediaName: longName,
 		MediaType: "movie",
 		TmdbID:    &tmdbID,
@@ -479,6 +481,7 @@ func TestPosterOverlay_DownloadsPosterWhenNotCached(t *testing.T) {
 	}
 
 	item := db.SunsetQueueItem{
+		ID:        1,
 		MediaName: "Serenity",
 		MediaType: "movie",
 		TmdbID:    &tmdbID,

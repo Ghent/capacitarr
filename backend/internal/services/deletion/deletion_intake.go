@@ -164,9 +164,9 @@ func (s *DeletionService) QueueFromSunset(item *db.SunsetQueueItem) error {
 	}
 
 	// 2. Get integration config for AddImportExclusion
-	addImportExclusion := true // safe default
-	if config, cfgErr := s.clients.GetIntegrationConfig(item.IntegrationID); cfgErr == nil {
-		addImportExclusion = config.AddImportExclusion
+	config, err := s.clients.GetIntegrationConfig(item.IntegrationID)
+	if err != nil {
+		return fmt.Errorf("failed to get integration config for sunset item %d: %w", item.ID, err)
 	}
 
 	// 3. Parse stored score details into factors
@@ -200,7 +200,7 @@ func (s *DeletionService) QueueFromSunset(item *db.SunsetQueueItem) error {
 		CollectionGroup:    item.CollectionGroup,
 		EnqueuedMode:       db.ModeSunset,
 		SunsetQueueItemID:  item.ID,
-		AddImportExclusion: addImportExclusion,
+		AddImportExclusion: config.AddImportExclusion,
 	})
 }
 
@@ -319,9 +319,11 @@ func (s *DeletionService) QueueManual(items []approval.ManualDeleteRequest, appr
 
 		// 4. Get integration config
 		config, cfgErr := s.clients.GetIntegrationConfig(item.IntegrationID)
-		addImportExclusion := true
-		if cfgErr == nil {
-			addImportExclusion = config.AddImportExclusion
+		if cfgErr != nil {
+			slog.Error("Failed to get integration config for manual delete",
+				"component", "services", "media", item.MediaName, "error", cfgErr)
+			failed++
+			continue
 		}
 
 		// 5. Parse score details into factors
@@ -355,7 +357,7 @@ func (s *DeletionService) QueueManual(items []approval.ManualDeleteRequest, appr
 			DiskGroupID:        diskGroupID,
 			ForceDryRun:        forceDryRun,
 			EnqueuedMode:       resolvedMode,
-			AddImportExclusion: addImportExclusion,
+			AddImportExclusion: config.AddImportExclusion,
 		}); queueErr != nil {
 			if errors.Is(queueErr, ErrDeletionQueueFull) {
 				queueFullSkipped++

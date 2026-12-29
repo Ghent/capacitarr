@@ -31,7 +31,11 @@ func RegisterRuleRoutes(protected *echo.Group, reg *services.Registry) {
 		}
 		impact, err := reg.Rules.GetRuleImpact(uint(id))
 		if err != nil {
-			return apiError(c, http.StatusNotFound, err.Error())
+			if errors.Is(err, services.ErrRuleNotFound) {
+				return apiError(c, http.StatusNotFound, "Rule not found")
+			}
+			slog.Error("Failed to get rule impact", "component", "api", "id", id, "error", err)
+			return apiError(c, http.StatusInternalServerError, "Failed to get rule impact")
 		}
 		return c.JSON(http.StatusOK, impact)
 	})

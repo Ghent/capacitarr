@@ -133,8 +133,7 @@ func (s *PosterOverlayService) UpdateOverlay(item db.SunsetQueueItem, daysRemain
 		})
 	}
 
-	s.db.Model(&item).Update("poster_overlay_active", true)
-	return nil
+	return s.setOverlayActive(item, true)
 }
 
 // RestoreOriginal restores the original poster from the canonical cache for all
@@ -206,9 +205,20 @@ func (s *PosterOverlayService) RestoreOriginal(item db.SunsetQueueItem, deps Pos
 		})
 	}
 
-	// Clean up cache and mark inactive
+	// Mark inactive first: while the flag is set, the restore is tried again and
+	// needs the cached original.
+	if err := s.setOverlayActive(item, false); err != nil {
+		return err
+	}
 	_ = s.cache.Delete(cacheKey)
-	s.db.Model(&item).Update("poster_overlay_active", false)
+	return nil
+}
+
+// setOverlayActive records whether the media servers show an overlay for an item.
+func (s *PosterOverlayService) setOverlayActive(item db.SunsetQueueItem, active bool) error {
+	if err := s.db.Model(&item).Update("poster_overlay_active", active).Error; err != nil {
+		return fmt.Errorf("record poster overlay state: %w", err)
+	}
 	return nil
 }
 

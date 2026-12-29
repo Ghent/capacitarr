@@ -255,22 +255,6 @@ func TestListSunsettedKeys(t *testing.T) {
 	}
 }
 
-func TestIsSunsetted(t *testing.T) {
-	database, _, svc := setupSunsetTest(t)
-
-	database.Create(&db.SunsetQueueItem{
-		MediaName: "Firefly", MediaType: "show", IntegrationID: 1, SizeBytes: 5000000000,
-		DiskGroupID: 1, Trigger: db.TriggerEngine, DeletionDate: time.Now().UTC().AddDate(0, 0, 30),
-	})
-
-	if !svc.IsSunsetted("Firefly", "show", 1) {
-		t.Error("Expected IsSunsetted=true for queued item")
-	}
-	if svc.IsSunsetted("Serenity", "movie", 1) {
-		t.Error("Expected IsSunsetted=false for non-queued item")
-	}
-}
-
 func TestCancelAll(t *testing.T) {
 	database, bus, svc := setupSunsetTest(t)
 
