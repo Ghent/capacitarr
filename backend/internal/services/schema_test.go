@@ -12,7 +12,7 @@ import (
 // ─── Schema validation tests ────────────────────────────────────────────────
 // These tests exercise the SchemaService that runs at startup to verify
 // database integrity and schema correctness. They use the same in-memory
-// SQLite setup as other service tests (Goose migrations + fixups).
+// SQLite setup as other service tests (Goose migrations).
 
 // TestSchemaValidateAndRepair_ValidSchema verifies that a freshly migrated
 // database passes the full ValidateAndRepair cycle with no errors.

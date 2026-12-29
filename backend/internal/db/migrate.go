@@ -7,19 +7,21 @@ import (
 	"log/slog"
 
 	"github.com/pressly/goose/v3"
+
+	_ "capacitarr/internal/db/migrations" // register the Go migrations
 )
 
 //go:embed migrations/*.sql
 var embedMigrations embed.FS
 
-// RunMigrations applies all pending Goose migrations using the embedded SQL files.
+// RunMigrations applies all pending Goose migrations: the embedded SQL files and
+// the Go migrations registered by the migrations package.
 // For existing databases the baseline migration (00001) is a no-op because every
 // statement uses IF NOT EXISTS / INSERT OR IGNORE. For fresh installs it creates
 // the full schema.
 //
-// Post-migration schema fixups (column renames, additions) are handled by
-// SchemaService.ValidateAndRepair() in the services package, which runs
-// immediately after this function returns. See services/schema.go.
+// Migrations are the only place that changes the schema of existing tables. See
+// "Database changes" in docs/development.md.
 func RunMigrations(sqlDB *sql.DB) error {
 	goose.SetBaseFS(embedMigrations)
 

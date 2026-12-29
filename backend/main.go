@@ -259,8 +259,7 @@ func main() {
 
 	// ─── Schema Validation ────────────────────────────────────────────────
 	// Run after Goose migrations, before service registry construction.
-	// Performs integrity check, idempotent DDL fixups, AutoMigrate repair,
-	// and full schema validation. Hard stops on failure.
+	// Performs integrity check, AutoMigrate repair, and full schema validation. Hard stops on failure.
 	schemaSvc := services.NewSchemaService(database)
 	schemaReport, err := schemaSvc.ValidateAndRepair()
 	if err != nil {
@@ -269,9 +268,6 @@ func main() {
 			" or delete /config/capacitarr.db and restart to create a fresh database (all data will be lost).",
 			"component", "main")
 		os.Exit(1)
-	}
-	for _, fixup := range schemaReport.FixupsApplied {
-		slog.Info("Schema fixup applied", "component", "main", "fixup", fixup)
 	}
 	for _, repair := range schemaReport.RepairsApplied {
 		slog.Info("Schema repair applied", "component", "main", "repair", repair)

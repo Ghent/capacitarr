@@ -195,23 +195,38 @@ If you never chose a username and password, the account that the proxy created s
 
 Capacitarr stores all configuration, rules, audit history, and statistics in a single SQLite database file at `/config/capacitarr.db`. This is the only file you need to back up.
 
+### Automatic Backups
+
+Capacitarr saves copies of its database in `/config/backups/`:
+
+- `capacitarr-YYYYMMDD.db`: saved at startup and once a day. **Settings** controls how many are kept.
+- `pre-upgrade-schema-N.db`: saved before an upgrade changes the database. `N` is the database version from before the upgrade. The three newest are kept.
+
+If the copy cannot be saved, Capacitarr does not start the upgrade and leaves the database as it was. The log says why, usually a full disk or a folder it cannot write to.
+
+#### Going Back to the Previous Version
+
+Changes made after the upgrade are lost.
+
+1. Stop the container.
+2. In `/config`, move `capacitarr.db` somewhere else, along with `capacitarr.db-wal` and `capacitarr.db-shm` if they exist. Leaving those two behind can damage the restored database.
+3. Copy the newest `backups/pre-upgrade-schema-N.db` to `/config/capacitarr.db`.
+4. Set the image tag to the version you used before, and start the container.
+
 ### Backup Methods
 
-#### Simple File Copy
+#### Copy an Automatic Backup
 
-SQLite uses WAL (Write-Ahead Logging) mode, which allows safe file copies while the application is running:
+The files in `/config/backups/` are complete copies, so you can copy them while Capacitarr is running.
+
+#### Copy the Database
+
+Stop Capacitarr first. While it runs, recent changes can be in a separate `capacitarr.db-wal` file, so a copy of `capacitarr.db` alone may be out of date or damaged.
 
 ```bash
-# Copy the database file (safe while Capacitarr is running)
+docker compose stop capacitarr
 cp /path/to/config/capacitarr.db /path/to/backup/capacitarr-$(date +%Y%m%d).db
-```
-
-#### SQLite Backup Command
-
-For a guaranteed-consistent backup, use the SQLite backup command:
-
-```bash
-docker exec capacitarr sqlite3 /config/capacitarr.db ".backup /config/capacitarr-backup.db"
+docker compose start capacitarr
 ```
 
 ### What's Included

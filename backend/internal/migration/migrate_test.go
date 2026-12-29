@@ -103,7 +103,7 @@ func createV1Database(t *testing.T, dir string) string {
 }
 
 // openDestDB creates a v2 destination database with full schema (goose
-// migrations + fixups) and seeds the default preference row and scoring
+// migrations) and seeds the default preference row and scoring
 // factor weights. This mirrors what db.Init does in production.
 func openDestDB(t *testing.T) *gorm.DB {
 	t.Helper()
@@ -124,11 +124,6 @@ func openDestDB(t *testing.T) *gorm.DB {
 	// Run Goose migrations to create v2 schema
 	if err := db.RunMigrations(sqlDB); err != nil {
 		t.Fatalf("Failed to run v2 migrations: %v", err)
-	}
-
-	// Apply post-migration fixups (column renames)
-	if err := db.AutoMigrateAll(database); err != nil {
-		t.Fatalf("Failed to apply post-migration fixups: %v", err)
 	}
 
 	// Seed default preferences (mirrors db.Init FirstOrCreate)

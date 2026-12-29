@@ -32,6 +32,14 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - An item belongs to one disk group: the most specific mount that holds its path, matched by whole directory names. Use `db.BestMount`, never a string prefix.
 - Approval and sunset stay in separate tables. Do not add a fifth mode pill.
 
+## Database changes
+
+- Only the numbered migrations in `backend/internal/db/migrations/` change the schema of existing tables. Do not add schema changes to startup code.
+- Do not edit a migration that has been released, except for its comments. Databases that already ran it would not get the change. Add a new migration instead.
+- Write migrations in SQL. Use Go only for logic SQL cannot express, such as renaming a column only if it exists. See `00025_rename_execution_mode.go`.
+- Default preferences are declared on the `PreferenceSet` model. A migration that adds a preference must use the same default. The seed code must not repeat them.
+- Tests create their database with `db.RunMigrations`, so they get the same schema as a real install.
+
 ## Scale and failure visibility
 
 - SQLite uses one connection (`SetMaxOpenConns(1)`). Do not raise this; it avoids `database is locked`.
