@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 )
@@ -994,5 +995,74 @@ func TestSonarrClient_GetMediaItems_BulkEpisodeFileFallback(t *testing.T) {
 		if int(item.AddedAt.Month()) != expect[0] || item.AddedAt.Day() != expect[1] {
 			t.Errorf("Expected AddedAt %d/%d from episodefile for %q, got %v", expect[0], expect[1], item.Title, item.AddedAt)
 		}
+	}
+}
+
+func TestSonarrClient_DeleteMediaItem_Season(t *testing.T) {
+	// Like the real API, this server returns every file in the series
+	// regardless of any seasonNumber query parameter.
+	const seriesFiles = `[
+		{"id":100,"seriesId":12,"seasonNumber":0},
+		{"id":101,"seriesId":12,"seasonNumber":1},
+		{"id":102,"seriesId":12,"seasonNumber":1},
+		{"id":201,"seriesId":12,"seasonNumber":2},
+		{"id":1001,"seriesId":12,"seasonNumber":10}
+	]`
+
+	tests := []struct {
+		name       string
+		externalID string
+		wantIDs    []int // nil means no delete request may be sent
+		wantErr    bool
+	}{
+		{name: "deletes only the requested season", externalID: "12-s1", wantIDs: []int{101, 102}},
+		{name: "matches double-digit seasons exactly", externalID: "12-s10", wantIDs: []int{1001}},
+		{name: "season without files deletes nothing", externalID: "12-s3"},
+		{name: "non-numeric season is rejected", externalID: "12-sx", wantErr: true},
+		{name: "missing season is rejected", externalID: "12", wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var deleted [][]int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/api/v3/episodefile" && r.URL.Query().Get("seriesId") == "12":
+					_, _ = w.Write([]byte(seriesFiles))
+				case r.Method == http.MethodDelete && r.URL.Path == "/api/v3/episodefile/bulk":
+					var payload struct {
+						EpisodeFileIDs []int `json:"episodeFileIds"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+						t.Errorf("Failed to decode delete payload: %v", err)
+					}
+					deleted = append(deleted, payload.EpisodeFileIDs)
+				default:
+					t.Errorf("Unexpected request: %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+
+			client := NewSonarrClient(srv.URL, testTautulliAPIKey)
+			err := client.DeleteMediaItem(MediaItem{
+				ExternalID: tc.externalID,
+				Type:       MediaTypeSeason,
+				Title:      "Firefly - Season 1",
+			}, DeleteOptions{})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("DeleteMediaItem error = %v, wantErr %v", err, tc.wantErr)
+			}
+
+			if tc.wantIDs == nil {
+				if len(deleted) != 0 {
+					t.Fatalf("Expected no delete request, got %v", deleted)
+				}
+				return
+			}
+			if len(deleted) != 1 || !slices.Equal(deleted[0], tc.wantIDs) {
+				t.Errorf("Deleted file IDs = %v, want one request with %v", deleted, tc.wantIDs)
+			}
+		})
 	}
 }

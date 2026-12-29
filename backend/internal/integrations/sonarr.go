@@ -334,25 +334,29 @@ func (s *SonarrClient) DeleteMediaItem(item MediaItem, opts DeleteOptions) error
 		}
 
 		seriesIDStr := parts[0]
-		seasonNumStr := parts[1]
-
-		// To delete a season, we fetch all episode files for the season...
-		filesBody, err := s.doRequest(fmt.Sprintf("/api/v3/episodefile?seriesId=%s&seasonNumber=%s", seriesIDStr, seasonNumStr))
+		seasonNumber, err := strconv.Atoi(parts[1])
 		if err != nil {
-			return fmt.Errorf("failed to fetch episode files for season: %w", err)
+			return fmt.Errorf("invalid season external ID format: %s", item.ExternalID)
 		}
 
-		var files []struct {
-			ID int `json:"id"`
+		// Sonarr can only list files for a whole series: it has no seasonNumber
+		// filter and silently ignores one. Select the season's files here, or
+		// the bulk delete below would remove every season.
+		filesBody, err := s.doRequest(fmt.Sprintf("/api/v3/episodefile?seriesId=%s", seriesIDStr))
+		if err != nil {
+			return fmt.Errorf("failed to fetch episode files for series: %w", err)
 		}
-		if err := json.Unmarshal(filesBody, &files); err != nil {
+
+		files, err := sonarrParseEpisodeFiles(filesBody)
+		if err != nil {
 			return fmt.Errorf("failed to parse episode files: %w", err)
 		}
 
-		// ...and delete them in bulk
-		fileIDs := make([]int, len(files))
-		for i, f := range files {
-			fileIDs[i] = f.ID
+		fileIDs := make([]int, 0, len(files))
+		for _, f := range files {
+			if f.SeasonNumber == seasonNumber {
+				fileIDs = append(fileIDs, f.ID)
+			}
 		}
 
 		if len(fileIDs) == 0 {
