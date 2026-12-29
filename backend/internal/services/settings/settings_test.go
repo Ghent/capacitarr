@@ -100,7 +100,7 @@ type mockDeletionQueueClearer struct {
 	clearReturn int
 }
 
-func (m *mockDeletionQueueClearer) ClearQueue() int {
+func (m *mockDeletionQueueClearer) ReleaseQueue() int {
 	m.clearCalled++
 	return m.clearReturn
 }
@@ -123,7 +123,7 @@ func TestSettingsService_UpdatePreferences_ModeChange_NoQueueClear(t *testing.T)
 	}
 
 	if clearer.clearCalled != 0 {
-		t.Errorf("expected ClearQueue NOT to be called on DefaultDiskGroupMode change, got %d", clearer.clearCalled)
+		t.Errorf("expected ReleaseQueue NOT to be called on DefaultDiskGroupMode change, got %d", clearer.clearCalled)
 	}
 }
 
@@ -150,7 +150,7 @@ func TestSettingsService_UpdatePreferences_DeletionsDisabled_ClearsQueue(t *test
 	}
 
 	if clearer.clearCalled != 1 {
-		t.Errorf("expected ClearQueue to be called 1 time on DeletionsEnabled toggle, got %d", clearer.clearCalled)
+		t.Errorf("expected ReleaseQueue to be called 1 time on DeletionsEnabled toggle, got %d", clearer.clearCalled)
 	}
 }
 
@@ -171,7 +171,7 @@ func TestSettingsService_UpdatePreferences_NoModeChange_NoQueueClear(t *testing.
 	}
 
 	if clearer.clearCalled != 0 {
-		t.Errorf("expected ClearQueue NOT to be called when mode unchanged, got %d calls", clearer.clearCalled)
+		t.Errorf("expected ReleaseQueue NOT to be called when mode unchanged, got %d calls", clearer.clearCalled)
 	}
 }
 
@@ -193,7 +193,7 @@ func TestSettingsService_UpdatePreferences_DeletionsEnabled_NoQueueClear(t *test
 
 	// Enabling deletions should NOT clear the queue (only disabling does)
 	if clearer.clearCalled != 0 {
-		t.Errorf("expected ClearQueue NOT to be called when enabling deletions, got %d calls", clearer.clearCalled)
+		t.Errorf("expected ReleaseQueue NOT to be called when enabling deletions, got %d calls", clearer.clearCalled)
 	}
 }
 

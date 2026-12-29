@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"runtime/debug"
+	"slices"
 	"sort"
 
 	"capacitarr/internal/db"
@@ -57,10 +59,10 @@ func (s *DeletionService) worker() {
 	}
 }
 
-// releaseQueue drops queued jobs without processing them. Sunset items are
-// unclaimed because the sunset scan skips claimed rows, so they would never be
-// retried after a restart. Approvals are reset by RecoverOrphans at startup, and
-// engine jobs are re-evaluated on the next run.
+// releaseQueue drops queued jobs without processing them. Sunset holds are
+// released for retry, or removed if the user cancelled the job. Approvals are
+// reset by RecoverOrphans at startup, and engine jobs are re-evaluated on the
+// next run.
 func (s *DeletionService) releaseQueue() {
 	s.graceTimerMu.Lock()
 	if s.graceTimer != nil {
@@ -76,18 +78,7 @@ func (s *DeletionService) releaseQueue() {
 	s.queuedMu.Unlock()
 
 	for _, job := range jobs {
-		if job.SunsetQueueItemID == 0 {
-			continue
-		}
-		// The skip-list is only in memory, so an unclaimed item that the user
-		// cancelled would be queued again after the restart.
-		if s.isJobCancelled(job) {
-			continue
-		}
-		if err := s.sunsetCleaner.UnclaimExpired(job.SunsetQueueItemID); err != nil {
-			slog.Error("Failed to unclaim sunset item during shutdown",
-				"component", "services", "sunsetItemID", job.SunsetQueueItemID, "error", err)
-		}
+		s.settleHold(job)
 	}
 
 	if len(jobs) > 0 {
@@ -224,34 +215,7 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 
 	// Check cancellation skip-list before doing any work.
 	if s.isJobCancelled(job) {
-		s.cancelled.Delete(job.key())
-
-		s.processed.Add(1)
-		s.batchSucceeded.Add(1)
-
-		logEntry := db.AuditLogEntry{
-			MediaName:       job.Item.Title,
-			MediaType:       string(job.Item.Type),
-			ScoreDetails:    string(factorsJSON),
-			Action:          db.ActionCancelled,
-			SizeBytes:       job.Item.SizeBytes,
-			Score:           job.Score,
-			Trigger:         job.Trigger,
-			DiskGroupID:     job.DiskGroupID,
-			CollectionGroup: job.CollectionGroup,
-		}
-		if err := s.auditLog.Create(logEntry); err != nil {
-			slog.Error("Failed to create audit log entry", "component", "services", "error", err)
-		}
-
-		s.bus.Publish(events.DeletionCancelledEvent{
-			MediaName: job.Item.Title,
-			MediaType: string(job.Item.Type),
-			SizeBytes: job.Item.SizeBytes,
-		})
-		s.publishProgress()
-
-		slog.Info("Deletion cancelled by user", "component", "services", "media", job.Item.Title)
+		s.finishCancelled(job, factorsJSON, "cancelled by user or queue cleared")
 		return
 	}
 
@@ -265,36 +229,35 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 	if job.EnqueuedMode != "" {
 		currentMode := s.resolveCurrentMode(job.DiskGroupID)
 		if currentMode != "" && currentMode != job.EnqueuedMode {
-			s.processed.Add(1)
-			s.batchSucceeded.Add(1)
+			// Leaving sunset mode cancels the group's holds.
+			s.cancelled.Store(job.key(), cancelDismiss)
+			s.finishCancelled(job, factorsJSON, "execution mode changed since enqueue")
+			return
+		}
+	}
 
-			logEntry := db.AuditLogEntry{
-				MediaName:       job.Item.Title,
-				MediaType:       string(job.Item.Type),
-				ScoreDetails:    string(factorsJSON),
-				Action:          db.ActionCancelled,
-				SizeBytes:       job.Item.SizeBytes,
-				Score:           job.Score,
-				Trigger:         job.Trigger,
-				DiskGroupID:     job.DiskGroupID,
-				CollectionGroup: job.CollectionGroup,
-			}
-			if err := s.auditLog.Create(logEntry); err != nil {
-				slog.Error("Failed to create audit log entry", "component", "services", "error", err)
-			}
-
-			s.bus.Publish(events.DeletionCancelledEvent{
-				MediaName: job.Item.Title,
-				MediaType: string(job.Item.Type),
-				SizeBytes: job.Item.SizeBytes,
+	// The sunset queue is the authority on its holds. Cancelling one there can
+	// race with the handoff, so check again right before deleting.
+	if job.SunsetQueueItemID != 0 {
+		claimed, err := s.sunsetCleaner.IsClaimed(job.SunsetQueueItemID)
+		if err != nil {
+			slog.Error("Failed to check sunset hold — not deleting",
+				"component", "services", "media", job.Item.Title,
+				"sunsetItemID", job.SunsetQueueItemID, "error", err)
+			s.failed.Add(1)
+			s.batchFailed.Add(1)
+			s.settleHold(job)
+			s.bus.Publish(events.DeletionFailedEvent{
+				MediaName:     job.Item.Title,
+				MediaType:     string(job.Item.Type),
+				IntegrationID: job.Item.IntegrationID,
+				Error:         fmt.Sprintf("check sunset hold: %v", err),
 			})
 			s.publishProgress()
-
-			slog.Info("Deletion cancelled — execution mode changed since enqueue",
-				"component", "services",
-				"media", job.Item.Title,
-				"enqueuedMode", job.EnqueuedMode,
-				"currentMode", currentMode)
+			return
+		}
+		if !claimed {
+			s.finishCancelled(job, factorsJSON, "sunset hold was removed")
 			return
 		}
 	}
@@ -313,6 +276,38 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 	s.executeDeletion(job, factorsJSON)
 }
 
+// finishCancelled records a job that ends without deleting anything.
+func (s *DeletionService) finishCancelled(job deleteJob, factorsJSON []byte, reason string) {
+	s.processed.Add(1)
+	s.batchSucceeded.Add(1)
+	s.settleHold(job)
+
+	logEntry := db.AuditLogEntry{
+		MediaName:       job.Item.Title,
+		MediaType:       string(job.Item.Type),
+		ScoreDetails:    string(factorsJSON),
+		Action:          db.ActionCancelled,
+		SizeBytes:       job.Item.SizeBytes,
+		Score:           job.Score,
+		Trigger:         job.Trigger,
+		DiskGroupID:     job.DiskGroupID,
+		CollectionGroup: job.CollectionGroup,
+	}
+	if err := s.auditLog.Create(logEntry); err != nil {
+		slog.Error("Failed to create audit log entry", "component", "services", "error", err)
+	}
+
+	s.bus.Publish(events.DeletionCancelledEvent{
+		MediaName: job.Item.Title,
+		MediaType: string(job.Item.Type),
+		SizeBytes: job.Item.SizeBytes,
+	})
+	s.publishProgress()
+
+	slog.Info("Deletion cancelled", "component", "services",
+		"media", job.Item.Title, "reason", reason)
+}
+
 // drainRecovering runs drainAll and keeps the worker alive if it panics outside
 // processJob, which recovers its own panics. Each panic consumes a job, so
 // retrying the rest of the queue terminates.
@@ -324,8 +319,12 @@ func (s *DeletionService) drainRecovering() {
 			// The abandoned job would otherwise block the same item from being
 			// queued again. Only this goroutine puts jobs in flight.
 			s.queuedMu.Lock()
-			clear(s.inFlight)
+			abandoned := slices.Collect(maps.Values(s.inFlight))
 			s.queuedMu.Unlock()
+			for _, job := range abandoned {
+				s.settleHold(job)
+				s.clearInFlight(job)
+			}
 			s.poke()
 		}
 	}()
@@ -347,6 +346,7 @@ func (s *DeletionService) recoverJob(job deleteJob, countedBefore int64) {
 	}
 	s.failed.Add(1)
 	s.batchFailed.Add(1)
+	s.settleHold(job)
 	s.bus.Publish(events.DeletionFailedEvent{
 		MediaName:     job.Item.Title,
 		MediaType:     string(job.Item.Type),

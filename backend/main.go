@@ -393,6 +393,15 @@ func main() {
 		slog.Info("Recovered orphaned approvals on startup", "component", "main", "count", count)
 	}
 
+	// Release sunset holds that were queued for deletion when the app stopped
+	if prefs, err := reg.Settings.GetPreferences(); err != nil {
+		slog.Error("Failed to load preferences for sunset recovery", "component", "main", "error", err)
+	} else if count, err := reg.Sunset.RecoverClaims(prefs.SunsetDays); err != nil {
+		slog.Error("Failed to release claimed sunset items", "component", "main", "released", count, "error", err)
+	} else if count > 0 {
+		slog.Info("Released claimed sunset items on startup", "component", "main", "count", count)
+	}
+
 	// Initialize background jobs
 	pollerInstance := poller.New(reg)
 	pollerInstance.Start()

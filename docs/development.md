@@ -25,6 +25,9 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - Reaping a disk group dismisses all of its approval holds.
 - A mode change runs exit compensation, then the next engine run admits under the new preset. Exit never converts holds into live deletes.
 - Leaving sunset cancels that group's sunset holds and restores labels and posters. Leaving approval dismisses engine-queued pending/rejected items and keeps `user_initiated` holds and snoozes.
+- A sunset hold handed to the deletion queue is claimed (`expired_at` is set), and scans skip claimed holds. Every way a job can end must settle the claim: remove the hold if the media was deleted or the user cancelled, release it otherwise. `SunsetService.RecoverClaims` covers crashes.
+- The sunset queue decides whether a hold may be deleted. The deletion worker checks that the hold is still claimed right before it deletes.
+- Turning deletions off must not consume sunset holds. It releases them, unlike clearing the deletion queue.
 - Sunset keeps existing holds when usage falls below the sunset threshold. Escalation happens only at the critical threshold.
 - An item belongs to one disk group: the most specific mount that holds its path, matched by whole directory names. Use `db.BestMount`, never a string prefix.
 - Approval and sunset stay in separate tables. Do not add a fifth mode pill.

@@ -2,6 +2,7 @@ package db
 
 import (
 	"testing"
+	"time"
 
 	"github.com/pressly/goose/v3"
 )
@@ -103,5 +104,72 @@ func TestMigration_BackfillsSnoozeExternalID(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Items stuck by a failed or cancelled deletion get a full countdown again,
+// because the owner may have chosen to keep them. Other items are not touched.
+func TestMigration_ReleasesStuckSunsetItems(t *testing.T) {
+	gormDB := openTestDB(t)
+	sqlDB, err := gormDB.DB()
+	if err != nil {
+		t.Fatalf("Failed to get sql.DB: %v", err)
+	}
+	goose.SetBaseFS(embedMigrations)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatalf("set dialect: %v", err)
+	}
+	if err := goose.UpTo(sqlDB, "migrations", 23); err != nil {
+		t.Fatalf("migrate to 23: %v", err)
+	}
+	past := time.Now().UTC().AddDate(0, 0, -3)
+	for _, row := range []any{
+		&IntegrationConfig{ID: 1, Type: "radarr", Name: "Test", URL: "http://localhost", APIKey: "key"},
+		&DiskGroup{ID: 1, MountPath: "/mnt/media"},
+		&SunsetQueueItem{MediaName: "Serenity", MediaType: "movie", IntegrationID: 1, ExternalID: "1", DiskGroupID: 1,
+			DeletionDate: past, ExpiredAt: &past, Status: SunsetStatusExpired},
+		&SunsetQueueItem{MediaName: "Firefly", MediaType: "show", IntegrationID: 1, ExternalID: "2", DiskGroupID: 1,
+			DeletionDate: past, Status: SunsetStatusPending},
+	} {
+		if err := gormDB.Save(row).Error; err != nil {
+			t.Fatalf("seed %T: %v", row, err)
+		}
+	}
+	if err := gormDB.Exec("INSERT OR REPLACE INTO preference_sets (id, sunset_days) VALUES (1, 14)").Error; err != nil {
+		t.Fatalf("seed preferences: %v", err)
+	}
+
+	if err := RunMigrations(sqlDB); err != nil {
+		t.Fatalf("migrate up: %v", err)
+	}
+
+	var rows []SunsetQueueItem
+	if err := gormDB.Order("external_id").Find(&rows).Error; err != nil || len(rows) != 2 {
+		t.Fatalf("got %d rows, err %v", len(rows), err)
+	}
+	if rows[0].ExpiredAt != nil || rows[0].Status != SunsetStatusPending {
+		t.Errorf("stuck item still claimed: %+v", rows[0])
+	}
+	want := time.Now().UTC().AddDate(0, 0, 14)
+	if diff := rows[0].DeletionDate.Sub(want).Abs(); diff > time.Minute {
+		t.Errorf("deletion date = %v, want about %v", rows[0].DeletionDate, want)
+	}
+	if !rows[1].DeletionDate.Equal(past) {
+		t.Errorf("untouched item moved to %v", rows[1].DeletionDate)
+	}
+	// The sunset scan compares dates in SQL, so the stored format must match.
+	var due []SunsetQueueItem
+	gormDB.Where("deletion_date <= ?", time.Now().UTC().AddDate(0, 0, 13)).Find(&due)
+	if len(due) != 1 || due[0].MediaName != "Firefly" {
+		t.Errorf("due before the countdown ends: %v, want only Firefly", due)
+	}
+	gormDB.Where("deletion_date <= ?", time.Now().UTC().AddDate(0, 0, 15)).Find(&due)
+	if len(due) != 2 {
+		t.Errorf("%d items due after the countdown, want 2", len(due))
+	}
+	var formats []string
+	gormDB.Raw("SELECT DISTINCT substr(CAST(deletion_date AS TEXT), 11, 1) FROM sunset_queue").Scan(&formats)
+	if len(formats) != 1 {
+		t.Errorf("deletion dates are stored in different formats: %q", formats)
 	}
 }

@@ -14,10 +14,10 @@ import (
 	"capacitarr/internal/logger"
 )
 
-// DeletionQueueClearer allows SettingsService to clear the deletion queue
-// when execution mode changes, without importing DeletionService directly.
+// DeletionQueueClearer allows SettingsService to empty the deletion queue when
+// deletions are turned off, without importing DeletionService directly.
 type DeletionQueueClearer interface {
-	ClearQueue() int
+	ReleaseQueue() int
 }
 
 // SunsetLabelMigrator allows SettingsService to trigger sunset label migration
@@ -141,7 +141,7 @@ func (s *SettingsService) UpdatePreferences(payload db.PreferenceSet) (db.Prefer
 	// clear the queue when the user disables deletions.
 	if oldPrefs.DeletionsEnabled && !payload.DeletionsEnabled {
 		if s.deletionClearer != nil {
-			cleared := s.deletionClearer.ClearQueue()
+			cleared := s.deletionClearer.ReleaseQueue()
 			if cleared > 0 {
 				slog.Info("Cleared deletion queue on deletions disabled",
 					"component", "services", "cleared", cleared)
@@ -188,7 +188,7 @@ func (s *SettingsService) PatchEnginePreferences(patch EnginePreferencePatch) (d
 	// Detect deletions disabled → clear queue
 	if patch.DeletionsEnabled != nil && oldPrefs.DeletionsEnabled && !*patch.DeletionsEnabled {
 		if s.deletionClearer != nil {
-			cleared := s.deletionClearer.ClearQueue()
+			cleared := s.deletionClearer.ReleaseQueue()
 			if cleared > 0 {
 				slog.Info("Cleared deletion queue on deletions disabled",
 					"component", "services", "cleared", cleared)
