@@ -140,8 +140,9 @@ All services accept `*gorm.DB` and `*events.EventBus` in their constructor and a
 | **Sunset** | SunsetService | Sunset queue CRUD, expiry processing, escalation, label management |
 | | PosterOverlayService | Poster overlay lifecycle (apply, restore, update all) |
 | **External** | IntegrationService | CRUD, test connections, sync data |
-| | RecoveryService | Integration recovery with exponential backoff |
+| | IntegrationHealthService | Connection checks, health state, retry backoff, failure and recovery alerts |
 | | AuthService | Single owner account, stored sessions, API keys |
+| | OIDCService | Owner sign-in through an OpenID Connect provider |
 | | NotificationChannelService | CRUD for notification channels |
 | | NotificationDispatchService | Two-gate flush, digest, and alerts |
 | | VersionService | Update check via GitHub releases |
@@ -167,6 +168,7 @@ type Registry struct {
     Settings             *SettingsService
     Integration          *IntegrationService
     Auth                 *AuthService
+    OIDC                 *OIDCService
     NotificationChannel  *NotificationChannelService
     NotificationDispatch *NotificationDispatchService
     Data                 *DataService
@@ -178,7 +180,7 @@ type Registry struct {
     Sunset               *SunsetService
     PosterOverlay        *PosterOverlayService
     Mapping              *MappingService
-    Recovery             *RecoveryService
+    Health               *IntegrationHealthService
     DatabaseBackup       *DatabaseBackupService
 }
 ```
