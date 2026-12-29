@@ -1,6 +1,7 @@
 package approval
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -743,7 +744,7 @@ func TestApprovalService_ClearQueue(t *testing.T) {
 
 	intID := seedIntegration(t, database)
 
-	// Create 3 items: 1 pending, 1 rejected, 1 approved
+	// Create 4 items: 1 pending, 1 snoozed, 1 with an expired snooze, 1 approved
 	pending := db.ApprovalQueueItem{
 		MediaName: "Firefly", MediaType: "show",
 		SizeBytes: 5000, IntegrationID: intID, ExternalID: "1",
@@ -754,13 +755,23 @@ func TestApprovalService_ClearQueue(t *testing.T) {
 	}
 
 	snoozedUntil := time.Now().UTC().Add(24 * time.Hour)
-	rejected := db.ApprovalQueueItem{
+	snoozed := db.ApprovalQueueItem{
 		MediaName: "Serenity", MediaType: "movie",
 		SizeBytes: 3000, IntegrationID: intID, ExternalID: "2",
 		Status: db.StatusRejected, SnoozedUntil: &snoozedUntil,
 	}
-	if err := database.Create(&rejected).Error; err != nil {
-		t.Fatalf("Failed to create rejected item: %v", err)
+	if err := database.Create(&snoozed).Error; err != nil {
+		t.Fatalf("Failed to create snoozed item: %v", err)
+	}
+
+	expiredAt := time.Now().UTC().Add(-time.Hour)
+	expired := db.ApprovalQueueItem{
+		MediaName: "Serenity", MediaType: "movie",
+		SizeBytes: 3000, IntegrationID: intID, ExternalID: "4",
+		Status: db.StatusRejected, SnoozedUntil: &expiredAt,
+	}
+	if err := database.Create(&expired).Error; err != nil {
+		t.Fatalf("Failed to create expired item: %v", err)
 	}
 
 	approved := db.ApprovalQueueItem{
@@ -783,17 +794,11 @@ func TestApprovalService_ClearQueue(t *testing.T) {
 		t.Errorf("expected 2 items cleared, got %d", count)
 	}
 
-	// Verify only the approved item remains
-	var remaining []db.ApprovalQueueItem
-	database.Find(&remaining)
-	if len(remaining) != 1 {
-		t.Fatalf("expected 1 remaining item, got %d", len(remaining))
-	}
-	if remaining[0].Status != db.StatusApproved {
-		t.Errorf("expected remaining item to be approved, got %q", remaining[0].Status)
-	}
-	if remaining[0].MediaName != "Firefly - Season 1" {
-		t.Errorf("expected remaining item to be 'Firefly - Season 1', got %q", remaining[0].MediaName)
+	// The active snooze and the approved item remain
+	var remaining []string
+	database.Model(&db.ApprovalQueueItem{}).Order("external_id").Pluck("external_id", &remaining)
+	if !slices.Equal(remaining, []string{"2", "3"}) {
+		t.Errorf("remaining external IDs = %v, want the snoozed 2 and the approved 3", remaining)
 	}
 
 	// Verify event published
@@ -837,6 +842,35 @@ func TestApprovalService_ClearQueue_PreservesApproved(t *testing.T) {
 	database.Model(&db.ApprovalQueueItem{}).Count(&remaining)
 	if remaining != 1 {
 		t.Errorf("expected 1 item remaining, got %d", remaining)
+	}
+}
+
+// Clear All is the user's own request, so unlike automatic clearing it also
+// removes active snoozes.
+func TestApprovalService_ClearAll_RemovesSnoozes(t *testing.T) {
+	database := setupTestDB(t)
+	svc := NewApprovalService(database, newTestBus(t))
+	intID := seedIntegration(t, database)
+	snoozedUntil := time.Now().UTC().Add(24 * time.Hour)
+	for _, item := range []db.ApprovalQueueItem{
+		{ExternalID: "pending", Status: db.StatusPending},
+		{ExternalID: "snoozed", Status: db.StatusRejected, SnoozedUntil: &snoozedUntil},
+		{ExternalID: "approved", Status: db.StatusApproved},
+		{ExternalID: "user", Status: db.StatusPending, UserInitiated: true},
+	} {
+		item.MediaName, item.MediaType, item.IntegrationID = "Serenity", "movie", intID
+		if err := database.Create(&item).Error; err != nil {
+			t.Fatalf("create item: %v", err)
+		}
+	}
+
+	if cleared, err := svc.ClearAll(); err != nil || cleared != 2 {
+		t.Fatalf("ClearAll = %d, %v, want 2 cleared", cleared, err)
+	}
+	var remaining []string
+	database.Model(&db.ApprovalQueueItem{}).Order("external_id").Pluck("external_id", &remaining)
+	if !slices.Equal(remaining, []string{"approved", "user"}) {
+		t.Errorf("remaining = %v, want approved and user", remaining)
 	}
 }
 
@@ -927,7 +961,8 @@ func TestApprovalService_ClearQueueForDiskGroup(t *testing.T) {
 		t.Fatalf("Failed to create disk group 2: %v", err)
 	}
 
-	// Seed items: 2 pending in group 1, 1 pending in group 2, 1 approved in group 1
+	// Seed items: 2 pending in group 1, 1 pending in group 2, 1 approved and 1 snoozed in group 1
+	snoozedUntil := time.Now().UTC().Add(24 * time.Hour)
 	dg1ID := dg1.ID
 	dg2ID := dg2.ID
 	items := []db.ApprovalQueueItem{
@@ -935,6 +970,7 @@ func TestApprovalService_ClearQueueForDiskGroup(t *testing.T) {
 		{MediaName: "Serenity", MediaType: "movie", SizeBytes: 3000, IntegrationID: intID, ExternalID: "2", Status: db.StatusPending, DiskGroupID: &dg1ID},
 		{MediaName: "Firefly - Season 1", MediaType: "season", SizeBytes: 8000, IntegrationID: intID, ExternalID: "3", Status: db.StatusPending, DiskGroupID: &dg2ID},
 		{MediaName: "Firefly - Season 2", MediaType: "season", SizeBytes: 4000, IntegrationID: intID, ExternalID: "4", Status: db.StatusApproved, DiskGroupID: &dg1ID},
+		{MediaName: "Serenity", MediaType: "movie", SizeBytes: 4000, IntegrationID: intID, ExternalID: "5", Status: db.StatusRejected, SnoozedUntil: &snoozedUntil, DiskGroupID: &dg1ID},
 	}
 	for i := range items {
 		if err := database.Create(&items[i]).Error; err != nil {
@@ -954,11 +990,14 @@ func TestApprovalService_ClearQueueForDiskGroup(t *testing.T) {
 		t.Errorf("expected 2 items cleared from group 1, got %d", count)
 	}
 
-	// Verify group 2 item and group 1 approved item remain
+	// Verify the group 2 item and group 1's approved and snoozed items remain
 	var remaining []db.ApprovalQueueItem
 	database.Order("external_id ASC").Find(&remaining)
-	if len(remaining) != 2 {
-		t.Fatalf("expected 2 remaining items, got %d", len(remaining))
+	if len(remaining) != 3 {
+		t.Fatalf("expected 3 remaining items, got %d", len(remaining))
+	}
+	if remaining[2].ExternalID != "5" || remaining[2].SnoozedUntil == nil {
+		t.Errorf("expected the active snooze (ext ID 5) to be kept, got %+v", remaining[2])
 	}
 	// Group 2 pending item should be untouched
 	if remaining[0].ExternalID != "3" || remaining[0].Status != db.StatusPending {

@@ -141,8 +141,8 @@ func TestApprovalDedup_SingleEntry(t *testing.T) {
 }
 
 // TestBelowThreshold_ClearsQueue verifies that when ALL disk groups are below
-// threshold, the orchestration-level ClearQueue removes pending and rejected
-// approval queue items but preserves approved items (mid-deletion).
+// threshold, the orchestration-level ClearQueue removes pending
+// approval queue items but preserves active snoozes and approved items.
 // ClearQueue is called at the orchestration level (poll loop), NOT inside
 // evaluateDiskGroup, to avoid cross-contamination when multiple disk groups
 // have different threshold states.
@@ -188,21 +188,21 @@ func TestBelowThreshold_ClearsQueue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ClearQueue failed: %v", err)
 	}
-	if cleared != 2 {
-		t.Errorf("expected 2 items cleared (pending + rejected), got %d", cleared)
+	if cleared != 1 {
+		t.Errorf("expected 1 item cleared (pending), got %d", cleared)
 	}
 
-	// Verify: pending and rejected items are deleted, approved preserved
+	// Verify: the pending item is deleted, the active snooze and approved item stay
 	var remaining []db.ApprovalQueueItem
-	database.Find(&remaining)
-	if len(remaining) != 1 {
-		t.Fatalf("expected 1 remaining item (approved only), got %d", len(remaining))
+	database.Order("external_id").Find(&remaining)
+	if len(remaining) != 2 {
+		t.Fatalf("expected 2 remaining items (snoozed and approved), got %d", len(remaining))
 	}
-	if remaining[0].Status != db.StatusApproved {
-		t.Errorf("expected remaining item to be approved, got %q", remaining[0].Status)
+	if remaining[0].Status != db.StatusRejected || remaining[0].MediaName != "Serenity" {
+		t.Errorf("expected the snoozed Serenity to remain, got %q %q", remaining[0].Status, remaining[0].MediaName)
 	}
-	if remaining[0].MediaName != "Firefly - Season 1" {
-		t.Errorf("expected remaining item to be 'Firefly - Season 1', got %q", remaining[0].MediaName)
+	if remaining[1].Status != db.StatusApproved || remaining[1].MediaName != "Firefly - Season 1" {
+		t.Errorf("expected the approved Firefly - Season 1 to remain, got %q %q", remaining[1].Status, remaining[1].MediaName)
 	}
 }
 

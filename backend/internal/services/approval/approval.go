@@ -423,16 +423,22 @@ func (s *ApprovalService) CleanExpiredSnoozes() (int, error) {
 	return count, nil
 }
 
-// ClearQueue removes all pending and rejected items from the approval queue.
-// Approved items (mid-deletion) and user-initiated items are preserved. This is
-// called when disk usage drops below threshold to ensure the queue only contains
-// current, actionable candidates.
+// dismissable selects the rows that clearing and mode exit may delete:
+// engine-queued pending and rejected items. Approved items (mid-deletion),
+// user-initiated items, and active snoozes are kept.
+func dismissable(tx *gorm.DB) *gorm.DB {
+	return tx.Where(
+		"user_initiated = ? AND status IN ? AND (snoozed_until IS NULL OR snoozed_until <= ?)",
+		false, []string{db.StatusPending, db.StatusRejected}, time.Now().UTC(),
+	)
+}
+
+// ClearQueue removes engine-queued pending and rejected items from the approval
+// queue. Approved items (mid-deletion), user-initiated items, and active snoozes
+// are preserved. This is called when disk usage drops below threshold to ensure
+// the queue only contains current, actionable candidates.
 func (s *ApprovalService) ClearQueue() (int, error) {
-	result := s.db.Where(
-		"status IN ? AND user_initiated = ?",
-		[]string{string(db.StatusPending), string(db.StatusRejected)},
-		false,
-	).Delete(&db.ApprovalQueueItem{})
+	result := s.db.Scopes(dismissable).Delete(&db.ApprovalQueueItem{})
 
 	if result.Error != nil {
 		return 0, fmt.Errorf("failed to clear approval queue: %w", result.Error)
@@ -448,17 +454,32 @@ func (s *ApprovalService) ClearQueue() (int, error) {
 	return count, nil
 }
 
+// ClearAll removes all pending and rejected items at the user's request,
+// including active snoozes, which ClearQueue keeps. Approved items (mid-deletion)
+// and user-initiated items are preserved.
+func (s *ApprovalService) ClearAll() (int, error) {
+	result := s.db.Where(
+		"status IN ? AND user_initiated = ?",
+		[]string{db.StatusPending, db.StatusRejected}, false,
+	).Delete(&db.ApprovalQueueItem{})
+	if result.Error != nil {
+		return 0, fmt.Errorf("failed to clear all approval items: %w", result.Error)
+	}
+
+	count := int(result.RowsAffected)
+	if count > 0 {
+		s.bus.Publish(events.ApprovalQueueClearedEvent{Count: count})
+		slog.Info("Approval queue cleared by the user", "component", "services", "count", count)
+	}
+	return count, nil
+}
+
 // ClearQueueForDiskGroup removes pending and rejected items for a specific disk group.
-// Like ClearQueue, approved items and user-initiated items are preserved. Called by
+// It preserves the same items as ClearQueue. Called by
 // the poller when an individual disk group drops below threshold, allowing per-group
 // cleanup without affecting items queued for disk groups that are still above threshold.
 func (s *ApprovalService) ClearQueueForDiskGroup(diskGroupID uint) (int, error) {
-	result := s.db.Where(
-		"status IN ? AND user_initiated = ? AND disk_group_id = ?",
-		[]string{string(db.StatusPending), string(db.StatusRejected)},
-		false,
-		diskGroupID,
-	).Delete(&db.ApprovalQueueItem{})
+	result := s.db.Scopes(dismissable).Where("disk_group_id = ?", diskGroupID).Delete(&db.ApprovalQueueItem{})
 
 	if result.Error != nil {
 		return 0, fmt.Errorf("failed to clear approval queue for disk group %d: %w", diskGroupID, result.Error)
@@ -708,23 +729,16 @@ func (s *ApprovalService) ReconcileQueue(diskGroupID uint, neededKeys map[string
 // not stuck after the deletion-queue clear, then engine-queued pending/rejected
 // are deleted. user_initiated and active snoozes are kept.
 func (s *ApprovalService) Exit(diskGroupID uint) (int, error) {
-	now := time.Now().UTC()
 	if err := s.db.Model(&db.ApprovalQueueItem{}).
 		Where("disk_group_id = ? AND status = ?", diskGroupID, db.StatusApproved).
 		Updates(map[string]any{
 			"status":     db.StatusPending,
-			"updated_at": now,
+			"updated_at": time.Now().UTC(),
 		}).Error; err != nil {
 		return 0, fmt.Errorf("return approved to pending for disk group %d: %w", diskGroupID, err)
 	}
 
-	result := s.db.Where(
-		"disk_group_id = ? AND user_initiated = ? AND status IN ? AND (snoozed_until IS NULL OR snoozed_until <= ?)",
-		diskGroupID,
-		false,
-		[]string{string(db.StatusPending), string(db.StatusRejected)},
-		now,
-	).Delete(&db.ApprovalQueueItem{})
+	result := s.db.Scopes(dismissable).Where("disk_group_id = ?", diskGroupID).Delete(&db.ApprovalQueueItem{})
 	if result.Error != nil {
 		return 0, fmt.Errorf("exit approval for disk group %d: %w", diskGroupID, result.Error)
 	}

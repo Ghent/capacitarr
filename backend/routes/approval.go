@@ -203,9 +203,9 @@ func RegisterApprovalRoutes(g *echo.Group, reg *services.Registry) {
 		})
 	})
 
-	// Clear the entire approval queue (pending + rejected items)
+	// Clear All: pending items and snoozes. Automatic clearing keeps snoozes.
 	g.POST("/approval-queue/clear", func(c echo.Context) error {
-		count, err := reg.Approval.ClearQueue()
+		count, err := reg.Approval.ClearAll()
 		if err != nil {
 			return apiError(c, http.StatusInternalServerError, "Failed to clear approval queue")
 		}
