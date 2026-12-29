@@ -55,7 +55,7 @@ func (s *WatchAnalyticsService) SetDiskGroupLister(dg DiskGroupLister) {
 	s.diskGroups = dg
 }
 
-// filterItemsByDiskGroup filters items by disk group mount path.
+// filterItemsByDiskGroup keeps the items that the engine assigns to a disk group.
 // Returns all items if diskGroupID is nil.
 func (s *WatchAnalyticsService) filterItemsByDiskGroup(items []integrations.MediaItem, diskGroupID *uint) []integrations.MediaItem {
 	if diskGroupID == nil || s.diskGroups == nil {
@@ -65,10 +65,20 @@ func (s *WatchAnalyticsService) filterItemsByDiskGroup(items []integrations.Medi
 	if err != nil {
 		return items
 	}
-	mount := strings.TrimRight(group.MountPath, "/") + "/"
+	groups, err := s.diskGroups.List()
+	if err != nil {
+		return items
+	}
+	// A stale group's mount is gone, so only the requested one can still match.
+	mounts := []string{group.MountPath}
+	for _, g := range groups {
+		if g.StaleSince == nil {
+			mounts = append(mounts, g.MountPath)
+		}
+	}
 	filtered := make([]integrations.MediaItem, 0, len(items)/2)
 	for _, item := range items {
-		if strings.HasPrefix(item.Path, mount) || strings.HasPrefix(item.Path, group.MountPath) {
+		if mount, ok := db.BestMount(item.Path, mounts); ok && mount == group.MountPath {
 			filtered = append(filtered, item)
 		}
 	}

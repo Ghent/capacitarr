@@ -6,6 +6,8 @@ package poller
 import (
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -342,6 +344,7 @@ func (p *Poller) processMediaMounts(pctx *pollContext) (int, map[string]bool) {
 
 	var totalDeletionsQueued int
 	anyThresholdBreached := false
+	activeMounts := slices.Collect(maps.Keys(mediaMounts))
 	for mountPath := range mediaMounts {
 		disk := pctx.fetched.diskMap[mountPath]
 		usedBytes := disk.TotalBytes - disk.FreeBytes
@@ -398,7 +401,7 @@ func (p *Poller) processMediaMounts(pctx *pollContext) (int, map[string]bool) {
 		}
 
 		// Evaluate and trigger cleanup if threshold breached
-		totalDeletionsQueued += p.evaluateDiskGroup(pctx.acc, *group, pctx.fetched.allItems, pctx.fetched.registry, pctx.runStatsID, pctx.prefs, pctx.weights, pctx.rules, pctx.evalCtx)
+		totalDeletionsQueued += p.evaluateDiskGroup(pctx.acc, *group, activeMounts, pctx.fetched.allItems, pctx.fetched.registry, pctx.runStatsID, pctx.prefs, pctx.weights, pctx.rules, pctx.evalCtx)
 	}
 
 	// Clear approval queue when ALL disk groups are below threshold.
