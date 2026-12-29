@@ -27,6 +27,16 @@
       </div>
     </UiCardHeader>
     <UiCardContent>
+      <FetchErrorBanner v-if="loadError" @retry="$emit('refresh')" />
+
+      <UiAlert v-if="truncated && !loadError" class="mb-4">
+        <AlertTriangleIcon class="w-4 h-4" />
+        <UiAlertTitle>{{ $t('library.truncatedTitle') }}</UiAlertTitle>
+        <UiAlertDescription>
+          {{ $t('library.truncatedDesc', { shown: preview.length, total: totalItems }) }}
+        </UiAlertDescription>
+      </UiAlert>
+
       <!-- Disk below threshold banner -->
       <div
         v-if="!loading && preview.length > 0 && diskContext && diskContext.bytesToFree === 0"
@@ -40,11 +50,14 @@
         <component :is="LoaderCircleIcon" class="w-6 h-6 text-primary animate-spin" />
       </div>
 
-      <div v-else-if="preview.length === 0" class="text-center py-8 text-muted-foreground text-sm">
+      <div
+        v-else-if="preview.length === 0 && !loadError"
+        class="text-center py-8 text-muted-foreground text-sm"
+      >
         {{ $t('rules.noItemsToEvaluate') }}
       </div>
 
-      <div v-else>
+      <div v-else-if="preview.length > 0">
         <!-- View mode toggle + item count -->
         <div class="flex items-center gap-3 mb-4">
           <ViewModeToggle />
@@ -326,7 +339,13 @@
 <script setup lang="ts">
 import { useInfiniteScroll } from '@vueuse/core';
 import { useVirtualizer } from '@tanstack/vue-virtual';
-import { RefreshCwIcon, LoaderCircleIcon, CheckIcon, ChevronRightIcon } from 'lucide-vue-next';
+import {
+  RefreshCwIcon,
+  LoaderCircleIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  AlertTriangleIcon,
+} from 'lucide-vue-next';
 import { formatBytes } from '~/utils/format';
 import { groupEvaluatedItems } from '~/utils/groupPreview';
 import type { PreviewGroup } from '~/utils/groupPreview';
@@ -345,6 +364,12 @@ const props = defineProps<{
     thresholdPct: number;
     bytesToFree: number;
   } | null;
+  /** True when GET /preview capped the item list. */
+  truncated: boolean;
+  /** Full evaluated count before the API cap. */
+  totalItems: number;
+  /** True when the first preview fetch failed, so there is nothing to show. */
+  loadError: boolean;
   rules?: CustomRule[];
 }>();
 
