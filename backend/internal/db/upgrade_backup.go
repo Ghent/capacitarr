@@ -23,6 +23,9 @@ const (
 	upgradeBackupPrefix = "pre-upgrade-schema-"
 	upgradeBackupSuffix = ".db"
 	upgradeBackupsKept  = 3
+
+	// One fixed name, so that the next copy cleans up after an interrupted one.
+	unfinishedBackup = "unfinished-backup.tmp"
 )
 
 // backupBeforeMigrations copies an existing database to the backups folder when
@@ -55,7 +58,7 @@ func backupBeforeMigrations(sqlDB *sql.DB, dbPath string) error {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create backup folder: %w", err)
 	}
-	if err := copyDatabase(sqlDB, dest); err != nil {
+	if err := CopyDatabase(sqlDB, dest); err != nil {
 		return err
 	}
 	slog.Info("Database backed up. To undo the upgrade, restore this file and start the previous version",
@@ -92,10 +95,11 @@ func latestMigration() (int64, error) {
 	return last.Version, nil
 }
 
-// copyDatabase writes a copy of the database to dest. An existing file is only
-// replaced once the new copy is complete.
-func copyDatabase(sqlDB *sql.DB, dest string) (err error) {
-	tmp := dest + ".tmp"
+// CopyDatabase writes a copy of the open database to dest. An existing file is
+// only replaced once the new copy is complete. Copies to the same folder share
+// one temporary file, so they must not run at the same time.
+func CopyDatabase(sqlDB *sql.DB, dest string) (err error) {
+	tmp := filepath.Join(filepath.Dir(dest), unfinishedBackup)
 	// A copy that was interrupted may be left over, and VACUUM INTO refuses to
 	// write to an existing file.
 	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {

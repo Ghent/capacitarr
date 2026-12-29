@@ -196,6 +196,14 @@ var (
 	buildDate = "unknown"
 )
 
+// databaseRecoveryHelp is logged when the database is damaged and startup stops.
+const databaseRecoveryHelp = "To recover, restore an automatic backup: " +
+	"1) Stop the container. " +
+	"2) In /config, move capacitarr.db somewhere else, along with capacitarr.db-wal and capacitarr.db-shm if they exist. " +
+	"3) Copy a file from /config/backups/ to /config/capacitarr.db. " +
+	"4) Start the container. " +
+	"Without a backup, skip step 3 to start with an empty database. All settings and history will be lost."
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == resetPasswordCommand {
 		os.Exit(runResetPassword(os.Stdout))
@@ -259,31 +267,20 @@ func main() {
 
 	// ─── Schema Validation ────────────────────────────────────────────────
 	// Run after Goose migrations, before service registry construction.
-	// Performs integrity check, AutoMigrate repair, and full schema validation. Hard stops on failure.
+	// Checks the file for corruption and that every table and column exists. Stops on failure.
 	schemaSvc := services.NewSchemaService(database)
-	schemaReport, err := schemaSvc.ValidateAndRepair()
+	schemaReport, err := schemaSvc.Validate()
 	if err != nil {
 		slog.Error("Database schema validation failed", "component", "main", "error", err)
-		slog.Error("To recover, restore from an automatic backup in /config/backups/"+
-			" or delete /config/capacitarr.db and restart to create a fresh database (all data will be lost).",
-			"component", "main")
+		slog.Error(databaseRecoveryHelp, "component", "main")
 		os.Exit(1)
-	}
-	for _, repair := range schemaReport.RepairsApplied {
-		slog.Info("Schema repair applied", "component", "main", "repair", repair)
 	}
 	if len(schemaReport.Errors) > 0 {
 		for _, e := range schemaReport.Errors {
 			slog.Error("Schema validation error", "component", "main", "error", e.String())
 		}
-		slog.Error("Schema validation failed after repair attempt. "+
-			"To recover, restore from an automatic backup: "+
-			"1) Stop the container, "+
-			"2) Copy a file from /config/backups/ to /config/capacitarr.db, "+
-			"3) Restart the container. "+
-			"If no backups are available, delete /config/capacitarr.db and restart "+
-			"to create a fresh database (all data will be lost).",
-			"component", "main")
+		slog.Error("Database schema validation failed: tables or columns are missing", "component", "main")
+		slog.Error(databaseRecoveryHelp, "component", "main")
 		os.Exit(1)
 	}
 	slog.Info("Database schema validation passed", "component", "main")

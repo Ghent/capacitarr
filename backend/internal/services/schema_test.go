@@ -2,11 +2,6 @@ package services
 
 import (
 	"testing"
-
-	_ "github.com/ncruces/go-sqlite3/embed"
-	"github.com/ncruces/go-sqlite3/gormlite"
-	"gorm.io/gorm"
-	gormlogger "gorm.io/gorm/logger"
 )
 
 // ─── Schema validation tests ────────────────────────────────────────────────
@@ -14,15 +9,15 @@ import (
 // database integrity and schema correctness. They use the same in-memory
 // SQLite setup as other service tests (Goose migrations).
 
-// TestSchemaValidateAndRepair_ValidSchema verifies that a freshly migrated
-// database passes the full ValidateAndRepair cycle with no errors.
-func TestSchemaValidateAndRepair_ValidSchema(t *testing.T) {
+// TestSchemaValidate_ValidSchema verifies that a freshly migrated
+// database passes the full Validate cycle with no errors.
+func TestSchemaValidate_ValidSchema(t *testing.T) {
 	database := setupTestDB(t)
 	svc := NewSchemaService(database)
 
-	report, err := svc.ValidateAndRepair()
+	report, err := svc.Validate()
 	if err != nil {
-		t.Fatalf("ValidateAndRepair returned error: %v", err)
+		t.Fatalf("Validate returned error: %v", err)
 	}
 
 	if !report.IntegrityOK {
@@ -58,8 +53,7 @@ func TestSchemaValidate_MissingColumn(t *testing.T) {
 		}
 	}
 
-	// Run validate() directly — we skip repair() since it would fix the issue.
-	errors := svc.validate()
+	errors := svc.checkSchema()
 
 	// Expect at least one missing_column error for media_cache.item_count
 	found := false
@@ -88,7 +82,7 @@ func TestSchemaValidate_ExtraColumnTolerated(t *testing.T) {
 		t.Fatalf("Failed to add extra column: %v", err)
 	}
 
-	errors := svc.validate()
+	errors := svc.checkSchema()
 
 	// No errors should be reported — extra columns are tolerated.
 	for _, e := range errors {
@@ -105,8 +99,8 @@ func TestSchemaValidate_ExtraColumnTolerated(t *testing.T) {
 	}
 }
 
-// TestSchemaValidate_MissingTable verifies that the validator detects a
-// completely missing table.
+// TestSchemaValidate_MissingTable verifies that a missing table is reported and
+// not replaced by an empty one, which would hide the lost data.
 func TestSchemaValidate_MissingTable(t *testing.T) {
 	database := setupTestDB(t)
 	svc := NewSchemaService(database)
@@ -116,7 +110,11 @@ func TestSchemaValidate_MissingTable(t *testing.T) {
 		t.Fatalf("Failed to drop media_cache table: %v", err)
 	}
 
-	errors := svc.validate()
+	report, err := svc.Validate()
+	if err != nil {
+		t.Fatalf("Validate returned error: %v", err)
+	}
+	errors := report.Errors
 
 	// Expect a missing_table error for media_cache
 	found := false
@@ -130,6 +128,9 @@ func TestSchemaValidate_MissingTable(t *testing.T) {
 		for _, e := range errors {
 			t.Logf("  got: %s", e.String())
 		}
+	}
+	if database.Migrator().HasTable("media_cache") {
+		t.Error("Validate recreated the missing table")
 	}
 }
 
@@ -159,56 +160,5 @@ func TestSchemaError_String(t *testing.T) {
 				t.Errorf("expected %q, got %q", tt.expected, got)
 			}
 		})
-	}
-}
-
-// TestSchemaRepair_RecreatesMissingTable verifies that repair() recreates a
-// missing table via AutoMigrate. This test uses a pure GORM-created schema
-// (AutoMigrate only, no Goose) because Goose-created schemas have minor DDL
-// differences that cause AutoMigrate's temp-table recreation to fail on SQLite.
-func TestSchemaRepair_RecreatesMissingTable(t *testing.T) {
-	// Set up a pure GORM database (AutoMigrate only, no Goose migrations).
-	database, err := gorm.Open(gormlite.Open(":memory:"), &gorm.Config{
-		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
-	})
-	if err != nil {
-		t.Fatalf("Failed to open in-memory SQLite: %v", err)
-	}
-	sqlDB, err := database.DB()
-	if err != nil {
-		t.Fatalf("Failed to get underlying sql.DB: %v", err)
-	}
-	sqlDB.SetMaxOpenConns(1)
-
-	// Create all tables via GORM AutoMigrate (clean schema, no Goose).
-	if err := database.AutoMigrate(allModels...); err != nil {
-		t.Fatalf("Initial AutoMigrate failed: %v", err)
-	}
-
-	// Drop media_cache so repair() has something to fix.
-	if err := database.Exec("DROP TABLE media_cache").Error; err != nil {
-		t.Fatalf("Failed to drop media_cache table: %v", err)
-	}
-
-	svc := NewSchemaService(database)
-	repairs := svc.repair()
-
-	// repair() should have recreated media_cache
-	foundRepair := false
-	for _, r := range repairs {
-		if r == "created table media_cache" {
-			foundRepair = true
-		}
-	}
-	if !foundRepair {
-		t.Errorf("expected repair to include 'created table media_cache', got: %v", repairs)
-	}
-
-	// After repair, validate() should report no errors for media_cache
-	errors := svc.validate()
-	for _, e := range errors {
-		if e.Table == "media_cache" {
-			t.Errorf("unexpected error on media_cache after repair: %s", e.String())
-		}
 	}
 }

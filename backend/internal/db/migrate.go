@@ -20,7 +20,7 @@ var embedMigrations embed.FS
 // statement uses IF NOT EXISTS / INSERT OR IGNORE. For fresh installs it creates
 // the full schema.
 //
-// Migrations are the only place that changes the schema of existing tables. See
+// Migrations are the only place that changes the schema. See
 // "Database changes" in docs/development.md.
 func RunMigrations(sqlDB *sql.DB) error {
 	goose.SetBaseFS(embedMigrations)

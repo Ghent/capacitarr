@@ -69,9 +69,10 @@ const backupFileSuffix = ".db"
 // backupDateFormat is the date format embedded in backup filenames.
 const backupDateFormat = "20060102"
 
-// RunScheduledBackup creates a backup of the live database via VACUUM INTO,
-// then rotates old backups according to the retention setting. This is the
-// main entry point called by the daily cron job and on first startup.
+// RunScheduledBackup creates a backup of the live database, then rotates old
+// backups according to the retention setting. It runs at every startup and once
+// a day. There is one file per UTC day, and a later backup on the same day
+// replaces it.
 func (s *DatabaseBackupService) RunScheduledBackup() error {
 	// Ensure the backup directory exists
 	if err := os.MkdirAll(s.backupDir, 0o750); err != nil {
@@ -83,8 +84,11 @@ func (s *DatabaseBackupService) RunScheduledBackup() error {
 	today := time.Now().UTC().Format(backupDateFormat)
 	destPath := filepath.Join(s.backupDir, backupFilePrefix+today+backupFileSuffix)
 
-	// Execute VACUUM INTO
-	if err := s.vacuumInto(destPath); err != nil {
+	sqlDB, err := s.database.DB()
+	if err == nil {
+		err = db.CopyDatabase(sqlDB, destPath)
+	}
+	if err != nil {
 		s.bus.Publish(events.DatabaseBackupFailedEvent{Error: err.Error()})
 		return err
 	}
@@ -131,16 +135,6 @@ func (s *DatabaseBackupService) RunScheduledBackup() error {
 		BackupsRetained: retained,
 	})
 
-	return nil
-}
-
-// vacuumInto creates a consistent backup of the live database at destPath
-// using SQLite's VACUUM INTO statement. This works safely on an open database
-// in WAL mode without requiring locks or closing connections.
-func (s *DatabaseBackupService) vacuumInto(destPath string) error {
-	if err := s.database.Exec("VACUUM INTO ?", destPath).Error; err != nil {
-		return fmt.Errorf("VACUUM INTO failed: %w", err)
-	}
 	return nil
 }
 
