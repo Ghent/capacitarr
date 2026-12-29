@@ -43,6 +43,9 @@
       :loading="previewLoading"
       :fetched-at="previewFetchedAt"
       :disk-context="previewDiskContext"
+      :truncated="previewTruncated"
+      :total-items="previewTotalItems"
+      :load-error="previewLoadError"
       :rules="rules"
       @refresh="previewRefresh(true)"
     />
@@ -60,6 +63,9 @@ const {
   items: previewItems,
   diskContext: previewDiskContext,
   loading: previewLoading,
+  truncated: previewTruncated,
+  totalItems: previewTotalItems,
+  loadError: previewLoadError,
   refresh: previewRefresh,
 } = usePreview();
 const previewFetchedAt = ref<string>('');
