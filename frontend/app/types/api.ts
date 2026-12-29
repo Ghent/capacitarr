@@ -5,8 +5,6 @@
  */
 import type { components } from './generated/openapi';
 
-export type { ApiError, SelectedDetailItem } from './api-extra';
-
 type Schemas = components['schemas'];
 
 export type IntegrationConfig = Schemas['IntegrationConfig'];

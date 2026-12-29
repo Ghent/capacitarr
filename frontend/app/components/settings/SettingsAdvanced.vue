@@ -491,7 +491,7 @@ import {
   RefreshCwIcon,
   ClockIcon,
 } from 'lucide-vue-next';
-import type { ApiError } from '~/types/api';
+import type { ApiError } from '~/types/api-extra';
 import { toast } from 'vue-sonner';
 import SaveIndicator from '~/components/settings/SaveIndicator.vue';
 

@@ -351,7 +351,8 @@ import {
   ArrowUpDownIcon,
   LayersIcon,
 } from 'lucide-vue-next';
-import type { AuditLogEntry, SelectedDetailItem } from '~/types/api';
+import type { AuditLogEntry } from '~/types/api';
+import type { SelectedDetailItem } from '~/types/api-extra';
 
 withDefaults(
   defineProps<{

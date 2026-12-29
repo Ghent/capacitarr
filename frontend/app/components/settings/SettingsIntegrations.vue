@@ -505,7 +505,8 @@ import {
   InfoIcon,
   ShieldBanIcon,
 } from 'lucide-vue-next';
-import type { IntegrationConfig, ApiError } from '~/types/api';
+import type { IntegrationConfig } from '~/types/api';
+import type { ApiError } from '~/types/api-extra';
 import { PlexOAuth } from '~/utils/plexOAuth';
 import {
   typeIcon,
