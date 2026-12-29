@@ -52,6 +52,7 @@ type Registry struct {
 	Mapping              *MappingService
 	Health               *IntegrationHealthService
 	DatabaseBackup       *DatabaseBackupService
+	Diagnostics          *DiagnosticsService
 }
 
 // NewRegistry creates a fully wired Registry with all services.
@@ -100,6 +101,7 @@ func NewRegistry(database *gorm.DB, bus *events.EventBus, cfg *config.Config) *R
 		Sunset:               sunsetSvc,
 		Mapping:              NewMappingService(database, bus),
 		DatabaseBackup:       dbBackupSvc,
+		Diagnostics:          NewDiagnosticsService(integrationSvc, diskGroupSvc, settingsSvc, notifChannelSvc),
 	}
 
 	// Initialize PosterOverlayService — cache dir is alongside the database file

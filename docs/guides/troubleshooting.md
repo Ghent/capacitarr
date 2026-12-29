@@ -2,6 +2,21 @@
 
 This guide covers common issues you may encounter when running Capacitarr and how to resolve them.
 
+## Diagnostics Report
+
+Go to **Settings → Diagnostics** and select **Generate report**. Capacitarr checks each enabled integration and shows a report with:
+
+- The Capacitarr version
+- Each integration's address, connection status, version, and options
+- The disk space and root folders each \*arr app reports
+- Your disk groups and the integrations linked to each
+- Your notification channels, without their names or URLs
+- Your settings and scoring weights
+
+Use it to find problems, and include it when you [open an issue](https://github.com/Ghent/capacitarr/issues). The checks only read data. The report is not sent anywhere: read it, then select **Copy**.
+
+API keys, passwords, and tokens are never included, and public addresses are hidden. Folder paths and local addresses, such as `http://sonarr:8989`, are included because they are often the cause of a problem. Custom rules are not included, so describe any rule that matters to your problem.
+
 ## Forgotten Password
 
 Open a terminal on the computer that runs Capacitarr. While the container is running, run this command. Replace `CONTAINER_NAME` with the name of your Capacitarr container, which is usually `capacitarr`:
@@ -31,14 +46,9 @@ If you see "Too many requests" when you sign in, wait 15 minutes or restart the 
 
 ### Diagnosis
 
-1. Enable debug logging (Settings → Log Level → Debug)
+1. Generate a [diagnostics report](#diagnostics-report). It shows the reason for each failed connection, such as a DNS failure, a refused connection, or a rejected API key
 2. Check the Activity Feed for `integration_test` and `integration_test_failed` events
-3. Verify the URL is accessible from the Capacitarr container:
-
-```bash
-docker exec capacitarr wget -qO- http://sonarr:8989/api/v3/system/status?apikey=YOUR_KEY
-```
-
+3. If the reason is not clear, enable debug logging (Settings → Log Level → Debug) and test the integration again
 4. On startup, Capacitarr runs a self-test against all enabled integrations — check the container logs for the results:
 
 ```bash
@@ -65,6 +75,7 @@ docker logs capacitarr | grep -i "integration"
 2. Trigger an engine run using the **Run Now** button on the dashboard
 3. Check that your \*arr app has root folders configured (Settings → Media Management in Sonarr/Radarr)
 4. Verify the Activity Feed shows `engine_complete` events — disk groups are populated as a side effect of engine runs
+5. Generate a [diagnostics report](#diagnostics-report) and compare the disk space and root folders each app reports with your disk groups. Each root folder must be inside one of the reported disks
 
 ## Notifications Not Sending
 
