@@ -1065,6 +1065,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Generate a diagnostics report
+         * @description Runs a fixed set of read-only checks against the enabled integrations and returns a plain-text report to paste into a bug report. It also lists the settings, scoring weights, disk groups, and notification channels, but not custom rules. API keys, passwords, and tokens are never included, and public addresses are hidden. Folder paths and local addresses are included. A failed check is described in the report instead of failing the request. Can take up to 40 seconds if an app does not answer.
+         */
+        get: operations["getDiagnostics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/custom-rules/reorder": {
         parameters: {
             query?: never;
@@ -2840,6 +2860,10 @@ export interface components {
             releaseUrl?: string;
             /** Format: date-time */
             checkedAt?: string;
+        };
+        DiagnosticsReport: {
+            /** @description Plain-text report */
+            report: string;
         };
         DataResetResponse: {
             /** @example success */
@@ -4858,6 +4882,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VersionCheckResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getDiagnostics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Diagnostics report */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagnosticsReport"];
                 };
             };
             401: components["responses"]["Unauthorized"];

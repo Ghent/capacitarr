@@ -73,6 +73,8 @@ tags:
     description: Settings export/import with section-level granularity
   - name: Version Check
     description: Update check with cache
+  - name: Diagnostics
+    description: Read-only report for bug reports
   - name: Sunset Queue
     description: Sunset queue management (countdown tracking, label and poster operations)
   - name: Data
@@ -1868,6 +1870,28 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/VersionCheckResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /diagnostics:
+    get:
+      operationId: getDiagnostics
+      tags: [Diagnostics]
+      summary: Generate a diagnostics report
+      description: >-
+        Runs a fixed set of read-only checks against the enabled integrations and returns a
+        plain-text report to paste into a bug report. It also lists the settings, scoring weights,
+        disk groups, and notification channels, but not custom rules. API keys, passwords, and tokens are never
+        included, and public addresses are hidden. Folder paths and local addresses are included.
+        A failed check is described in the report instead of failing the request. Can take up to
+        40 seconds if an app does not answer.
+      responses:
+        "200":
+          description: Diagnostics report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DiagnosticsReport"
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -4386,6 +4410,14 @@ components:
         checkedAt:
           type: string
           format: date-time
+
+    DiagnosticsReport:
+      type: object
+      required: [report]
+      properties:
+        report:
+          type: string
+          description: Plain-text report
 
     DataResetResponse:
       type: object

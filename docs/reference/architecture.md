@@ -146,6 +146,7 @@ All services accept `*gorm.DB` and `*events.EventBus` in their constructor and a
 | | NotificationChannelService | CRUD for notification channels |
 | | NotificationDispatchService | Two-gate flush, digest, and alerts |
 | | VersionService | Update check via GitHub releases |
+| | DiagnosticsService | Read-only report for bug reports, without keys or public addresses |
 | | MigrationService | 1.x → 2.0 database migration |
 
 ### Service Registry
@@ -182,6 +183,7 @@ type Registry struct {
     Mapping              *MappingService
     Health               *IntegrationHealthService
     DatabaseBackup       *DatabaseBackupService
+    Diagnostics          *DiagnosticsService
 }
 ```
 

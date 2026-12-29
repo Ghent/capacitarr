@@ -251,6 +251,7 @@ func newTestServer(t *testing.T, database *gorm.DB) (*echo.Echo, *services.Regis
 	routes.RegisterDataRoutes(protected, reg)
 	routes.RegisterNotificationRoutes(protected, reg)
 	routes.RegisterVersionRoutes(protected, reg)
+	routes.RegisterDiagnosticsRoutes(protected, reg, services.BuildInfo{Version: "v0.0.0-test"})
 	routes.RegisterBackupRoutes(protected, reg, "v0.0.0-test")
 	routes.RegisterDeletionQueueRoutes(protected, reg)
 	routes.RegisterSunsetRoutes(protected, reg)

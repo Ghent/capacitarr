@@ -33,6 +33,9 @@
         <UiTabsTrigger value="security">
           {{ $t('settings.security') }}
         </UiTabsTrigger>
+        <UiTabsTrigger value="diagnostics">
+          {{ $t('settings.diagnostics') }}
+        </UiTabsTrigger>
         <UiTabsTrigger
           value="advanced"
           class="border-destructive/40 bg-destructive/5 text-destructive hover:bg-destructive/10 data-[state=active]:bg-destructive data-[state=active]:text-white data-[state=active]:border-destructive"
@@ -61,6 +64,10 @@
         <SettingsSecurity />
       </UiTabsContent>
 
+      <UiTabsContent value="diagnostics" class="space-y-6">
+        <SettingsDiagnostics />
+      </UiTabsContent>
+
       <UiTabsContent value="advanced" class="space-y-6">
         <SettingsAdvanced />
       </UiTabsContent>
@@ -74,6 +81,7 @@ import SettingsIntegrations from '~/components/settings/SettingsIntegrations.vue
 import SettingsNotifications from '~/components/settings/SettingsNotifications.vue';
 import SettingsBackupRestore from '~/components/settings/SettingsBackupRestore.vue';
 import SettingsSecurity from '~/components/settings/SettingsSecurity.vue';
+import SettingsDiagnostics from '~/components/settings/SettingsDiagnostics.vue';
 import SettingsAdvanced from '~/components/settings/SettingsAdvanced.vue';
 
 const VALID_TABS = [
@@ -82,6 +90,7 @@ const VALID_TABS = [
   'notifications',
   'backup',
   'security',
+  'diagnostics',
   'advanced',
 ] as const;
 type SettingsTab = (typeof VALID_TABS)[number];

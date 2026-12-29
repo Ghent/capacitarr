@@ -105,6 +105,9 @@ func RegisterAPIRoutes(g *echo.Group, reg *services.Registry, appVersion, appCom
 	// Version check routes (update check with cache)
 	RegisterVersionRoutes(protected, reg)
 
+	// Diagnostics report for bug reports
+	RegisterDiagnosticsRoutes(protected, reg, services.BuildInfo{Version: appVersion, Commit: appCommit, BuildDate: appBuildDate})
+
 	// Settings backup (export/import)
 	RegisterBackupRoutes(protected, reg, appVersion)
 
