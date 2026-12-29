@@ -374,6 +374,7 @@ func seedApprovalEntry(t *testing.T, database *gorm.DB) (itemID uint) {
 		Score:         0.75,
 		IntegrationID: integration.ID,
 		ExternalID:    "ext-test-1",
+		UserInitiated: true, // only a manual delete can have no disk group
 		CreatedAt:     time.Now(),
 		UpdatedAt:     time.Now(),
 	}

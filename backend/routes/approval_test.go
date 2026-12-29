@@ -114,6 +114,7 @@ func TestApproveQueueItem(t *testing.T) {
 	item := db.ApprovalQueueItem{
 		MediaName: "Serenity", MediaType: "movie",
 		SizeBytes: 5000000, IntegrationID: ic.ID, ExternalID: "42", Status: db.StatusPending,
+		UserInitiated: true, // only a manual delete can have no disk group
 	}
 	database.Create(&item)
 
@@ -153,6 +154,7 @@ func TestApproveQueueItem_DeletionsDisabled(t *testing.T) {
 	item := db.ApprovalQueueItem{
 		MediaName: "Serenity", MediaType: "movie",
 		SizeBytes: 1000, IntegrationID: ic.ID, ExternalID: "1", Status: db.StatusPending,
+		UserInitiated: true, // only a manual delete can have no disk group
 	}
 	database.Create(&item)
 
@@ -712,6 +714,7 @@ func TestApproveQueueItem_DryRunMode(t *testing.T) {
 	item := db.ApprovalQueueItem{
 		MediaName: "Firefly", MediaType: "show",
 		SizeBytes: 5000000, IntegrationID: ic.ID, ExternalID: "1", Status: db.StatusPending,
+		UserInitiated: true, // only a manual delete can have no disk group
 	}
 	database.Create(&item)
 

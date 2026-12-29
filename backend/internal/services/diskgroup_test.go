@@ -1,6 +1,8 @@
 package services
 
 import (
+	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -750,6 +752,46 @@ func TestDiskGroupService_ReapStale_ZeroGracePeriod(t *testing.T) {
 	}
 }
 
+func TestDiskGroupService_ReapStale_DismissesApprovalHolds(t *testing.T) {
+	database := setupTestDB(t)
+	svc := NewDiskGroupService(database, newTestBus(t))
+	svc.SetApprovalExiter(NewApprovalService(database, newTestBus(t)))
+	integrationID := *seedTestIntegration(t, database)
+
+	old := time.Now().Add(-10 * 24 * time.Hour)
+	reapedGroup := db.DiskGroup{MountPath: "/mnt/old", TotalBytes: 100, StaleSince: &old}
+	activeGroup := db.DiskGroup{MountPath: "/mnt/active", TotalBytes: 100}
+	for _, g := range []*db.DiskGroup{&reapedGroup, &activeGroup} {
+		if err := database.Create(g).Error; err != nil {
+			t.Fatalf("create disk group: %v", err)
+		}
+	}
+	snoozedUntil := time.Now().Add(24 * time.Hour)
+	for _, item := range []db.ApprovalQueueItem{
+		{ExternalID: "pending", Status: db.StatusPending, DiskGroupID: &reapedGroup.ID},
+		{ExternalID: "user", Status: db.StatusPending, UserInitiated: true, DiskGroupID: &reapedGroup.ID},
+		{ExternalID: "snoozed", Status: db.StatusRejected, SnoozedUntil: &snoozedUntil, DiskGroupID: &reapedGroup.ID},
+		{ExternalID: "approved", Status: db.StatusApproved, DiskGroupID: &reapedGroup.ID},
+		{ExternalID: "other-group", Status: db.StatusPending, DiskGroupID: &activeGroup.ID},
+		{ExternalID: "no-group", Status: db.StatusPending, UserInitiated: true},
+	} {
+		item.MediaName, item.MediaType, item.IntegrationID = "Serenity", "movie", integrationID
+		if err := database.Create(&item).Error; err != nil {
+			t.Fatalf("create hold: %v", err)
+		}
+	}
+
+	if _, err := svc.ReapStale(7); err != nil {
+		t.Fatalf("ReapStale error: %v", err)
+	}
+
+	var remaining []string
+	database.Model(&db.ApprovalQueueItem{}).Order("external_id").Pluck("external_id", &remaining)
+	if !slices.Equal(remaining, []string{"no-group", "other-group"}) {
+		t.Errorf("remaining holds = %v, want only those outside the reaped group", remaining)
+	}
+}
+
 func TestDiskGroupService_ReapStale_ClearsJunctionTable(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)
@@ -1084,6 +1126,28 @@ type mockApprovalGroupExiter struct {
 func (m *mockApprovalGroupExiter) Exit(diskGroupID uint) (int, error) {
 	m.exitedIDs = append(m.exitedIDs, diskGroupID)
 	return 1, nil
+}
+
+func (m *mockApprovalGroupExiter) DismissAllForDiskGroup(uint) (int, error) {
+	return 0, errors.New("database is locked")
+}
+
+func TestDiskGroupService_ReapStale_KeepsGroupWhenHoldsRemain(t *testing.T) {
+	database := setupTestDB(t)
+	svc := NewDiskGroupService(database, newTestBus(t))
+	svc.SetApprovalExiter(&mockApprovalGroupExiter{})
+	old := time.Now().Add(-10 * 24 * time.Hour)
+	group := db.DiskGroup{MountPath: "/mnt/old", TotalBytes: 100, StaleSince: &old}
+	if err := database.Create(&group).Error; err != nil {
+		t.Fatalf("create disk group: %v", err)
+	}
+
+	if _, err := svc.ReapStale(7); err == nil {
+		t.Error("expected an error when the holds cannot be dismissed")
+	}
+	if _, err := svc.GetByID(group.ID); err != nil {
+		t.Errorf("the group should stay for the next run: %v", err)
+	}
 }
 
 func TestDiskGroupService_UpdateThresholds_ExitsApprovalOnLeave(t *testing.T) {

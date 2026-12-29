@@ -65,6 +65,7 @@ var (
 	ErrDeletionNotQueued = deletion.ErrDeletionNotQueued
 
 	NewApprovalService        = approval.NewApprovalService
+	ErrApprovalDiskGroupGone  = deletion.ErrApprovalDiskGroupGone
 	ErrApprovalNotFound       = approval.ErrApprovalNotFound
 	ErrApprovalNotPending     = approval.ErrApprovalNotPending
 	ErrApprovalNotDismissable = approval.ErrApprovalNotDismissable

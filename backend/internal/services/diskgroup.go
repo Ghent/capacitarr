@@ -40,6 +40,8 @@ type SunsetGroupExiter interface {
 // so DiskGroupService does not import the approval package.
 type ApprovalGroupExiter interface {
 	Exit(diskGroupID uint) (int, error)
+	// DismissAllForDiskGroup removes every hold of a group that is being deleted.
+	DismissAllForDiskGroup(diskGroupID uint) (int, error)
 }
 
 // DiskGroupService manages disk group lifecycle: discovery, reconciliation,
@@ -618,7 +620,8 @@ func (s *DiskGroupService) MarkAllStale() (int64, error) {
 
 // ReapStale deletes disk groups whose grace period has expired (stale_since
 // is set and older than gracePeriodDays). Also deletes corresponding junction
-// table rows. If gracePeriodDays == 0, all stale groups are reaped immediately.
+// table rows and approval holds. If gracePeriodDays == 0, all stale groups are
+// reaped immediately.
 // Returns the count of reaped groups.
 func (s *DiskGroupService) ReapStale(gracePeriodDays int) (int64, error) {
 	// SELECT stale groups past the grace period to publish per-group events
@@ -636,6 +639,17 @@ func (s *DiskGroupService) ReapStale(gracePeriodDays int) (int64, error) {
 	expiredIDs := make([]uint, len(expired))
 	for i, g := range expired {
 		expiredIDs[i] = g.ID
+	}
+
+	// Dismiss approval holds first. Deleting the group sets their disk_group_id
+	// to NULL, which loses the mode they were queued under. If this fails, keep
+	// the groups so the next run retries.
+	if s.approvalExiter != nil {
+		for _, id := range expiredIDs {
+			if _, err := s.approvalExiter.DismissAllForDiskGroup(id); err != nil {
+				return 0, fmt.Errorf("failed to dismiss approval holds of stale disk group %d: %w", id, err)
+			}
+		}
 	}
 
 	// Delete junction table rows
