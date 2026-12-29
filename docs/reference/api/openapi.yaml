@@ -2025,7 +2025,7 @@ paths:
     patch:
       operationId: rescheduleSunsetItem
       tags: [Sunset Queue]
-      summary: Reschedule a sunset item (change deletion date)
+      summary: Reschedule a sunset item (change deletion date, cancel a queued deletion)
       parameters:
         - name: id
           in: path
@@ -2056,6 +2056,12 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: The item is already being deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /sunset-queue/clear:
     post:

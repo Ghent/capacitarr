@@ -215,7 +215,7 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 
 	// Check cancellation skip-list before doing any work.
 	if s.isJobCancelled(job) {
-		s.finishCancelled(job, factorsJSON, "cancelled by user or queue cleared")
+		s.finishCancelled(job, factorsJSON, "job was cancelled")
 		return
 	}
 
@@ -257,7 +257,7 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 			return
 		}
 		if !claimed {
-			s.finishCancelled(job, factorsJSON, "sunset hold was removed")
+			s.finishCancelled(job, factorsJSON, "sunset hold was removed or rescheduled")
 			return
 		}
 	}
@@ -273,6 +273,10 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 		return
 	}
 
+	if !s.beginDeletion(job) {
+		s.finishCancelled(job, factorsJSON, "job was cancelled")
+		return
+	}
 	s.executeDeletion(job, factorsJSON)
 }
 

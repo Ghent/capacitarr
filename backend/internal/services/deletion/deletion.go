@@ -105,6 +105,7 @@ type DeletionService struct {
 	queuedMu    sync.Mutex
 	queuedItems []deleteJob          // full jobs (worker reads from here after grace period)
 	inFlight    map[string]deleteJob // dequeued jobs not yet finished by processJob; guarded by queuedMu
+	startedHold uint                 // sunset hold whose media is being deleted right now, or 0; guarded by queuedMu
 
 	// Grace period state
 	graceTimerMu  sync.Mutex

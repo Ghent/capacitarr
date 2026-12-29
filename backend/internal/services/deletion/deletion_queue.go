@@ -208,8 +208,9 @@ type cancelCause int
 const (
 	// cancelDismiss means the item should not be deleted, so its hold is removed.
 	cancelDismiss cancelCause = iota
-	// cancelRelease means deletions were turned off. The hold is kept and its
-	// claim released, because the kill switch must not consume sunset holds.
+	// cancelRelease means the item should not be deleted now: deletions were
+	// turned off, or its hold was rescheduled. The hold is kept and its claim
+	// released.
 	cancelRelease
 )
 
@@ -281,6 +282,41 @@ func (s *DeletionService) CancelForHold(holdID uint) {
 	}
 }
 
+// PostponeForHold cancels the queued or in-flight job of a sunset hold but keeps
+// the hold. It returns false if the deletion has already started and can no
+// longer be stopped. The caller must release the hold's claim first, which also
+// stops a job that is still being handed over.
+func (s *DeletionService) PostponeForHold(holdID uint) bool {
+	s.queuedMu.Lock()
+	defer s.queuedMu.Unlock()
+	if s.startedHold == holdID {
+		return false
+	}
+	for _, job := range s.queuedItems {
+		if job.SunsetQueueItemID == holdID {
+			s.cancelled.LoadOrStore(job.key(), cancelRelease)
+		}
+	}
+	for key, job := range s.inFlight {
+		if job.SunsetQueueItemID == holdID {
+			s.cancelled.LoadOrStore(key, cancelRelease)
+		}
+	}
+	return true
+}
+
+// beginDeletion is the last point at which a job can be cancelled. It returns
+// false if that happened.
+func (s *DeletionService) beginDeletion(job deleteJob) bool {
+	s.queuedMu.Lock()
+	defer s.queuedMu.Unlock()
+	if s.isJobCancelled(job) {
+		return false
+	}
+	s.startedHold = job.SunsetQueueItemID
+	return true
+}
+
 // dismissHolds removes the sunset holds of cancelled jobs and restores their
 // labels and posters. Holds that are already gone are skipped.
 func (s *DeletionService) dismissHolds(jobs ...deleteJob) {
@@ -335,6 +371,7 @@ func (s *DeletionService) clearInFlight(job deleteJob) {
 	s.queuedMu.Lock()
 	delete(s.inFlight, job.key())
 	s.cancelled.Delete(job.key())
+	s.startedHold = 0
 	s.queuedMu.Unlock()
 }
 

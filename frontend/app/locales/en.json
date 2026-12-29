@@ -273,6 +273,7 @@
   "sunset.cancelFailedToast": "Failed to cancel sunset item",
   "sunset.rescheduledToast": "Rescheduled — leaving in {days} days",
   "sunset.rescheduleFailedToast": "Failed to reschedule sunset item",
+  "sunset.rescheduleTooLateToast": "Too late to reschedule. This item is already being deleted.",
   "sunset.clearedToast": "Cleared {count} sunset item(s)",
   "sunset.clearFailedToast": "Failed to clear sunset queue",
   "mode.dryRun": "Dry-Run",

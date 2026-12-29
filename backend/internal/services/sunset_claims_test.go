@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -24,6 +25,8 @@ type sunsetClaimsFixture struct {
 	hold    db.SunsetQueueItem
 	deletes atomic.Int32
 	status  atomic.Int32 // response to deletions
+
+	onDelete func() // runs while Radarr handles a deletion
 }
 
 func newSunsetClaimsFixture(t *testing.T) *sunsetClaimsFixture {
@@ -35,6 +38,9 @@ func newSunsetClaimsFixture(t *testing.T) *sunsetClaimsFixture {
 	radarr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {
 			f.deletes.Add(1)
+			if f.onDelete != nil {
+				f.onDelete()
+			}
 			w.WriteHeader(int(f.status.Load()))
 			return
 		}
@@ -292,5 +298,80 @@ func TestSunsetClaims_DeletionQueueCancelRestoresLabelAndPoster(t *testing.T) {
 	}
 	if posters.Load() != 1 {
 		t.Errorf("poster restored %d times, want once", posters.Load())
+	}
+}
+
+func TestSunsetClaims_RescheduleQueuedDeletion(t *testing.T) {
+	f := newSunsetClaimsFixture(t)
+	newDate := time.Now().UTC().AddDate(0, 0, 30)
+	f.run(t, func() {
+		if _, err := f.reg.Sunset.Reschedule(f.hold.ID, newDate, f.deps()); err != nil {
+			t.Errorf("Reschedule: %v", err)
+		}
+	})
+
+	if n := f.deletes.Load(); n != 0 {
+		t.Fatalf("%d deletions sent to Radarr after rescheduling", n)
+	}
+	hold := f.current(t)
+	if hold == nil || hold.ExpiredAt != nil || hold.Status != db.SunsetStatusPending || !hold.DeletionDate.Equal(newDate) {
+		t.Fatalf("hold does not wait for its new date: %+v", hold)
+	}
+	if n := f.handOff(t); n != 0 {
+		t.Errorf("scan queued %d items before the new date", n)
+	}
+
+	// The cancelled job must not affect the deletion on the new date.
+	if err := f.db.Model(hold).Update("deletion_date", time.Now().UTC().Add(-time.Hour)).Error; err != nil {
+		t.Fatalf("reach new date: %v", err)
+	}
+	if n := f.handOff(t); n != 1 {
+		t.Errorf("scan queued %d items on the new date, want 1", n)
+	}
+	if f.reg.Deletion.IsCancelled(&hold.DiskGroupID, hold.IntegrationID, hold.ExternalID) {
+		t.Error("deletion on the new date is already cancelled")
+	}
+}
+
+// A job can be handed over without the reschedule seeing it in the queue.
+func TestSunsetClaims_RescheduleDuringHandoff(t *testing.T) {
+	f := newSunsetClaimsFixture(t)
+	f.run(t, func() {
+		if _, err := f.reg.Sunset.Reschedule(f.hold.ID, time.Now().UTC().AddDate(0, 0, 30), SunsetDeps{}); err != nil {
+			t.Errorf("Reschedule: %v", err)
+		}
+	})
+	if n := f.deletes.Load(); n != 0 {
+		t.Errorf("%d deletions sent to Radarr after rescheduling", n)
+	}
+	if f.current(t) == nil {
+		t.Error("hold was removed")
+	}
+}
+
+func TestSunsetClaims_RescheduleTooLate(t *testing.T) {
+	for name, status := range map[string]int{"deletion succeeds": http.StatusOK, "deletion fails": http.StatusInternalServerError} {
+		t.Run(name, func(t *testing.T) {
+			f := newSunsetClaimsFixture(t)
+			f.status.Store(int32(status)) //nolint:gosec // HTTP status codes fit
+			newDate := time.Now().UTC().AddDate(0, 0, 30)
+			f.onDelete = func() {
+				if _, err := f.reg.Sunset.Reschedule(f.hold.ID, newDate, f.deps()); !errors.Is(err, ErrSunsetDeleting) {
+					t.Errorf("Reschedule during the deletion = %v, want ErrSunsetDeleting", err)
+				}
+			}
+			f.run(t, func() {})
+
+			hold := f.current(t)
+			if status == http.StatusOK {
+				if hold != nil {
+					t.Error("hold of deleted media is still there")
+				}
+				return
+			}
+			if hold == nil || hold.ExpiredAt != nil || !hold.DeletionDate.Equal(newDate) {
+				t.Errorf("after a failed deletion, hold = %+v, want it to wait for the new date", hold)
+			}
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -135,10 +136,15 @@ func RegisterSunsetRoutes(g *echo.Group, reg *services.Registry) {
 			return apiError(c, http.StatusBadRequest, "Deletion date cannot be in the past")
 		}
 
-		item, err := reg.Sunset.Reschedule(uint(id), newDate)
-		if err != nil {
-			slog.Error("Failed to reschedule sunset item", "component", "routes", "id", id, "error", err)
+		item, err := reg.Sunset.Reschedule(uint(id), newDate, services.SunsetDeps{Deletion: reg.Deletion})
+		switch {
+		case errors.Is(err, services.ErrSunsetDeleting):
+			return apiError(c, http.StatusConflict, "Sunset item is already being deleted")
+		case errors.Is(err, services.ErrSunsetNotFound):
 			return apiError(c, http.StatusNotFound, "Sunset item not found")
+		case err != nil:
+			slog.Error("Failed to reschedule sunset item", "component", "routes", "id", id, "error", err)
+			return apiError(c, http.StatusInternalServerError, "Failed to reschedule sunset item")
 		}
 
 		return c.JSON(http.StatusOK, map[string]any{
