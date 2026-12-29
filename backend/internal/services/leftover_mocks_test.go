@@ -96,6 +96,9 @@ func (m *mockClientResolver) GetIntegrationConfig(_ uint) (*db.IntegrationConfig
 type mockSunsetQueueCleaner struct {
 	removedIDs   []uint
 	unclaimedIDs []uint
+	cancelledIDs []uint
+	holdGone     bool
+	claimErr     error
 }
 
 func (m *mockSunsetQueueCleaner) RemoveCompleted(id uint) error {
@@ -106,6 +109,15 @@ func (m *mockSunsetQueueCleaner) RemoveCompleted(id uint) error {
 func (m *mockSunsetQueueCleaner) UnclaimExpired(id uint) error {
 	m.unclaimedIDs = append(m.unclaimedIDs, id)
 	return nil
+}
+
+func (m *mockSunsetQueueCleaner) CancelHolds(ids []uint) error {
+	m.cancelledIDs = append(m.cancelledIDs, ids...)
+	return nil
+}
+
+func (m *mockSunsetQueueCleaner) IsClaimed(_ uint) (bool, error) {
+	return !m.holdGone, m.claimErr
 }
 
 type mockIntegration struct {

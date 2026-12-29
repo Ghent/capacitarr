@@ -1,0 +1,296 @@
+package services
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/time/rate"
+	"gorm.io/gorm"
+
+	"capacitarr/internal/config"
+	"capacitarr/internal/db"
+	"capacitarr/internal/integrations"
+)
+
+// sunsetClaimsFixture is a registry with one due sunset item, "Serenity", on a
+// fake Radarr server that counts deletions.
+type sunsetClaimsFixture struct {
+	reg     *Registry
+	db      *gorm.DB
+	hold    db.SunsetQueueItem
+	deletes atomic.Int32
+	status  atomic.Int32 // response to deletions
+}
+
+func newSunsetClaimsFixture(t *testing.T) *sunsetClaimsFixture {
+	t.Helper()
+	integrations.RegisterAllFactories()
+	database, bus, _ := setupSunsetTest(t)
+	f := &sunsetClaimsFixture{db: database}
+	f.status.Store(http.StatusOK)
+	radarr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			f.deletes.Add(1)
+			w.WriteHeader(int(f.status.Load()))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(radarr.Close)
+
+	f.reg = NewRegistry(database, bus, &config.Config{Database: filepath.Join(t.TempDir(), "test.db")})
+	if err := database.Model(&db.PreferenceSet{}).Where("id = 1").Update("deletions_enabled", true).Error; err != nil {
+		t.Fatalf("enable deletions: %v", err)
+	}
+	integration := db.IntegrationConfig{Type: "radarr", Name: "Radarr", URL: radarr.URL, APIKey: "key", Enabled: true}
+	group := db.DiskGroup{MountPath: "/mnt/sunset-claims", Mode: db.ModeSunset}
+	for _, row := range []any{&integration, &group} {
+		if err := database.Create(row).Error; err != nil {
+			t.Fatalf("seed %T: %v", row, err)
+		}
+	}
+	f.hold = db.SunsetQueueItem{
+		MediaName: "Serenity", MediaType: "movie", IntegrationID: integration.ID, ExternalID: "7",
+		DiskGroupID: group.ID, SizeBytes: 100, DeletionDate: time.Now().UTC().AddDate(0, 0, -1),
+	}
+	if err := database.Create(&f.hold).Error; err != nil {
+		t.Fatalf("seed hold: %v", err)
+	}
+	return f
+}
+
+func (f *sunsetClaimsFixture) deps() SunsetDeps {
+	return SunsetDeps{Deletion: f.reg.Deletion, Settings: f.reg.Settings}
+}
+
+// handOff runs the daily scan and returns how many items it queued.
+func (f *sunsetClaimsFixture) handOff(t *testing.T) int {
+	t.Helper()
+	n, err := f.reg.Sunset.ProcessExpired(f.deps())
+	if err != nil {
+		t.Fatalf("ProcessExpired: %v", err)
+	}
+	return n
+}
+
+// run starts the worker with the given grace period and waits for one job.
+func (f *sunsetClaimsFixture) run(t *testing.T, act func()) {
+	t.Helper()
+	f.reg.Deletion.SetTestPace(rate.NewLimiter(rate.Inf, 1), 100*time.Millisecond)
+	f.reg.Deletion.Start()
+	defer f.reg.Deletion.Stop()
+	if n := f.handOff(t); n != 1 {
+		t.Fatalf("handed off %d items, want 1", n)
+	}
+	act()
+	deadline := time.Now().Add(5 * time.Second)
+	for f.reg.Deletion.Processed()+f.reg.Deletion.Failed() < 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("job was not processed")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// current returns the hold, or nil if it was removed.
+func (f *sunsetClaimsFixture) current(t *testing.T) *db.SunsetQueueItem {
+	t.Helper()
+	var items []db.SunsetQueueItem
+	if err := f.db.Find(&items).Error; err != nil {
+		t.Fatalf("load holds: %v", err)
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	return &items[0]
+}
+
+func TestSunsetClaims_QueueOutcomes(t *testing.T) {
+	groupID := func(f *sunsetClaimsFixture) *uint { return &f.hold.DiskGroupID }
+	tests := []struct {
+		name     string
+		act      func(*testing.T, *sunsetClaimsFixture)
+		wantKept bool // the hold stays and the next scan retries it
+		deletes  int32
+	}{
+		{"deleted", func(*testing.T, *sunsetClaimsFixture) {}, false, 1},
+		{"deletion fails", func(_ *testing.T, f *sunsetClaimsFixture) {
+			f.status.Store(http.StatusInternalServerError)
+		}, true, 1},
+		{"cancelled in the deletion queue", func(t *testing.T, f *sunsetClaimsFixture) {
+			if !f.reg.Deletion.CancelDeletion(groupID(f), f.hold.IntegrationID, f.hold.ExternalID) {
+				t.Error("item is not queued")
+			}
+		}, false, 0},
+		{"snoozed", func(t *testing.T, f *sunsetClaimsFixture) {
+			if _, err := f.reg.Deletion.SnoozeDeletionItem(groupID(f), f.hold.IntegrationID, f.hold.ExternalID); err != nil {
+				t.Errorf("snooze: %v", err)
+			}
+		}, false, 0},
+		{"deletion queue cleared", func(_ *testing.T, f *sunsetClaimsFixture) {
+			f.reg.Deletion.ClearQueue()
+		}, false, 0},
+		{"deletions turned off", func(t *testing.T, f *sunsetClaimsFixture) {
+			prefs, err := f.reg.Settings.GetPreferences()
+			if err != nil {
+				t.Fatalf("preferences: %v", err)
+			}
+			prefs.DeletionsEnabled = false
+			if _, err := f.reg.Settings.UpdatePreferences(prefs); err != nil {
+				t.Errorf("turn off deletions: %v", err)
+			}
+		}, true, 0},
+		{"cancelled in the sunset queue", func(t *testing.T, f *sunsetClaimsFixture) {
+			if err := f.reg.Sunset.Cancel(f.hold.ID, f.deps()); err != nil {
+				t.Errorf("cancel: %v", err)
+			}
+		}, false, 0},
+		{"sunset queue cleared", func(t *testing.T, f *sunsetClaimsFixture) {
+			if n, err := f.reg.Sunset.CancelAll(f.deps()); err != nil || n != 1 {
+				t.Errorf("CancelAll = %d, %v", n, err)
+			}
+		}, false, 0},
+		{"hold removed without telling the deletion queue", func(t *testing.T, f *sunsetClaimsFixture) {
+			if err := f.reg.Sunset.Cancel(f.hold.ID, SunsetDeps{}); err != nil {
+				t.Errorf("cancel: %v", err)
+			}
+		}, false, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newSunsetClaimsFixture(t)
+			f.run(t, func() { tt.act(t, f) })
+
+			if got := f.deletes.Load(); got != tt.deletes {
+				t.Errorf("%d deletions sent to Radarr, want %d", got, tt.deletes)
+			}
+			hold := f.current(t)
+			if (hold != nil) != tt.wantKept {
+				t.Fatalf("hold kept = %v, want %v", hold != nil, tt.wantKept)
+			}
+			if hold == nil {
+				return
+			}
+			if hold.ExpiredAt != nil || hold.Status != db.SunsetStatusPending {
+				t.Errorf("hold is still claimed: %+v", hold)
+			}
+			if n := f.handOff(t); n != 1 {
+				t.Errorf("next scan queued %d items, want a retry", n)
+			}
+		})
+	}
+}
+
+func TestSunsetClaims_RecoverAfterCrash(t *testing.T) {
+	claimed := time.Now().UTC().Add(-time.Hour)
+	tests := []struct {
+		name        string
+		action      string // of an earlier deletion attempt, if any
+		attemptedAt time.Time
+		wantRemoved bool
+		wantFresh   bool // full countdown instead of a retry on the next scan
+	}{
+		{name: "still queued"},
+		{name: "deletion had started", action: db.ActionPendingDelete, attemptedAt: claimed.Add(time.Minute), wantFresh: true},
+		{name: "deletion had finished", action: db.ActionDeleted, attemptedAt: claimed.Add(time.Minute), wantRemoved: true},
+		{name: "deletion had failed", action: db.ActionCancelled, attemptedAt: claimed.Add(time.Minute)},
+		{name: "attempt belongs to an earlier claim", action: db.ActionPendingDelete, attemptedAt: claimed.Add(-time.Minute)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newSunsetClaimsFixture(t)
+			if err := f.db.Model(&f.hold).Updates(map[string]any{"expired_at": claimed, "status": db.SunsetStatusExpired}).Error; err != nil {
+				t.Fatalf("claim: %v", err)
+			}
+			if tt.action != "" {
+				if err := f.db.Create(&db.AuditLogEntry{
+					MediaName: "Serenity", MediaType: "movie", Action: tt.action, CreatedAt: tt.attemptedAt,
+					DiskGroupID: &f.hold.DiskGroupID, IntegrationID: &f.hold.IntegrationID, ExternalID: f.hold.ExternalID,
+				}).Error; err != nil {
+					t.Fatalf("seed audit entry: %v", err)
+				}
+			}
+
+			if n, err := f.reg.Sunset.RecoverClaims(30); err != nil || n != 1 {
+				t.Fatalf("RecoverClaims = %d, %v", n, err)
+			}
+
+			hold := f.current(t)
+			if tt.wantRemoved {
+				if hold != nil {
+					t.Error("hold of deleted media is still there")
+				}
+				return
+			}
+			if hold == nil || hold.ExpiredAt != nil || hold.Status != db.SunsetStatusPending {
+				t.Fatalf("hold was not released: %+v", hold)
+			}
+			if fresh := hold.DeletionDate.After(time.Now().AddDate(0, 0, 29)); fresh != tt.wantFresh {
+				t.Errorf("fresh countdown = %v, want %v", fresh, tt.wantFresh)
+			}
+		})
+	}
+}
+
+// RecoverClaims can only recognize an interrupted deletion if the worker's audit
+// entry carries the hold identity.
+func TestSunsetClaims_DeletionAuditHasIdentity(t *testing.T) {
+	f := newSunsetClaimsFixture(t)
+	f.run(t, func() {})
+	var entry db.AuditLogEntry
+	if err := f.db.Where("action = ?", db.ActionDeleted).First(&entry).Error; err != nil {
+		t.Fatalf("load audit entry: %v", err)
+	}
+	if entry.IntegrationID == nil || *entry.IntegrationID != f.hold.IntegrationID || entry.ExternalID != f.hold.ExternalID {
+		t.Errorf("audit entry has no identity: %+v", entry)
+	}
+}
+
+// Uses the registry's own wiring, because the deletion queue cannot restore
+// labels and posters by itself.
+func TestSunsetClaims_DeletionQueueCancelRestoresLabelAndPoster(t *testing.T) {
+	f := newSunsetClaimsFixture(t)
+	var labels, posters atomic.Int32
+	plex := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPut && r.URL.Query().Get("label[].tag.tag-") == "capacitarr-sunset":
+			labels.Add(1)
+		case r.Method == http.MethodPut && r.URL.Query().Get("poster.locked") == "0",
+			r.Method == http.MethodPost && r.URL.Path == "/library/metadata/99/posters":
+			posters.Add(1)
+		}
+	}))
+	t.Cleanup(plex.Close)
+
+	tmdbID := 16320
+	server := db.IntegrationConfig{Type: "plex", Name: "Plex", URL: plex.URL, APIKey: "key", Enabled: true}
+	if err := f.db.Create(&server).Error; err != nil {
+		t.Fatalf("seed Plex: %v", err)
+	}
+	if err := f.reg.Mapping.BulkUpsert([]db.MediaServerMapping{
+		{TmdbID: tmdbID, IntegrationID: server.ID, NativeID: "99", MediaType: "movie", Title: "Serenity"},
+	}); err != nil {
+		t.Fatalf("seed mapping: %v", err)
+	}
+	if err := f.db.Model(&f.hold).Updates(map[string]any{
+		"tmdb_id": tmdbID, "label_applied": true, "poster_overlay_active": true,
+	}).Error; err != nil {
+		t.Fatalf("mark hold: %v", err)
+	}
+
+	f.run(t, func() { f.reg.Deletion.ClearQueue() })
+
+	if f.current(t) != nil {
+		t.Error("hold was not removed")
+	}
+	if labels.Load() != 1 {
+		t.Errorf("label removed %d times, want once", labels.Load())
+	}
+	if posters.Load() != 1 {
+		t.Errorf("poster restored %d times, want once", posters.Load())
+	}
+}

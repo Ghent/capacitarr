@@ -95,7 +95,8 @@ type DeletionService struct {
 	batchFailed    atomic.Int64
 
 	// Cancellation skip-list. Items are added via CancelDeletion() and
-	// checked in processJob(). The map key is deleteJob.key().
+	// checked in processJob(). The map key is deleteJob.key() and the value is
+	// a cancelCause.
 	cancelled sync.Map
 
 	// Parallel tracking slice — holds queued items so callers can list and
@@ -188,11 +189,16 @@ type ClientResolver interface {
 }
 
 // SunsetQueueCleaner allows the DeletionService to close the sunset lifecycle.
-// RemoveCompleted is the live-delete path. UnclaimExpired is the simulate /
-// kill-switch path: never consume a hold as a side effect of simulating.
+// RemoveCompleted is the live-delete path. UnclaimExpired is the path for a
+// simulated, failed, or released deletion, which must not consume the hold.
+// CancelHolds is the path for a cancelled deletion: it removes the holds and
+// restores labels and posters. IsClaimed reports whether a hold still exists and
+// is handed to the DeletionService.
 type SunsetQueueCleaner interface {
 	RemoveCompleted(id uint) error
 	UnclaimExpired(id uint) error
+	CancelHolds(ids []uint) error
+	IsClaimed(id uint) (bool, error)
 }
 
 // SunsetHoldCreator creates a user-initiated sunset hold. No-op if the

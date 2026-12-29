@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -154,40 +155,86 @@ func (s *SunsetService) applyCreatePoster(item db.SunsetQueueItem, prefs db.Pref
 	}
 }
 
-// Cancel removes a sunset item. Removes the label from media servers.
-// Publishes sunset_cancelled event.
+// Cancel removes a sunset item, restores its label and poster, and cancels its
+// deletion if that is already queued. Publishes sunset_cancelled event.
 func (s *SunsetService) Cancel(entryID uint, deps SunsetDeps) error {
-	var item db.SunsetQueueItem
-	if err := s.db.First(&item, entryID).Error; err != nil {
-		return fmt.Errorf("find sunset item %d: %w", entryID, err)
+	removed, err := s.removeHolds(deps, "id = ?", entryID)
+	if err != nil {
+		return fmt.Errorf("cancel sunset item %d: %w", entryID, err)
 	}
-
-	// Restore poster overlay
-	if item.PosterOverlayActive && deps.PosterOverlay != nil && deps.Registry != nil {
-		if err := deps.PosterOverlay.RestoreOriginal(item, PosterDeps{Registry: deps.Registry, Mapping: deps.Mapping}); err != nil {
-			slog.Error("Failed to restore poster on cancel",
-				"component", "services", "mediaName", item.MediaName, "error", err)
-		}
+	if len(removed) == 0 {
+		return fmt.Errorf("find sunset item %d: %w", entryID, gorm.ErrRecordNotFound)
 	}
-
-	// Remove label from media servers
-	if item.LabelApplied && deps.Registry != nil && deps.Settings != nil {
-		if prefs, err := deps.Settings.GetPreferences(); err == nil && prefs.SunsetLabel != "" {
-			s.removeLabel(item, prefs.SunsetLabel, deps.Registry, deps.Mapping)
-		}
-	}
-
-	if err := s.db.Delete(&item).Error; err != nil {
-		return fmt.Errorf("delete sunset item %d: %w", entryID, err)
-	}
-
-	s.bus.Publish(events.SunsetCancelledEvent{
-		MediaName:   item.MediaName,
-		MediaType:   item.MediaType,
-		DiskGroupID: item.DiskGroupID,
-	})
-
+	s.publishCancelled(removed)
 	return nil
+}
+
+// CancelHolds is Cancel for several items. Items that are already gone are skipped.
+func (s *SunsetService) CancelHolds(ids []uint, deps SunsetDeps) error {
+	removed, err := s.removeHolds(deps, "id IN ?", ids)
+	if err != nil {
+		return fmt.Errorf("cancel sunset items: %w", err)
+	}
+	s.publishCancelled(removed)
+	return nil
+}
+
+func (s *SunsetService) publishCancelled(items []db.SunsetQueueItem) {
+	for _, item := range items {
+		s.bus.Publish(events.SunsetCancelledEvent{
+			MediaName:   item.MediaName,
+			MediaType:   item.MediaType,
+			DiskGroupID: item.DiskGroupID,
+		})
+	}
+}
+
+// removeHolds deletes the matching holds, cancels their queued deletions, and
+// restores labels and posters. The rows go first: media servers can be slow, and
+// neither the deletion worker nor a restart may act on a cancelled hold meanwhile.
+// Restore failures are logged.
+func (s *SunsetService) removeHolds(deps SunsetDeps, query string, args ...any) ([]db.SunsetQueueItem, error) {
+	var items []db.SunsetQueueItem
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where(query, args...).Find(&items).Error; err != nil {
+			return err
+		}
+		return tx.Where(query, args...).Delete(&db.SunsetQueueItem{}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+
+	if deps.Deletion != nil {
+		for _, item := range items {
+			deps.Deletion.CancelForHold(item.ID)
+		}
+	}
+
+	var label string
+	if deps.Settings != nil {
+		prefs, prefsErr := deps.Settings.GetPreferences()
+		if prefsErr != nil {
+			slog.Error("Failed to load preferences — sunset labels are not removed",
+				"component", "services", "error", prefsErr)
+		}
+		label = prefs.SunsetLabel
+	}
+	for _, item := range items {
+		if item.PosterOverlayActive && deps.PosterOverlay != nil && deps.Registry != nil {
+			if err := deps.PosterOverlay.RestoreOriginal(item, PosterDeps{Registry: deps.Registry, Mapping: deps.Mapping}); err != nil {
+				slog.Error("Failed to restore poster on sunset cancel",
+					"component", "services", "mediaName", item.MediaName, "error", err)
+			}
+		}
+		if item.LabelApplied && deps.Registry != nil && label != "" {
+			s.removeLabel(item, label, deps.Registry, deps.Mapping)
+		}
+	}
+	return items, nil
 }
 
 // Reschedule updates the deletion_date for a sunset item.
@@ -487,73 +534,16 @@ func (s *SunsetService) Escalate(diskGroupID uint, targetBytes int64, deps Sunse
 
 // CancelAll cancels all sunset items (emergency button). Returns count removed.
 func (s *SunsetService) CancelAll(deps SunsetDeps) (int, error) {
-	items, err := s.ListAll()
-	if err != nil {
-		return 0, err
-	}
-
-	for _, item := range items {
-		// Restore poster overlays before clearing
-		if item.PosterOverlayActive && deps.PosterOverlay != nil && deps.Registry != nil {
-			if err := deps.PosterOverlay.RestoreOriginal(item, PosterDeps{Registry: deps.Registry, Mapping: deps.Mapping}); err != nil {
-				slog.Error("Failed to restore poster during clear-all",
-					"component", "services", "mediaName", item.MediaName, "error", err)
-			}
-		}
-	}
-
-	if deps.Registry != nil && deps.Settings != nil {
-		if prefs, prefsErr := deps.Settings.GetPreferences(); prefsErr == nil && prefs.SunsetLabel != "" {
-			for _, item := range items {
-				if item.LabelApplied {
-					s.removeLabel(item, prefs.SunsetLabel, deps.Registry, deps.Mapping)
-				}
-			}
-		}
-	}
-
-	result := s.db.Where("1 = 1").Delete(&db.SunsetQueueItem{})
-	if result.Error != nil {
-		return 0, result.Error
-	}
-	return int(result.RowsAffected), nil
+	removed, err := s.removeHolds(deps, "1 = 1")
+	return len(removed), err
 }
 
 // CancelAllForDiskGroup cancels all sunset items for a specific disk group.
 // Production Exit (leaving sunset) calls this via SunsetGroupExiter so labels
-// and posters are restored and rows are deleted. Restore failures are logged;
-// rows are still deleted.
+// and posters are restored and rows are deleted.
 func (s *SunsetService) CancelAllForDiskGroup(diskGroupID uint, deps SunsetDeps) (int, error) {
-	items, err := s.ListForDiskGroup(diskGroupID)
-	if err != nil {
-		return 0, err
-	}
-
-	for _, item := range items {
-		// Restore poster overlays before clearing
-		if item.PosterOverlayActive && deps.PosterOverlay != nil && deps.Registry != nil {
-			if err := deps.PosterOverlay.RestoreOriginal(item, PosterDeps{Registry: deps.Registry, Mapping: deps.Mapping}); err != nil {
-				slog.Error("Failed to restore poster during disk-group clear",
-					"component", "services", "mediaName", item.MediaName, "error", err)
-			}
-		}
-	}
-
-	if deps.Registry != nil && deps.Settings != nil {
-		if prefs, prefsErr := deps.Settings.GetPreferences(); prefsErr == nil && prefs.SunsetLabel != "" {
-			for _, item := range items {
-				if item.LabelApplied {
-					s.removeLabel(item, prefs.SunsetLabel, deps.Registry, deps.Mapping)
-				}
-			}
-		}
-	}
-
-	result := s.db.Where("disk_group_id = ?", diskGroupID).Delete(&db.SunsetQueueItem{})
-	if result.Error != nil {
-		return 0, result.Error
-	}
-	return int(result.RowsAffected), nil
+	removed, err := s.removeHolds(deps, "disk_group_id = ?", diskGroupID)
+	return len(removed), err
 }
 
 // RemoveCompleted hard-deletes a sunset queue item after a live delete.
@@ -796,11 +786,16 @@ func (s *SunsetService) processExpiredItem(item db.SunsetQueueItem, prefs db.Pre
 	}
 
 	if queueErr := deps.Deletion.QueueFromSunset(&item); queueErr != nil {
-		slog.Error("Failed to queue sunset item for deletion (will retry next cycle)",
-			"component", "services", "mediaName", item.MediaName, "error", queueErr)
-		s.bus.Publish(events.EngineErrorEvent{
-			Error: fmt.Sprintf("sunset expiry queue failed for %q: %v", item.MediaName, queueErr),
-		})
+		if errors.Is(queueErr, ErrDeletionBusy) {
+			slog.Info("Sunset item is still finishing an earlier deletion (will retry next cycle)",
+				"component", "services", "mediaName", item.MediaName)
+		} else {
+			slog.Error("Failed to queue sunset item for deletion (will retry next cycle)",
+				"component", "services", "mediaName", item.MediaName, "error", queueErr)
+			s.bus.Publish(events.EngineErrorEvent{
+				Error: fmt.Sprintf("sunset expiry queue failed for %q: %v", item.MediaName, queueErr),
+			})
+		}
 		if unclaimErr := s.UnclaimExpired(item.ID); unclaimErr != nil {
 			slog.Error("Failed to clear sunset expired_at after queue failure",
 				"component", "services", "mediaName", item.MediaName, "error", unclaimErr)
@@ -843,6 +838,61 @@ func (s *SunsetService) UnclaimExpired(id uint) error {
 			"expired_at": gorm.Expr("NULL"),
 			"status":     db.SunsetStatusPending,
 		}).Error
+}
+
+// IsClaimed reports whether a hold exists and is handed to the DeletionService.
+// Satisfies deletion.SunsetQueueCleaner.
+func (s *SunsetService) IsClaimed(id uint) (bool, error) {
+	var count int64
+	err := s.db.Model(&db.SunsetQueueItem{}).
+		Where("id = ? AND expired_at IS NOT NULL", id).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// RecoverClaims releases holds that were still claimed when the app stopped. The
+// deletion queue is only in memory, so nothing else would. Call it at startup,
+// before anything can queue deletions.
+//
+// If the app stopped during or after the deletion itself, the media may be gone,
+// or replaced by the time of a retry. Those holds are removed when the audit log
+// says the deletion finished, and otherwise get a fresh countdown.
+func (s *SunsetService) RecoverClaims(sunsetDays int) (int, error) {
+	var items []db.SunsetQueueItem
+	if err := s.db.Where("expired_at IS NOT NULL").Find(&items).Error; err != nil {
+		return 0, fmt.Errorf("list claimed sunset items: %w", err)
+	}
+
+	for i, item := range items {
+		var attempts []db.AuditLogEntry
+		if err := s.db.
+			Where("disk_group_id = ? AND integration_id = ? AND external_id = ? AND action IN ?",
+				item.DiskGroupID, item.IntegrationID, item.ExternalID,
+				[]string{db.ActionDeleted, db.ActionPendingDelete}).
+			Order("id DESC").Limit(1).Find(&attempts).Error; err != nil {
+			return i, fmt.Errorf("find deletion of sunset item %d: %w", item.ID, err)
+		}
+		attempted := len(attempts) > 0 && !attempts[0].CreatedAt.Before(*item.ExpiredAt)
+
+		var err error
+		switch {
+		case attempted && attempts[0].Action == db.ActionDeleted:
+			err = s.RemoveCompleted(item.ID)
+		case attempted:
+			err = s.db.Model(&db.SunsetQueueItem{}).Where("id = ?", item.ID).
+				Updates(map[string]any{
+					"expired_at":    gorm.Expr("NULL"),
+					"status":        db.SunsetStatusPending,
+					"deletion_date": time.Now().UTC().AddDate(0, 0, sunsetDays),
+				}).Error
+		default:
+			err = s.UnclaimExpired(item.ID)
+		}
+		if err != nil {
+			return i, fmt.Errorf("release sunset item %d: %w", item.ID, err)
+		}
+	}
+	return len(items), nil
 }
 
 // ValidateSunsetConfig validates sunset-mode configuration on a disk group.

@@ -303,7 +303,7 @@ type AuditLogEntry struct {
 	Trigger         string    `gorm:"not null;default:'engine'" json:"trigger"`             // "engine", "user", "approval"
 	DryRunReason    string    `gorm:"not null;default:''" json:"dryRunReason"`              // "deletions_disabled", "execution_mode", "" (empty if not dry-run)
 	IntegrationID   *uint     `json:"integrationId,omitempty" gorm:"column:integration_id"` // FK to IntegrationConfig (nullable — preserved on integration delete)
-	ExternalID      string    `gorm:"not null;default:''" json:"externalId,omitempty"`      // External ID in the integration; set on dry-run entries, which are upserted by identity
+	ExternalID      string    `gorm:"not null;default:''" json:"externalId,omitempty"`      // External ID in the integration; set on dry-run entries, which are upserted by identity, and on sunset deletions, which are recovered by identity
 	DiskGroupID     *uint     `gorm:"index" json:"diskGroupId,omitempty"`                   // FK to DiskGroup (nullable — set by poller to scope audit entries per disk group)
 	CollectionGroup string    `gorm:"not null;default:''" json:"collectionGroup,omitempty"` // Groups collection deletions (e.g., "Sonic the Hedgehog Collection")
 	CreatedAt       time.Time `json:"createdAt"`

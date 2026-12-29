@@ -66,22 +66,7 @@ func NewRegistry(database *gorm.DB, bus *events.EventBus, cfg *config.Config) *R
 
 	sunsetSvc := NewSunsetService(database, bus)
 
-	// Wire cross-service dependencies that cannot be injected at construction
-	// time due to circular initialization (DeletionService needs Settings,
-	// Engine, Metrics, ApprovalReturner, ApprovalSnoozer, DiskGroups,
-	// ClientResolver, and SunsetCleaner but they are constructed in the same function).
 	integrationSvc := NewIntegrationService(database, bus)
-	deletionSvc.SetDependencies(DeletionDeps{
-		Settings:      settingsSvc,
-		Engine:        engineSvc,
-		Metrics:       metricsSvc,
-		Approval:      approvalSvc,
-		Snoozer:       approvalSvc,
-		DiskGroups:    diskGroupSvc,
-		Clients:       NewClientResolver(integrationSvc),
-		SunsetCleaner: sunsetSvc,
-		SunsetHolds:   sunsetSvc,
-	})
 
 	notifChannelSvc := NewNotificationChannelService(database, bus)
 	notifDispatch := NewNotificationDispatchService(bus, notifChannelSvc, nil, "")
@@ -128,9 +113,28 @@ func NewRegistry(database *gorm.DB, bus *events.EventBus, cfg *config.Config) *R
 		posterSvc.ValidateCache()
 	}
 
+	// Wire cross-service dependencies that cannot be injected at construction
+	// time due to circular initialization.
+	deletionSvc.SetDependencies(DeletionDeps{
+		Settings:   settingsSvc,
+		Engine:     engineSvc,
+		Metrics:    metricsSvc,
+		Approval:   approvalSvc,
+		Snoozer:    approvalSvc,
+		DiskGroups: diskGroupSvc,
+		Clients:    NewClientResolver(integrationSvc),
+		SunsetCleaner: &sunsetQueueCleaner{
+			SunsetService: sunsetSvc,
+			integration:   integrationSvc,
+			settings:      settingsSvc,
+			posterOverlay: reg.PosterOverlay,
+			mapping:       reg.Mapping,
+		},
+		SunsetHolds: sunsetSvc,
+	})
+
 	// Wire SettingsService's cross-service dependency on DeletionService
-	// so execution mode changes clear the deletion queue (prevents stale
-	// jobs from executing under the wrong mode).
+	// so turning deletions off empties the deletion queue.
 	settingsSvc.SetDeletionClearer(deletionSvc)
 
 	// Wire SettingsService's cross-service dependency on SunsetService

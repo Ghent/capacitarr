@@ -83,6 +83,7 @@ func (s *DeletionService) executeDeletion(job deleteJob, factorsJSON []byte) {
 			"enqueuedMode", job.EnqueuedMode, "forceDryRun", job.ForceDryRun)
 		s.failed.Add(1)
 		s.batchFailed.Add(1)
+		s.settleHold(job)
 		s.publishProgress()
 		return
 	}
@@ -97,12 +98,18 @@ func (s *DeletionService) executeDeletion(job deleteJob, factorsJSON []byte) {
 		DiskGroupID:     job.DiskGroupID,
 		CollectionGroup: job.CollectionGroup,
 	}
+	// Lets SunsetService.RecoverClaims find this entry after a crash.
+	if job.SunsetQueueItemID != 0 {
+		logEntry.IntegrationID = &job.Item.IntegrationID
+		logEntry.ExternalID = job.Item.ExternalID
+	}
 	intentID, intentErr := s.auditLog.CreateIntent(logEntry)
 	if intentErr != nil {
 		slog.Error("Failed to write pending delete audit — aborting live delete",
 			"component", "services", "media", job.Item.Title, "error", intentErr)
 		s.failed.Add(1)
 		s.batchFailed.Add(1)
+		s.settleHold(job)
 		s.publishProgress()
 		return
 	}
@@ -113,6 +120,7 @@ func (s *DeletionService) executeDeletion(job deleteJob, factorsJSON []byte) {
 		slog.Error("Deletion failed", "component", "services", "item", job.Item.Title, "error", err)
 		s.failed.Add(1)
 		s.batchFailed.Add(1)
+		s.settleHold(job)
 
 		if failErr := s.auditLog.FailIntent(intentID); failErr != nil {
 			s.auditFailIntentFailures.Add(1)
@@ -233,9 +241,13 @@ func (s *DeletionService) SnoozeDeletionItem(diskGroupID *uint, integrationID ui
 	}
 
 	// Remove from deletion queue. This fails if the item was processed since the lookup.
-	if !s.CancelDeletion(diskGroupID, integrationID, externalID) {
+	job, found := s.markCancelled(diskGroupID, integrationID, externalID)
+	if !found {
 		return nil, ErrDeletionNotQueued
 	}
+	// Remove the sunset hold last. Without the hold or the snooze, an engine run
+	// could pick the item again.
+	defer s.dismissHolds(job)
 
 	// Get snooze duration from preferences
 	prefs, err := s.settings.GetPreferences()

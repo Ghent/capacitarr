@@ -2,6 +2,8 @@ package deletion
 
 import (
 	"errors"
+	"log/slog"
+	"slices"
 	"time"
 
 	"capacitarr/internal/db"
@@ -17,22 +19,36 @@ var ErrDeletionNotQueued = errors.New("item not found in deletion queue")
 // ErrDeletionAmbiguous is returned when a title matches several queued items.
 var ErrDeletionAmbiguous = errors.New("several queued items have this name and type")
 
+// ErrDeletionBusy is returned when a sunset hold cannot be queued because an
+// earlier job for the same item is still finishing. The handoff can be retried.
+var ErrDeletionBusy = errors.New("an earlier deletion of this item is still finishing")
+
 // enqueue enqueues a media item for background deletion.
 // Starts or resets the grace period timer.
 // Jobs with the same hold identity already queued or in-flight are treated as success
 // (idempotent) so concurrent sunset/approval handoffs do not double-delete.
+// A sunset hold gets ErrDeletionBusy instead when the earlier job will not settle
+// this hold's claim, which would leave the hold stuck.
 func (s *DeletionService) enqueue(job deleteJob) error {
 	key := job.key()
 
 	s.queuedMu.Lock()
 	for _, existing := range s.queuedItems {
 		if existing.key() == key {
+			busy := job.SunsetQueueItemID != 0 &&
+				(existing.SunsetQueueItemID != job.SunsetQueueItemID || s.isJobCancelled(existing))
 			s.queuedMu.Unlock()
+			if busy {
+				return ErrDeletionBusy
+			}
 			return nil
 		}
 	}
 	if _, ok := s.inFlight[key]; ok {
 		s.queuedMu.Unlock()
+		if job.SunsetQueueItemID != 0 {
+			return ErrDeletionBusy
+		}
 		return nil
 	}
 	if len(s.queuedItems) >= 500 {
@@ -185,37 +201,59 @@ func (s *DeletionService) dequeueJob() (deleteJob, bool) {
 // Cancellation skip-list
 // ---------------------------------------------------------------------------
 
-// CancelDeletion marks a queued or in-flight item for cancellation. When
-// processJob encounters the item it will skip the actual deletion and log
-// the cancellation instead. Returns true if the item was found in the
-// queued items tracking slice or among jobs already dequeued but not yet
+// cancelCause records why a job was cancelled. It decides what happens to the
+// job's sunset hold.
+type cancelCause int
+
+const (
+	// cancelDismiss means the item should not be deleted, so its hold is removed.
+	cancelDismiss cancelCause = iota
+	// cancelRelease means deletions were turned off. The hold is kept and its
+	// claim released, because the kill switch must not consume sunset holds.
+	cancelRelease
+)
+
+// CancelDeletion marks a queued or in-flight item for cancellation and removes
+// its sunset hold. When processJob encounters the item it will skip the actual
+// deletion and log the cancellation instead. Returns true if the item was found
+// in the queued items tracking slice or among jobs already dequeued but not yet
 // finished (the rate-limiter wait between dequeue and processJob).
 //
 // Also resets the grace period timer if not currently processing, since
 // the queue was mutated.
 func (s *DeletionService) CancelDeletion(diskGroupID *uint, integrationID uint, externalID string) bool {
+	job, found := s.markCancelled(diskGroupID, integrationID, externalID)
+	if found {
+		s.dismissHolds(job)
+	}
+	return found
+}
+
+// markCancelled is CancelDeletion without removing the sunset hold.
+func (s *DeletionService) markCancelled(diskGroupID *uint, integrationID uint, externalID string) (deleteJob, bool) {
 	key := db.HoldKey(diskGroupID, integrationID, externalID)
 
 	// Check whether the item exists in the tracking slice or is in-flight.
 	s.queuedMu.Lock()
+	var job deleteJob
 	found := false
 	for _, item := range s.queuedItems {
 		if item.key() == key {
-			found = true
+			job, found = item, true
 			break
 		}
 	}
 	if !found {
-		_, found = s.inFlight[key]
+		job, found = s.inFlight[key]
 	}
 	queueSize := len(s.queuedItems)
 	if found {
-		s.cancelled.Store(key, true)
+		s.cancelled.Store(key, cancelDismiss)
 	}
 	s.queuedMu.Unlock()
 
 	if !found {
-		return false
+		return deleteJob{}, false
 	}
 
 	// Reset grace period on queue mutation if not processing
@@ -223,7 +261,59 @@ func (s *DeletionService) CancelDeletion(diskGroupID *uint, integrationID uint, 
 		s.resetGracePeriod(queueSize)
 	}
 
-	return true
+	return job, true
+}
+
+// CancelForHold cancels the queued or in-flight job of a sunset hold that the
+// caller has already removed.
+func (s *DeletionService) CancelForHold(holdID uint) {
+	s.queuedMu.Lock()
+	defer s.queuedMu.Unlock()
+	for _, job := range s.queuedItems {
+		if job.SunsetQueueItemID == holdID {
+			s.cancelled.Store(job.key(), cancelDismiss)
+		}
+	}
+	for key, job := range s.inFlight {
+		if job.SunsetQueueItemID == holdID {
+			s.cancelled.Store(key, cancelDismiss)
+		}
+	}
+}
+
+// dismissHolds removes the sunset holds of cancelled jobs and restores their
+// labels and posters. Holds that are already gone are skipped.
+func (s *DeletionService) dismissHolds(jobs ...deleteJob) {
+	var ids []uint
+	for _, job := range jobs {
+		if job.SunsetQueueItemID != 0 {
+			ids = append(ids, job.SunsetQueueItemID)
+		}
+	}
+	if len(ids) == 0 || s.sunsetCleaner == nil {
+		return
+	}
+	if err := s.sunsetCleaner.CancelHolds(ids); err != nil {
+		slog.Error("Failed to remove sunset holds of cancelled deletions",
+			"component", "services", "sunsetItemIDs", ids, "error", err)
+	}
+}
+
+// settleHold ends the claim on the sunset hold of a job that did not delete its
+// media. The sunset scan skips claimed holds, so a hold left claimed is stuck.
+func (s *DeletionService) settleHold(job deleteJob) {
+	if job.SunsetQueueItemID == 0 || s.sunsetCleaner == nil {
+		return
+	}
+	if cause, ok := s.cancelled.Load(job.key()); ok && cause == cancelDismiss {
+		s.dismissHolds(job)
+		return
+	}
+	if err := s.sunsetCleaner.UnclaimExpired(job.SunsetQueueItemID); err != nil {
+		slog.Error("Failed to release sunset hold",
+			"component", "services", "media", job.Item.Title,
+			"sunsetItemID", job.SunsetQueueItemID, "error", err)
+	}
 }
 
 // IsCancelled checks whether a given item has been marked for cancellation.
@@ -239,28 +329,50 @@ func (s *DeletionService) isJobCancelled(job deleteJob) bool {
 }
 
 // clearInFlight removes a job from the in-flight map once processJob finishes.
+// Its cancellation goes too: one that arrived too late to stop this job must not
+// cancel the item's next deletion.
 func (s *DeletionService) clearInFlight(job deleteJob) {
 	s.queuedMu.Lock()
 	delete(s.inFlight, job.key())
+	s.cancelled.Delete(job.key())
 	s.queuedMu.Unlock()
 }
 
 // ClearQueue cancels all items currently in the deletion queue, including
-// jobs already dequeued but not yet finished. Returns the number of items
-// cancelled. Resets the grace period timer.
+// jobs already dequeued but not yet finished, and removes their sunset holds.
+// Returns the number of items cancelled.
 func (s *DeletionService) ClearQueue() int {
+	jobs := s.cancelAll(cancelDismiss)
+	s.dismissHolds(jobs...)
+	return len(jobs)
+}
+
+// ReleaseQueue empties the deletion queue because deletions were turned off.
+// Unlike ClearQueue it keeps sunset holds, so they are retried when deletions
+// are turned on again. Returns the number of items cancelled.
+func (s *DeletionService) ReleaseQueue() int {
+	return len(s.cancelAll(cancelRelease))
+}
+
+// cancelAll marks every queued and in-flight job as cancelled and wakes the
+// worker to finish them.
+func (s *DeletionService) cancelAll(cause cancelCause) []deleteJob {
 	s.queuedMu.Lock()
-	count := len(s.queuedItems)
-	for _, job := range s.queuedItems {
-		s.cancelled.Store(job.key(), true)
+	jobs := slices.Clone(s.queuedItems)
+	for _, job := range s.inFlight {
+		jobs = append(jobs, job)
 	}
-	for key := range s.inFlight {
-		s.cancelled.Store(key, true)
-		count++
+	for _, job := range jobs {
+		if cause == cancelDismiss {
+			s.cancelled.Store(job.key(), cause)
+		} else {
+			// Do not replace the user's own cancellation.
+			s.cancelled.LoadOrStore(job.key(), cause)
+		}
 	}
 	s.queuedMu.Unlock()
 
-	// Stop the grace timer since there's nothing to process
+	// Stop the grace timer since there's nothing to delete
 	s.graceTimerMu.Lock()
 	if s.graceTimer != nil {
 		s.graceTimer.Stop()
@@ -269,6 +381,16 @@ func (s *DeletionService) ClearQueue() int {
 	s.graceTimerMu.Unlock()
 	s.graceActive.Store(false)
 
+	// An item queued in the meantime still gets its full grace period.
+	s.queuedMu.Lock()
+	queueSize := len(s.queuedItems)
+	added := slices.ContainsFunc(s.queuedItems, func(job deleteJob) bool { return !s.isJobCancelled(job) })
+	s.queuedMu.Unlock()
+	if added && !s.processing.Load() {
+		s.resetGracePeriod(queueSize)
+		return jobs
+	}
+
 	// Publish grace period deactivation
 	s.bus.Publish(events.DeletionGracePeriodEvent{
 		RemainingSeconds: 0,
@@ -276,7 +398,11 @@ func (s *DeletionService) ClearQueue() int {
 		Active:           false,
 	})
 
-	return count
+	// Cancelled jobs would otherwise stay queued until the next enqueue, and
+	// block their items from being queued again.
+	s.poke()
+
+	return jobs
 }
 
 // ClearQueueForDiskGroup cancels all queued items associated with a specific
@@ -287,13 +413,13 @@ func (s *DeletionService) ClearQueueForDiskGroup(diskGroupID uint) int {
 	var count int
 	for _, job := range s.queuedItems {
 		if job.DiskGroupID != nil && *job.DiskGroupID == diskGroupID {
-			s.cancelled.Store(job.key(), true)
+			s.cancelled.Store(job.key(), cancelDismiss)
 			count++
 		}
 	}
 	for _, job := range s.inFlight {
 		if job.DiskGroupID != nil && *job.DiskGroupID == diskGroupID {
-			s.cancelled.Store(job.key(), true)
+			s.cancelled.Store(job.key(), cancelDismiss)
 			count++
 		}
 	}

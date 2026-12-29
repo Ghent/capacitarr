@@ -67,15 +67,28 @@ The sunset queue holds all items that are scheduled for future deletion. Each it
 |--------|-------------|
 | `pending` | Item is in the countdown period. Labels and poster overlays are active. |
 | `saved` | Item was rescued by the daily rescore -- its score dropped significantly due to recent activity. |
-| `expired` | Countdown reached zero and the item was handed to DeletionService for deletion. |
+| `expired` | The item was handed to the deletion queue, because its countdown reached zero or usage reached the critical threshold. |
+
+### When an Item Is Not Deleted
+
+An item stays in the sunset queue until its media is deleted. If that does not happen, the reason decides what comes next:
+
+| What happened | Result |
+|---------------|--------|
+| The deletion failed, for example because Radarr was offline | The item is retried by the daily scan, or by the next engine run if usage is at the critical threshold. |
+| You cancelled or snoozed it in the deletion queue, or cleared that queue | The item leaves the sunset queue. Its original poster is restored and the sunset label is removed. |
+| Deletions were turned off | The item stays in the sunset queue and is deleted after you turn deletions on again. |
+| Capacitarr stopped before deleting it | The item is retried by the daily scan. If the deletion may already have started, the item gets a new full countdown instead. |
+
+Cancelling does not protect an item forever. A later engine run can pick it again, with a new full countdown. A snoozed item is not picked until the snooze ends. To protect an item permanently, use a rule.
 
 ### Management Actions
 
 | Action | Description |
 |--------|-------------|
-| **Cancel** | Remove a single item from the queue. Restores the original poster and removes the sunset label. |
+| **Cancel** | Remove a single item from the queue. Restores the original poster and removes the sunset label. If the item is waiting in the deletion queue, that deletion is cancelled too. |
 | **Reschedule** | Change the deletion date for a single item. |
-| **Clear All** | Cancel all items in the queue. Restores all posters and removes all labels. |
+| **Clear All** | Cancel all items in the queue, including those waiting in the deletion queue. Restores all posters and removes all labels. |
 
 ## Media Server Labels
 
@@ -86,7 +99,7 @@ Labels are automatically applied to items in the sunset queue so they are visibl
 | **Sunset label** | `capacitarr-sunset` | When an item enters the sunset queue |
 | **Saved label** | `capacitarr-saved` | When an item is saved by the daily rescore |
 
-Labels are removed when items are cancelled, expire (before deletion handoff), or when the saved marker duration elapses.
+Labels are removed when items are cancelled or when the saved marker duration elapses. They stay on an item that is waiting to be deleted.
 
 The **Refresh Labels** action re-applies the sunset label to any pending queue items where label application previously failed (e.g., due to missing media server mappings). It only targets items with `labelApplied = false`.
 
@@ -102,7 +115,7 @@ Poster overlays modify the item's poster image on connected media servers to vis
 | `countdown` | Overlays "Leaving in X days" on the poster, updated as the countdown progresses. |
 | `simple` | Overlays "Leaving soon" on the poster (static text, no countdown number). |
 
-Original posters are cached in `/config/posters/originals/` before any overlay is applied. The original is restored when an item is cancelled, saved, expires (before deletion), or when the saved marker duration elapses.
+Original posters are cached in `/config/posters/originals/` before any overlay is applied. The original is restored when an item is cancelled or when the saved marker duration elapses. The overlay stays on an item that is waiting to be deleted.
 
 ### Poster Actions
 

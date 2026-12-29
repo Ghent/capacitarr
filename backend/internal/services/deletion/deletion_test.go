@@ -112,6 +112,10 @@ func (m *mockClientResolver) GetIntegrationConfig(_ uint) (*db.IntegrationConfig
 type mockSunsetQueueCleaner struct {
 	removedIDs   []uint
 	unclaimedIDs []uint
+	cancelMu     sync.Mutex // the worker and the cancelling caller both remove holds
+	cancelledIDs []uint
+	holdGone     bool
+	claimErr     error
 }
 
 func (m *mockSunsetQueueCleaner) RemoveCompleted(id uint) error {
@@ -122,6 +126,17 @@ func (m *mockSunsetQueueCleaner) RemoveCompleted(id uint) error {
 func (m *mockSunsetQueueCleaner) UnclaimExpired(id uint) error {
 	m.unclaimedIDs = append(m.unclaimedIDs, id)
 	return nil
+}
+
+func (m *mockSunsetQueueCleaner) CancelHolds(ids []uint) error {
+	m.cancelMu.Lock()
+	defer m.cancelMu.Unlock()
+	m.cancelledIDs = append(m.cancelledIDs, ids...)
+	return nil
+}
+
+func (m *mockSunsetQueueCleaner) IsClaimed(_ uint) (bool, error) {
+	return !m.holdGone, m.claimErr
 }
 
 // mockIntegration implements integrations.Integration for deletion tests.
@@ -485,9 +500,9 @@ func TestDeletionService_Stop_ReleasesQueueDuringGracePeriod(t *testing.T) {
 	}
 }
 
-// Cancelling or snoozing marks the item in memory only. If shutdown unclaimed it,
-// the next sunset scan would queue it for deletion again.
-func TestDeletionService_Stop_KeepsCancelledSunsetItemsClaimed(t *testing.T) {
+// If shutdown released a cancelled item for retry, the next sunset scan would
+// queue it for deletion again.
+func TestDeletionService_Stop_RemovesHoldsOfCancelledItems(t *testing.T) {
 	svc := newTestDeletionService(newTestBus(t), NewAuditLogService(setupTestDB(t)))
 	cleaner := &mockSunsetQueueCleaner{}
 	svc.SetDependencies(DeletionDeps{
@@ -524,6 +539,9 @@ func TestDeletionService_Stop_KeepsCancelledSunsetItemsClaimed(t *testing.T) {
 	}
 	if len(cleaner.unclaimedIDs) != 1 || cleaner.unclaimedIDs[0] != 42 {
 		t.Errorf("unclaimed sunset IDs = %v, want only the uncancelled [42]", cleaner.unclaimedIDs)
+	}
+	if !slices.Contains(cleaner.cancelledIDs, 41) || slices.Contains(cleaner.cancelledIDs, 42) {
+		t.Errorf("removed sunset holds = %v, want only the cancelled 41", cleaner.cancelledIDs)
 	}
 }
 

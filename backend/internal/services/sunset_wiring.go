@@ -3,8 +3,44 @@ package services
 import (
 	"log/slog"
 
+	"capacitarr/internal/db"
 	"capacitarr/internal/integrations"
 )
+
+// sunsetQueueCleaner implements deletion.SunsetQueueCleaner. It adds the
+// dependencies that CancelHolds needs to restore labels and posters.
+type sunsetQueueCleaner struct {
+	*SunsetService
+	integration   *IntegrationService
+	settings      SettingsReader
+	posterOverlay *PosterOverlayService
+	mapping       *MappingService
+}
+
+// CancelHolds removes sunset holds whose queued deletion was cancelled.
+func (c *sunsetQueueCleaner) CancelHolds(ids []uint) error {
+	// The worker repeats the removal in case the first one failed. Usually nothing
+	// is left, and building the registry would be wasted.
+	var count int64
+	if err := c.db.Model(&db.SunsetQueueItem{}).Where("id IN ?", ids).Count(&count).Error; err != nil {
+		return err
+	}
+	if count == 0 {
+		return nil
+	}
+
+	registry, err := c.integration.BuildIntegrationRegistry()
+	if err != nil {
+		slog.Error("Failed to build integration registry for sunset cancel — labels and posters are not restored",
+			"component", "registry", "error", err)
+	}
+	return c.SunsetService.CancelHolds(ids, SunsetDeps{
+		Registry:      registry,
+		Settings:      c.settings,
+		PosterOverlay: c.posterOverlay,
+		Mapping:       c.mapping,
+	})
+}
 
 // sunsetGroupExiterAdapter implements SunsetGroupExiter by building SunsetDeps
 // the same way the sunset cancel route does, then calling CancelAllForDiskGroup.
