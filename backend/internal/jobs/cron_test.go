@@ -2,10 +2,14 @@ package jobs
 
 import (
 	"testing"
+	"time"
 
 	"capacitarr/internal/config"
 	"capacitarr/internal/db"
+	"capacitarr/internal/db/dbtest"
+	"capacitarr/internal/engine"
 	"capacitarr/internal/events"
+	"capacitarr/internal/integrations"
 	"capacitarr/internal/services"
 
 	_ "github.com/ncruces/go-sqlite3/embed" // load the embedded SQLite WASM binary
@@ -96,4 +100,65 @@ func TestWrapJob_RecoversPanic(_ *testing.T) {
 		panic("boom")
 	})
 	wrapped() // must not panic
+}
+
+// A hold is saved when its score has dropped since it was queued. If an input of
+// the score cannot be loaded, the drop may not be real, so the hold must stay.
+func TestProcessSunset_RescoresOnlyWithAllInputs(t *testing.T) {
+	tests := []struct {
+		name       string
+		failTable  string
+		wantStatus string
+	}{
+		{"all inputs loaded", "", db.SunsetStatusSaved},
+		{"preferences failed", "preference_sets", db.SunsetStatusPending},
+		{"weights failed", "scoring_factor_weights", db.SunsetStatusPending},
+		{"rules failed", "custom_rules", db.SunsetStatusPending},
+		{"integrations failed", "integration_configs", db.SunsetStatusPending},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reg := setupCronTestDB(t)
+			seedDroppedHold(t, reg)
+			if tt.failTable != "" {
+				dbtest.Fail(t, reg.DB, dbtest.Read, tt.failTable, 0)
+			}
+
+			processSunset(reg)
+
+			var hold db.SunsetQueueItem
+			if err := reg.DB.First(&hold).Error; err != nil {
+				t.Fatalf("Failed to load the hold: %v", err)
+			}
+			if hold.Status != tt.wantStatus {
+				t.Errorf("status = %q, want %q", hold.Status, tt.wantStatus)
+			}
+		})
+	}
+}
+
+// seedDroppedHold queues a hold with a high score and caches a library in which
+// the same show now scores low.
+func seedDroppedHold(t *testing.T, reg *services.Registry) {
+	t.Helper()
+	integration := db.IntegrationConfig{Type: "sonarr", Name: "Sonarr", URL: "http://sonarr.invalid", APIKey: "key"}
+	group := db.DiskGroup{MountPath: "/media", TotalBytes: 100, UsedBytes: 50}
+	weight := db.ScoringFactorWeight{FactorKey: "file_size", Weight: 10}
+	for _, row := range []any{&integration, &group, &weight} {
+		if err := reg.DB.Create(row).Error; err != nil {
+			t.Fatalf("Failed to seed %T: %v", row, err)
+		}
+	}
+	hold := db.SunsetQueueItem{
+		MediaName: "Firefly", MediaType: "show", IntegrationID: integration.ID, ExternalID: "ext-1",
+		SizeBytes: 50 << 30, Score: 1.0, DiskGroupID: group.ID, Trigger: db.TriggerEngine,
+		Status: db.SunsetStatusPending, DeletionDate: time.Now().UTC().AddDate(0, 0, 30),
+	}
+	if err := reg.DB.Create(&hold).Error; err != nil {
+		t.Fatalf("Failed to seed the hold: %v", err)
+	}
+	reg.Preview.SetPreviewCache([]integrations.MediaItem{{
+		Title: "Firefly", Type: integrations.MediaTypeShow, IntegrationID: integration.ID, ExternalID: "ext-1",
+		SizeBytes: 2 << 30,
+	}}, db.PreferenceSet{}, nil, nil, engine.NewEvaluationContext(nil, nil))
 }
