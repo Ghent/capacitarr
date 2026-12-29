@@ -349,7 +349,8 @@ import {
 import { formatBytes } from '~/utils/format';
 import { groupEvaluatedItems } from '~/utils/groupPreview';
 import type { PreviewGroup } from '~/utils/groupPreview';
-import type { EvaluatedItem, SelectedDetailItem, CustomRule } from '~/types/api';
+import type { EvaluatedItem, CustomRule } from '~/types/api';
+import type { SelectedDetailItem } from '~/types/api-extra';
 
 const { viewMode } = useDisplayPrefs();
 

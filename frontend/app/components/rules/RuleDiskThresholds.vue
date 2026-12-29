@@ -433,7 +433,8 @@ import {
 import { modeIcon, modeActivePillClasses } from '~/utils/diskGroupMode';
 import { toast } from 'vue-sonner';
 import { MODE_DRY_RUN, MODE_APPROVAL, MODE_AUTO, MODE_SUNSET } from '~/constants';
-import type { DiskGroup, ApiError } from '~/types/api';
+import type { DiskGroup } from '~/types/api';
+import type { ApiError } from '~/types/api-extra';
 
 const GB = 1_073_741_824;
 const TB = 1_099_511_627_776;

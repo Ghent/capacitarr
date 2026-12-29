@@ -4,8 +4,6 @@
  */
 import type { DeletionProgress, EngineHistoryPoint } from '~/types/api';
 
-export type { EngineHistoryPoint };
-
 export const DATE_RANGE_VALUES = ['1h', '6h', '24h', '7d', '30d', 'all'] as const;
 export type DateRangeValue = (typeof DATE_RANGE_VALUES)[number];
 

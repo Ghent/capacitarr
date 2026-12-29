@@ -1,6 +1,8 @@
 /**
  * Client-only types that are not REST resources in the published OpenAPI spec.
  * Resource types live in generated/openapi.ts and are re-exported from api.ts.
+ * Import these from here: Nuxt scans this folder for auto-imports and warns when
+ * two files export the same name.
  */
 
 export interface ApiError {

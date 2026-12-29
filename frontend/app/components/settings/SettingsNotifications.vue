@@ -253,7 +253,8 @@ import {
   ChevronRightIcon,
 } from 'lucide-vue-next';
 import DiscordIcon from '~/components/icons/DiscordIcon.vue';
-import type { NotificationChannel, ApiError } from '~/types/api';
+import type { NotificationChannel } from '~/types/api';
+import type { ApiError } from '~/types/api-extra';
 import { toast } from 'vue-sonner';
 
 const api = useApi();
