@@ -34,7 +34,7 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 
 ## Database changes
 
-- Only the numbered migrations in `backend/internal/db/migrations/` change the schema of existing tables. Do not add schema changes to startup code.
+- Only the numbered migrations in `backend/internal/db/migrations/` change the schema. Do not add schema changes to startup code. Startup only checks the database, and stops if a table or column is missing.
 - Do not edit a migration that has been released, except for its comments. Databases that already ran it would not get the change. Add a new migration instead.
 - Write migrations in SQL. Use Go only for logic SQL cannot express, such as renaming a column only if it exists. See `00025_rename_execution_mode.go`.
 - Default preferences are declared on the `PreferenceSet` model. A migration that adds a preference must use the same default. The seed code must not repeat them.

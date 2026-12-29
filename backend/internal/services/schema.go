@@ -3,7 +3,6 @@ package services
 import (
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"gorm.io/gorm"
 
@@ -25,17 +24,16 @@ func (e SchemaError) String() string {
 	return fmt.Sprintf("%s: %s", e.Problem, e.Table)
 }
 
-// SchemaReport summarizes the results of a schema validation and repair cycle.
+// SchemaReport summarizes the results of the startup database checks.
 type SchemaReport struct {
-	IntegrityOK    bool
-	RepairsApplied []string      // e.g., "created table media_cache"
-	Errors         []SchemaError // non-empty = fatal, app must not start
+	IntegrityOK bool
+	Errors      []SchemaError // non-empty = fatal, app must not start
 }
 
 // SchemaService validates database integrity and schema correctness at startup.
 // It is a bootstrap component — not added to the service registry. It runs once
-// during startup (after Goose migrations, before NewRegistry()), performs
-// validation and repair, then is discarded.
+// during startup (after Goose migrations, before NewRegistry()), checks the
+// database without changing it, then is discarded.
 type SchemaService struct {
 	database *gorm.DB
 }
@@ -45,10 +43,8 @@ func NewSchemaService(database *gorm.DB) *SchemaService {
 	return &SchemaService{database: database}
 }
 
-// allModels lists every GORM model struct used in the application. Used by
-// repair() for AutoMigrate and by validate() for schema comparison. New models
-// must be appended here — the schema_test.go TestAllModelsComplete test verifies
-// this list stays in sync with the actual database tables.
+// allModels lists every GORM model struct used in the application. New
+// models must be appended here, or startup does not check their tables.
 var allModels = []any{
 	&db.AuthConfig{},
 	&db.AuthSession{},
@@ -71,13 +67,15 @@ var allModels = []any{
 	&db.MediaServerMapping{},
 }
 
-// ValidateAndRepair runs the full startup schema validation sequence:
+// Validate runs the startup database checks:
 //  1. PRAGMA integrity_check — detect SQLite file corruption
-//  2. AutoMigrate — additive repair for missing tables
-//  3. Schema validation — verify all GORM models match the live schema
+//  2. Schema check — verify all GORM models match the live schema
+//
+// It never creates what is missing. The migrations create every table, so a
+// missing one means data was lost, and an empty replacement would hide that.
 //
 // Returns a SchemaReport. If report.Errors is non-empty, the app must not start.
-func (s *SchemaService) ValidateAndRepair() (*SchemaReport, error) {
+func (s *SchemaService) Validate() (*SchemaReport, error) {
 	report := &SchemaReport{}
 
 	// Step 1: PRAGMA integrity_check
@@ -87,12 +85,8 @@ func (s *SchemaService) ValidateAndRepair() (*SchemaReport, error) {
 	}
 	report.IntegrityOK = true
 
-	// Step 2: AutoMigrate — additive repair
-	repairs := s.repair()
-	report.RepairsApplied = repairs
-
-	// Step 3: Schema validation
-	report.Errors = s.validate()
+	// Step 2: Schema check
+	report.Errors = s.checkSchema()
 
 	return report, nil
 }
@@ -111,56 +105,11 @@ func (s *SchemaService) checkIntegrity() error {
 	return nil
 }
 
-// repair creates missing tables using AutoMigrate. Only tables that do NOT
-// already exist are passed to AutoMigrate. Tables that exist are managed by
-// Goose migrations and must NOT be touched — GORM's AutoMigrate on SQLite
-// triggers destructive temp-table rebuilds when it detects DDL differences
-// between GORM tags and the Goose-created schema (e.g., NOT NULL, DEFAULT
-// clauses, comment syntax). This causes data loss: the rebuild copies only
-// columns it knows about, resetting user-customized values (like thresholds)
-// to schema defaults.
-func (s *SchemaService) repair() []string {
-	migrator := s.database.Migrator()
-	var repairs []string
-
-	// Collect only models whose tables are missing
-	var missingModels []any
-	for _, model := range allModels {
-		if !migrator.HasTable(model) {
-			missingModels = append(missingModels, model)
-		}
-	}
-
-	if len(missingModels) == 0 {
-		return repairs
-	}
-
-	// Run AutoMigrate only on missing tables
-	if err := s.database.AutoMigrate(missingModels...); err != nil {
-		slog.Error("AutoMigrate failed", "component", "schema", "error", err)
-		return repairs
-	}
-
-	// Report what was created
-	for _, model := range missingModels {
-		name := tableName(model)
-		if migrator.HasTable(model) {
-			repairs = append(repairs, fmt.Sprintf("created table %s", name))
-		}
-	}
-
-	if len(repairs) > 0 {
-		slog.Info("AutoMigrate created missing tables", "component", "schema", "repairs", strings.Join(repairs, ", "))
-	}
-
-	return repairs
-}
-
-// validate checks that every GORM model's table and columns exist in the live
+// checkSchema checks that every GORM model's table and columns exist in the live
 // database. Returns a slice of errors — if non-empty, the app must not start.
 // Extra columns (present in DB but not in GORM model) are logged as warnings
 // but not treated as errors.
-func (s *SchemaService) validate() []SchemaError {
+func (s *SchemaService) checkSchema() []SchemaError {
 	migrator := s.database.Migrator()
 	var errors []SchemaError
 
