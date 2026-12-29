@@ -295,8 +295,8 @@ func TestAuditLogService_BulkUpsertDryRun(t *testing.T) {
 
 	t.Run("creates new dry-run entries", func(t *testing.T) {
 		entries := []db.AuditLogEntry{
-			{MediaName: "Firefly", MediaType: "show", SizeBytes: 5000, Score: 0.9, Trigger: db.TriggerEngine, DryRunReason: "mode"},
-			{MediaName: "Serenity", MediaType: "movie", SizeBytes: 3000, Score: 0.7, Trigger: db.TriggerEngine, DryRunReason: "mode"},
+			{MediaName: "Firefly", ExternalID: "1", MediaType: "show", SizeBytes: 5000, Score: 0.9, Trigger: db.TriggerEngine, DryRunReason: "mode"},
+			{MediaName: "Serenity", ExternalID: "2", MediaType: "movie", SizeBytes: 3000, Score: 0.7, Trigger: db.TriggerEngine, DryRunReason: "mode"},
 		}
 		if err := svc.BulkUpsertDryRun(entries); err != nil {
 			t.Fatalf("BulkUpsertDryRun returned error: %v", err)
@@ -311,7 +311,7 @@ func TestAuditLogService_BulkUpsertDryRun(t *testing.T) {
 
 	t.Run("updates existing dry-run entries on second call", func(t *testing.T) {
 		entries := []db.AuditLogEntry{
-			{MediaName: "Firefly", MediaType: "show", SizeBytes: 6000, Score: 0.95, Trigger: db.TriggerEngine, DryRunReason: "mode"},
+			{MediaName: "Firefly", ExternalID: "1", MediaType: "show", SizeBytes: 6000, Score: 0.95, Trigger: db.TriggerEngine, DryRunReason: "mode"},
 		}
 		if err := svc.BulkUpsertDryRun(entries); err != nil {
 			t.Fatalf("BulkUpsertDryRun returned error: %v", err)
@@ -337,8 +337,8 @@ func TestAuditLogService_BulkUpsertDryRun(t *testing.T) {
 
 	t.Run("handles mixed creates and updates", func(t *testing.T) {
 		entries := []db.AuditLogEntry{
-			{MediaName: "Serenity", MediaType: "movie", SizeBytes: 4000, Score: 0.8, Trigger: db.TriggerEngine, DryRunReason: "mode"},       // update
-			{MediaName: "Serenity 2", MediaType: "movie", SizeBytes: 2000, Score: 0.5, Trigger: db.TriggerEngine, DryRunReason: "disabled"}, // create
+			{MediaName: "Serenity", ExternalID: "2", MediaType: "movie", SizeBytes: 4000, Score: 0.8, Trigger: db.TriggerEngine, DryRunReason: "mode"},       // update
+			{MediaName: "Serenity 2", ExternalID: "3", MediaType: "movie", SizeBytes: 2000, Score: 0.5, Trigger: db.TriggerEngine, DryRunReason: "disabled"}, // create
 		}
 		if err := svc.BulkUpsertDryRun(entries); err != nil {
 			t.Fatalf("BulkUpsertDryRun returned error: %v", err)
@@ -350,6 +350,46 @@ func TestAuditLogService_BulkUpsertDryRun(t *testing.T) {
 			t.Errorf("expected 3 dry-run entries, got %d", count)
 		}
 	})
+}
+
+func TestAuditLogService_DryRunIdentityIsNotTitle(t *testing.T) {
+	database := setupTestDB(t)
+	svc := NewAuditLogService(database)
+	int1, int2 := seedTestIntegration(t, database), seedTestIntegration(t, database)
+	group := db.DiskGroup{MountPath: "/mnt/media"}
+	if err := database.Create(&group).Error; err != nil {
+		t.Fatalf("create disk group: %v", err)
+	}
+
+	entries := []db.AuditLogEntry{
+		{IntegrationID: int1, ExternalID: "1"},
+		{IntegrationID: int1, ExternalID: "2"},
+		{IntegrationID: int2, ExternalID: "1"},
+		{IntegrationID: int1, ExternalID: "1", DiskGroupID: &group.ID},
+	}
+	for i := range entries {
+		entries[i].MediaName, entries[i].MediaType = "Serenity", "movie"
+	}
+	if err := svc.BulkUpsertDryRun(entries); err != nil {
+		t.Fatalf("BulkUpsertDryRun: %v", err)
+	}
+	for i, entry := range entries { // both upserts must agree on identity
+		entry.MediaName, entry.Score = "Serenity (2005)", float64(i)
+		if err := svc.UpsertDryRun(entry); err != nil {
+			t.Fatalf("UpsertDryRun: %v", err)
+		}
+	}
+
+	var saved []db.AuditLogEntry
+	database.Order("id").Find(&saved)
+	if len(saved) != len(entries) {
+		t.Fatalf("got %d rows, want %d", len(saved), len(entries))
+	}
+	for i, row := range saved {
+		if row.MediaName != "Serenity (2005)" || row.Score != float64(i) {
+			t.Errorf("row %d = %q score %v, want its own update", i, row.MediaName, row.Score)
+		}
+	}
 }
 
 func TestAuditLogService_CreateIntentAndMarkDeleted(t *testing.T) {

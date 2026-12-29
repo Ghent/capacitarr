@@ -17,8 +17,9 @@ func fillDeletionQueue(svc *DeletionService, n int) {
 	for i := range svc.queuedItems {
 		svc.queuedItems[i] = deleteJob{
 			Item: integrations.MediaItem{
-				Title: fmt.Sprintf("queued-%d", i),
-				Type:  integrations.MediaTypeMovie,
+				Title:      fmt.Sprintf("queued-%d", i),
+				ExternalID: fmt.Sprintf("queued-%d", i),
+				Type:       integrations.MediaTypeMovie,
 			},
 		}
 	}
@@ -60,7 +61,7 @@ func TestEnqueue_QueueFullPublishesOnceAndCounts(t *testing.T) {
 	defer bus.Unsubscribe(ch)
 
 	err := svc.enqueue(deleteJob{
-		Item: integrations.MediaItem{Title: "overflow-1", Type: integrations.MediaTypeMovie},
+		Item: integrations.MediaItem{Title: "overflow-1", ExternalID: "overflow-1", Type: integrations.MediaTypeMovie},
 	})
 	if !errors.Is(err, ErrDeletionQueueFull) {
 		t.Fatalf("expected ErrDeletionQueueFull, got %v", err)
@@ -81,7 +82,7 @@ func TestEnqueue_QueueFullPublishesOnceAndCounts(t *testing.T) {
 	}
 
 	err = svc.enqueue(deleteJob{
-		Item: integrations.MediaItem{Title: "overflow-2", Type: integrations.MediaTypeMovie},
+		Item: integrations.MediaItem{Title: "overflow-2", ExternalID: "overflow-2", Type: integrations.MediaTypeMovie},
 	})
 	if !errors.Is(err, ErrDeletionQueueFull) {
 		t.Fatalf("expected second ErrDeletionQueueFull, got %v", err)
@@ -98,7 +99,7 @@ func TestEnqueue_QueueFullPublishesOnceAndCounts(t *testing.T) {
 	svc.queuedMu.Unlock()
 
 	if err := svc.enqueue(deleteJob{
-		Item: integrations.MediaItem{Title: "after-space", Type: integrations.MediaTypeMovie},
+		Item: integrations.MediaItem{Title: "after-space", ExternalID: "after-space", Type: integrations.MediaTypeMovie},
 	}); err != nil {
 		t.Fatalf("enqueue after space: %v", err)
 	}
@@ -108,7 +109,7 @@ func TestEnqueue_QueueFullPublishesOnceAndCounts(t *testing.T) {
 
 	fillDeletionQueue(svc, 500)
 	err = svc.enqueue(deleteJob{
-		Item: integrations.MediaItem{Title: "overflow-3", Type: integrations.MediaTypeMovie},
+		Item: integrations.MediaItem{Title: "overflow-3", ExternalID: "overflow-3", Type: integrations.MediaTypeMovie},
 	})
 	if !errors.Is(err, ErrDeletionQueueFull) {
 		t.Fatalf("expected overflow after reset, got %v", err)

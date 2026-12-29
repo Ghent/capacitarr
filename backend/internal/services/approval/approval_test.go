@@ -1,6 +1,7 @@
 package approval
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -490,7 +491,7 @@ func TestApprovalService_IsSnoozed(t *testing.T) {
 	item := seedPendingItem(t, database, intID)
 
 	// Not snoozed initially
-	if svc.IsSnoozed("Firefly", "show") {
+	if svc.IsSnoozed(item.IntegrationID, item.ExternalID) {
 		t.Error("expected IsSnoozed=false for pending item")
 	}
 
@@ -500,12 +501,12 @@ func TestApprovalService_IsSnoozed(t *testing.T) {
 	}
 
 	// Now snoozed
-	if !svc.IsSnoozed("Firefly", "show") {
+	if !svc.IsSnoozed(item.IntegrationID, item.ExternalID) {
 		t.Error("expected IsSnoozed=true for rejected item with active snooze")
 	}
 
-	// Different media name should not be snoozed
-	if svc.IsSnoozed("Firefly - Season 2", "show") {
+	// A different external ID should not be snoozed
+	if svc.IsSnoozed(item.IntegrationID, "other") {
 		t.Error("expected IsSnoozed=false for different media")
 	}
 }
@@ -1464,10 +1465,10 @@ func TestApprovalService_ListSnoozedKeys(t *testing.T) {
 		if len(keys) != 2 {
 			t.Fatalf("expected 2 snoozed keys, got %d: %v", len(keys), keys)
 		}
-		if !keys[db.MediaKey("Firefly", "show")] {
+		if !keys[db.ItemKey(intID, "1")] {
 			t.Error("expected Firefly|show in snoozed keys")
 		}
-		if !keys[db.MediaKey("Serenity", "movie")] {
+		if !keys[db.ItemKey(intID, "2")] {
 			t.Error("expected Serenity|movie in snoozed keys")
 		}
 	})
@@ -1477,7 +1478,7 @@ func TestApprovalService_ListSnoozedKeys(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ListSnoozedKeys returned error: %v", err)
 		}
-		if keys[db.MediaKey("Firefly - Season 2", "show")] {
+		if keys[db.ItemKey(intID, "3")] {
 			t.Error("should not include items from other disk group")
 		}
 	})
@@ -1487,7 +1488,7 @@ func TestApprovalService_ListSnoozedKeys(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ListSnoozedKeys returned error: %v", err)
 		}
-		if keys[db.MediaKey("Firefly - Season 1", "show")] {
+		if keys[db.ItemKey(intID, "4")] {
 			t.Error("should not include pending items")
 		}
 	})
@@ -1497,7 +1498,7 @@ func TestApprovalService_ListSnoozedKeys(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ListSnoozedKeys returned error: %v", err)
 		}
-		if keys[db.MediaKey("Serenity 2", "movie")] {
+		if keys[db.ItemKey(intID, "5")] {
 			t.Error("should not include items with expired snooze")
 		}
 	})
@@ -1510,7 +1511,7 @@ func TestApprovalService_ListSnoozedKeys(t *testing.T) {
 		if len(keys) != 1 {
 			t.Fatalf("expected 1 snoozed key for other DG, got %d", len(keys))
 		}
-		if !keys[db.MediaKey("Firefly - Season 2", "show")] {
+		if !keys[db.ItemKey(intID, "3")] {
 			t.Error("expected Firefly - Season 2|show in snoozed keys for other DG")
 		}
 	})
@@ -1530,7 +1531,7 @@ func TestApprovalService_ListSnoozedKeys(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ListSnoozedKeys returned error: %v", err)
 		}
-		if !keys[db.MediaKey("Serenity Director's Cut", "movie")] {
+		if !keys[db.ItemKey(intID, "6")] {
 			t.Error("expected globally snoozed item (NULL disk_group_id) to match any disk group")
 		}
 	})
@@ -1653,4 +1654,58 @@ func TestApprovalService_BulkUpsertPending(t *testing.T) {
 			t.Errorf("rejected item should be unchanged, got SizeBytes=%d", rejectedEntry.SizeBytes)
 		}
 	})
+}
+
+// Two items can share a title and type (a 4K and an HD Radarr, or the same
+// integration on two disk groups). Each one is its own hold.
+func TestApprovalService_HoldIdentityIsNotTitle(t *testing.T) {
+	database := setupTestDB(t)
+	svc := NewApprovalService(database, newTestBus(t))
+	int1, int2 := seedIntegration(t, database), seedIntegration(t, database)
+	dg1 := seedDiskGroup(t, database)
+	other := db.DiskGroup{MountPath: "/mnt/other", TotalBytes: 1000}
+	if err := database.Create(&other).Error; err != nil {
+		t.Fatalf("create disk group: %v", err)
+	}
+
+	hold := func(dg *uint, integrationID uint, externalID, title string) db.ApprovalQueueItem {
+		return db.ApprovalQueueItem{MediaName: title, MediaType: "movie", DiskGroupID: dg, IntegrationID: integrationID, ExternalID: externalID}
+	}
+	holds := []db.ApprovalQueueItem{
+		hold(&dg1, int1, "1", "Serenity"),
+		hold(&dg1, int1, "2", "Serenity"),
+		hold(&dg1, int2, "1", "Serenity"),
+		hold(&other.ID, int1, "1", "Serenity"),
+		hold(nil, int1, "1", "Serenity"),
+	}
+	created, updated, err := svc.BulkUpsertPending(slices.Clone(holds))
+	if err != nil || created != 5 || updated != 0 {
+		t.Fatalf("bulk upsert: created=%d updated=%d err=%v, want 5 created", created, updated, err)
+	}
+	for i, h := range holds {
+		h.MediaName = "Serenity (2005)" // a renamed item is still the same hold
+		isNew, err := svc.UpsertPending(h)
+		if err != nil || isNew {
+			t.Errorf("upsert %d: created=%v err=%v, want an update", i, isNew, err)
+		}
+	}
+	var names []string
+	database.Model(&db.ApprovalQueueItem{}).Distinct().Pluck("media_name", &names)
+	if !slices.Equal(names, []string{"Serenity (2005)"}) {
+		t.Errorf("display names = %v, want every hold renamed", names)
+	}
+
+	if _, err := svc.CreateSnoozedEntry("Serenity", "movie", int1, "1", &dg1, 24); err != nil {
+		t.Fatalf("CreateSnoozedEntry: %v", err)
+	}
+	keys, err := svc.ListSnoozedKeys(dg1)
+	if err != nil {
+		t.Fatalf("ListSnoozedKeys: %v", err)
+	}
+	if len(keys) != 1 || !keys[db.ItemKey(int1, "1")] {
+		t.Errorf("snoozed keys = %v, want only integration %d item 1", keys, int1)
+	}
+	if keys, _ := svc.ListSnoozedKeys(other.ID); len(keys) != 0 {
+		t.Errorf("snooze leaked into another disk group: %v", keys)
+	}
 }

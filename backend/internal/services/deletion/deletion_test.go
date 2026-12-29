@@ -291,9 +291,10 @@ func TestDeletionService_BatchTracking_AllSuccess(t *testing.T) {
 		job := deleteJob{
 			Client: &mockIntegration{},
 			Item: integrations.MediaItem{
-				Title:     fmt.Sprintf("Serenity-%d", i),
-				Type:      "movie",
-				SizeBytes: 1024 * 1024 * 100,
+				Title:      fmt.Sprintf("Serenity-%d", i),
+				ExternalID: fmt.Sprintf("Serenity-%d", i),
+				Type:       "movie",
+				SizeBytes:  1024 * 1024 * 100,
 			},
 		}
 		if err := svc.enqueue(job); err != nil {
@@ -340,9 +341,10 @@ func TestDeletionService_BatchTracking_MixedSuccessFailure(t *testing.T) {
 		job := deleteJob{
 			Client: &mockIntegration{deleteErr: nil},
 			Item: integrations.MediaItem{
-				Title:     fmt.Sprintf("Serenity-%d", i),
-				Type:      "movie",
-				SizeBytes: 1024 * 1024 * 50,
+				Title:      fmt.Sprintf("Serenity-%d", i),
+				ExternalID: fmt.Sprintf("Serenity-%d", i),
+				Type:       "movie",
+				SizeBytes:  1024 * 1024 * 50,
 			},
 		}
 		if err := svc.enqueue(job); err != nil {
@@ -354,9 +356,10 @@ func TestDeletionService_BatchTracking_MixedSuccessFailure(t *testing.T) {
 	failJob := deleteJob{
 		Client: &mockIntegration{deleteErr: errMockDelete},
 		Item: integrations.MediaItem{
-			Title:     "Firefly",
-			Type:      "show",
-			SizeBytes: 1024 * 1024 * 200,
+			Title:      "Firefly",
+			ExternalID: "Firefly",
+			Type:       "show",
+			SizeBytes:  1024 * 1024 * 200,
 		},
 	}
 	if err := svc.enqueue(failJob); err != nil {
@@ -401,9 +404,10 @@ func TestDeletionService_BatchTracking_CorrectCounts(t *testing.T) {
 		_ = svc.enqueue(deleteJob{
 			Client: &mockIntegration{deleteErr: nil},
 			Item: integrations.MediaItem{
-				Title:     fmt.Sprintf("Serenity-%d", i),
-				Type:      "movie",
-				SizeBytes: int64(i+1) * 1024 * 1024 * 10,
+				Title:      fmt.Sprintf("Serenity-%d", i),
+				ExternalID: fmt.Sprintf("Serenity-%d", i),
+				Type:       "movie",
+				SizeBytes:  int64(i+1) * 1024 * 1024 * 10,
 			},
 		})
 	}
@@ -411,9 +415,10 @@ func TestDeletionService_BatchTracking_CorrectCounts(t *testing.T) {
 		_ = svc.enqueue(deleteJob{
 			Client: &mockIntegration{deleteErr: errMockDelete},
 			Item: integrations.MediaItem{
-				Title:     fmt.Sprintf("Firefly-%d", i),
-				Type:      "show",
-				SizeBytes: 1024 * 1024 * 5,
+				Title:      fmt.Sprintf("Firefly-%d", i),
+				ExternalID: fmt.Sprintf("Firefly-%d", i),
+				Type:       "show",
+				SizeBytes:  1024 * 1024 * 5,
 			},
 		})
 	}
@@ -447,8 +452,8 @@ func TestDeletionService_Stop_ReleasesQueueDuringGracePeriod(t *testing.T) {
 
 	client := &mockIntegration{}
 	jobs := []deleteJob{
-		{Client: client, Score: 0.9, Item: integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 100}},
-		{Client: client, Score: 0.5, Item: integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 100}, SunsetQueueItemID: 42},
+		{Client: client, Score: 0.9, Item: integrations.MediaItem{Title: "Serenity", ExternalID: "Serenity", Type: "movie", SizeBytes: 100}},
+		{Client: client, Score: 0.5, Item: integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 100}, SunsetQueueItemID: 42},
 	}
 	for _, job := range jobs {
 		if err := svc.enqueue(job); err != nil {
@@ -497,15 +502,15 @@ func TestDeletionService_Stop_KeepsCancelledSunsetItemsClaimed(t *testing.T) {
 
 	client := &mockIntegration{}
 	jobs := []deleteJob{
-		{Client: client, Score: 0.9, Item: integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 100}, SunsetQueueItemID: 41},
-		{Client: client, Score: 0.5, Item: integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 100}, SunsetQueueItemID: 42},
+		{Client: client, Score: 0.9, Item: integrations.MediaItem{Title: "Serenity", ExternalID: "Serenity", Type: "movie", SizeBytes: 100}, SunsetQueueItemID: 41},
+		{Client: client, Score: 0.5, Item: integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 100}, SunsetQueueItemID: 42},
 	}
 	for _, job := range jobs {
 		if err := svc.enqueue(job); err != nil {
 			t.Fatalf("enqueue returned error: %v", err)
 		}
 	}
-	if !svc.CancelDeletion("Serenity", "movie") {
+	if !svc.CancelDeletion(nil, 0, "Serenity") {
 		t.Fatal("expected the queued item to be cancelled")
 	}
 
@@ -546,9 +551,10 @@ func TestDeletionService_ProgressEvent_DryRun(t *testing.T) {
 	job := deleteJob{
 		Client: &mockIntegration{},
 		Item: integrations.MediaItem{
-			Title:     "Serenity",
-			Type:      "movie",
-			SizeBytes: 1024 * 1024 * 100,
+			Title:      "Serenity",
+			ExternalID: "Serenity",
+			Type:       "movie",
+			SizeBytes:  1024 * 1024 * 100,
 		},
 		Score: 0.72,
 	}
@@ -607,9 +613,10 @@ func TestDeletionService_ProgressEvent_ActualDeletion(t *testing.T) {
 	job := deleteJob{
 		Client: &mockIntegration{deleteErr: nil},
 		Item: integrations.MediaItem{
-			Title:     "Serenity",
-			Type:      "movie",
-			SizeBytes: 1024 * 1024 * 50,
+			Title:      "Serenity",
+			ExternalID: "Serenity",
+			Type:       "movie",
+			SizeBytes:  1024 * 1024 * 50,
 		},
 		Score: 0.91,
 	}
@@ -668,7 +675,7 @@ func TestDeletionService_ForceDryRun_OverridesDeletionsEnabled(t *testing.T) {
 	// ForceDryRun=true should cause a dry-delete even though DeletionsEnabled=true
 	job := deleteJob{
 		Client:      &mockIntegration{deleteErr: nil},
-		Item:        integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 1024 * 1024 * 100},
+		Item:        integrations.MediaItem{Title: "Serenity", ExternalID: "Serenity", Type: "movie", SizeBytes: 1024 * 1024 * 100},
 		ForceDryRun: true,
 	}
 	if err := svc.enqueue(job); err != nil {
@@ -725,7 +732,7 @@ func TestDeletionService_NoDryRun_WhenDeletionsDisabled(t *testing.T) {
 	// ForceDryRun=false, but DeletionsEnabled=false → should dry-delete
 	job := deleteJob{
 		Client:      &mockIntegration{deleteErr: nil},
-		Item:        integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 1024 * 1024 * 200},
+		Item:        integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 1024 * 1024 * 200},
 		ForceDryRun: false,
 	}
 	if err := svc.enqueue(job); err != nil {
@@ -780,6 +787,7 @@ func TestDeletionService_CancelDeletion_ReturnsTrue_WhenItemInQueue(t *testing.T
 		Client: &mockIntegration{},
 		Item: integrations.MediaItem{
 			Title:         "Firefly",
+			ExternalID:    "Firefly",
 			Type:          "show",
 			SizeBytes:     1024 * 1024 * 200,
 			IntegrationID: 1,
@@ -789,11 +797,11 @@ func TestDeletionService_CancelDeletion_ReturnsTrue_WhenItemInQueue(t *testing.T
 		t.Fatalf("enqueue returned error: %v", err)
 	}
 
-	if !svc.CancelDeletion("Firefly", "show") {
+	if !svc.CancelDeletion(nil, 1, "Firefly") {
 		t.Error("CancelDeletion returned false; expected true when item is in queue")
 	}
 
-	if !svc.IsCancelled("Firefly", "show") {
+	if !svc.IsCancelled(nil, 1, "Firefly") {
 		t.Error("IsCancelled returned false after CancelDeletion")
 	}
 }
@@ -803,7 +811,7 @@ func TestDeletionService_CancelDeletion_ReturnsFalse_WhenNotInQueue(t *testing.T
 	auditLog := NewAuditLogService(setupTestDB(t))
 	svc := newTestDeletionService(bus, auditLog)
 
-	if svc.CancelDeletion("Serenity", "movie") {
+	if svc.CancelDeletion(nil, 0, "Serenity") {
 		t.Error("CancelDeletion returned true; expected false when item is not in queue")
 	}
 }
@@ -840,6 +848,7 @@ func TestDeletionService_ProcessJob_SkipsCancelledItem(t *testing.T) {
 		Client: &mockIntegration{deleteErr: nil},
 		Item: integrations.MediaItem{
 			Title:         "Firefly",
+			ExternalID:    "Firefly",
 			Type:          "show",
 			SizeBytes:     1024 * 1024 * 200,
 			IntegrationID: 1,
@@ -850,7 +859,7 @@ func TestDeletionService_ProcessJob_SkipsCancelledItem(t *testing.T) {
 	}
 
 	// Mark as cancelled
-	svc.cancelled.Store(cancelKey("Firefly", "show"), true)
+	svc.cancelled.Store(job.key(), true)
 
 	// Wait for events — should get DeletionCancelledEvent, NOT DeletionSuccessEvent
 	deadline := time.After(testEventTimeout)
@@ -897,11 +906,11 @@ func TestDeletionService_ListQueuedItems_ReturnsSnapshot(t *testing.T) {
 	// Queue two items (service NOT started — items stay in tracking slice)
 	_ = svc.enqueue(deleteJob{
 		Client: &mockIntegration{},
-		Item:   integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 100, IntegrationID: 1},
+		Item:   integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 100, IntegrationID: 1},
 	})
 	_ = svc.enqueue(deleteJob{
 		Client: &mockIntegration{},
-		Item:   integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 200, IntegrationID: 2},
+		Item:   integrations.MediaItem{Title: "Serenity", ExternalID: "Serenity", Type: "movie", SizeBytes: 200, IntegrationID: 2},
 	})
 
 	items = svc.ListQueuedItems()
@@ -931,11 +940,11 @@ func TestDeletionService_SignalBatchSize_PreservesCancelledSet(t *testing.T) {
 	// Add an item to queue and cancel it
 	_ = svc.enqueue(deleteJob{
 		Client: &mockIntegration{},
-		Item:   integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 100},
+		Item:   integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 100},
 	})
-	svc.CancelDeletion("Firefly", "show")
+	svc.CancelDeletion(nil, 0, "Firefly")
 
-	if !svc.IsCancelled("Firefly", "show") {
+	if !svc.IsCancelled(nil, 0, "Firefly") {
 		t.Fatal("expected IsCancelled=true before SignalBatchSize")
 	}
 
@@ -945,7 +954,7 @@ func TestDeletionService_SignalBatchSize_PreservesCancelledSet(t *testing.T) {
 
 	svc.SignalBatchSize(0)
 
-	if !svc.IsCancelled("Firefly", "show") {
+	if !svc.IsCancelled(nil, 0, "Firefly") {
 		t.Error("expected IsCancelled=true after SignalBatchSize; skip-list must survive until processJob")
 	}
 }
@@ -969,7 +978,7 @@ func TestDeletionService_CancelDeletion_InFlight(t *testing.T) {
 	mock := &mockIntegration{}
 	if err := svc.enqueue(deleteJob{
 		Client: mock,
-		Item:   integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 100, IntegrationID: 1},
+		Item:   integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 100, IntegrationID: 1},
 	}); err != nil {
 		t.Fatalf("enqueue returned error: %v", err)
 	}
@@ -979,10 +988,10 @@ func TestDeletionService_CancelDeletion_InFlight(t *testing.T) {
 		t.Fatal("expected dequeued job")
 	}
 
-	if svc.CancelDeletion("Firefly", "show") != true {
+	if svc.CancelDeletion(nil, 1, "Firefly") != true {
 		t.Fatal("expected CancelDeletion to succeed for an in-flight job")
 	}
-	if !svc.IsCancelled("Firefly", "show") {
+	if !svc.IsCancelled(nil, 1, "Firefly") {
 		t.Fatal("expected IsCancelled=true after cancelling in-flight job")
 	}
 
@@ -1026,9 +1035,10 @@ func TestDeletionService_ProgressEvent_Failure(t *testing.T) {
 	job := deleteJob{
 		Client: &mockIntegration{deleteErr: errMockDelete},
 		Item: integrations.MediaItem{
-			Title:     "Firefly",
-			Type:      "show",
-			SizeBytes: 1024 * 1024 * 200,
+			Title:      "Firefly",
+			ExternalID: "Firefly",
+			Type:       "show",
+			SizeBytes:  1024 * 1024 * 200,
 		},
 	}
 	if err := svc.enqueue(job); err != nil {
@@ -1073,7 +1083,7 @@ func TestDeletionService_UpsertAudit_UsesUpsertSemantics(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		runSingleJobBatch(t, svc, bus, deleteJob{
 			Client:      nil, // Dry-run with nil client
-			Item:        integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 1024 * 1024 * 200},
+			Item:        integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 1024 * 1024 * 200},
 			Score:       float64(i+1) * 0.5,
 			ForceDryRun: true,
 			UpsertAudit: true,
@@ -1121,7 +1131,7 @@ func TestDeletionService_UpsertAudit_False_AppendsMultiple(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		runSingleJobBatch(t, svc, bus, deleteJob{
 			Client:      nil,
-			Item:        integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 1024 * 1024 * 100},
+			Item:        integrations.MediaItem{Title: "Serenity", ExternalID: "Serenity", Type: "movie", SizeBytes: 1024 * 1024 * 100},
 			Score:       float64(i+1) * 0.3,
 			ForceDryRun: true,
 			UpsertAudit: false,
@@ -1163,7 +1173,7 @@ func TestDeletionService_NilClient_DryRunSucceeds(t *testing.T) {
 	// Queue a job with nil client in dry-run mode — should succeed
 	job := deleteJob{
 		Client:      nil,
-		Item:        integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 1024 * 1024 * 100},
+		Item:        integrations.MediaItem{Title: "Serenity", ExternalID: "Serenity", Type: "movie", SizeBytes: 1024 * 1024 * 100},
 		Score:       0.65,
 		ForceDryRun: true,
 	}
@@ -1230,7 +1240,7 @@ func TestDeletionService_NilClient_ActualDeletion_Fails(t *testing.T) {
 	// This should hit the nil-safety check and count as a failure
 	job := deleteJob{
 		Client:      nil,
-		Item:        integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 1024 * 1024 * 200},
+		Item:        integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 1024 * 1024 * 200},
 		ForceDryRun: false,
 	}
 	if err := svc.enqueue(job); err != nil {
@@ -1278,6 +1288,7 @@ func TestDeletionService_Enqueue_PublishesDeletionQueuedEvent(t *testing.T) {
 		Client: &mockIntegration{},
 		Item: integrations.MediaItem{
 			Title:         "Serenity",
+			ExternalID:    "Serenity",
 			Type:          "movie",
 			SizeBytes:     1024 * 1024 * 100,
 			IntegrationID: 7,
@@ -1337,7 +1348,7 @@ func TestDeletionService_GracePeriod_StartsOnQueue(t *testing.T) {
 
 	_ = svc.enqueue(deleteJob{
 		Client: &mockIntegration{},
-		Item:   integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 100},
+		Item:   integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 100},
 	})
 
 	active, remaining, queueSize := svc.GracePeriodState()
@@ -1378,7 +1389,7 @@ func TestDeletionService_GracePeriod_ExpiresAndProcesses(t *testing.T) {
 
 	_ = svc.enqueue(deleteJob{
 		Client: &mockIntegration{},
-		Item:   integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 100},
+		Item:   integrations.MediaItem{Title: "Serenity", ExternalID: "Serenity", Type: "movie", SizeBytes: 100},
 	})
 
 	pe := drainProgressEvent(t, ch)
@@ -1406,7 +1417,7 @@ func TestDeletionService_ClearQueue_CancelsAll(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		_ = svc.enqueue(deleteJob{
 			Client: &mockIntegration{},
-			Item:   integrations.MediaItem{Title: fmt.Sprintf("Firefly-%d", i), Type: "show", SizeBytes: 100},
+			Item:   integrations.MediaItem{Title: fmt.Sprintf("Firefly-%d", i), ExternalID: fmt.Sprintf("Firefly-%d", i), Type: "show", SizeBytes: 100},
 		})
 	}
 
@@ -1420,7 +1431,7 @@ func TestDeletionService_ClearQueue_CancelsAll(t *testing.T) {
 	}
 
 	// Items are still in the queue but marked for cancellation
-	if !svc.IsCancelled("Firefly-0", "show") {
+	if !svc.IsCancelled(nil, 0, "Firefly-0") {
 		t.Error("expected items to be marked as cancelled after ClearQueue")
 	}
 
@@ -1465,7 +1476,7 @@ func TestApprovalService_CreateSnoozedEntry_New(t *testing.T) {
 		t.Fatalf("failed to create integration: %v", err)
 	}
 
-	snoozedUntil, err := svc.CreateSnoozedEntry("Firefly", "show", integration.ID, nil, 24)
+	snoozedUntil, err := svc.CreateSnoozedEntry("Firefly", "show", integration.ID, "ext-1", nil, 24)
 	if err != nil {
 		t.Fatalf("CreateSnoozedEntry failed: %v", err)
 	}
@@ -1506,7 +1517,7 @@ func TestApprovalService_CreateSnoozedEntry_PersistsDiskGroupID(t *testing.T) {
 	}
 	dgID := dg.ID
 
-	if _, err := svc.CreateSnoozedEntry("Firefly", "show", integration.ID, &dgID, 24); err != nil {
+	if _, err := svc.CreateSnoozedEntry("Firefly", "show", integration.ID, "ext-1", &dgID, 24); err != nil {
 		t.Fatalf("CreateSnoozedEntry failed: %v", err)
 	}
 
@@ -1537,6 +1548,7 @@ func TestApprovalService_CreateSnoozedEntry_UpdatesExisting(t *testing.T) {
 		MediaName:     "Serenity",
 		MediaType:     "movie",
 		IntegrationID: integration.ID,
+		ExternalID:    "ext-1",
 		Status:        db.StatusPending,
 	}
 	if err := database.Create(&entry).Error; err != nil {
@@ -1544,7 +1556,7 @@ func TestApprovalService_CreateSnoozedEntry_UpdatesExisting(t *testing.T) {
 	}
 
 	// Snooze it
-	snoozedUntil, err := svc.CreateSnoozedEntry("Serenity", "movie", integration.ID, nil, 48)
+	snoozedUntil, err := svc.CreateSnoozedEntry("Serenity", "movie", integration.ID, "ext-1", nil, 48)
 	if err != nil {
 		t.Fatalf("CreateSnoozedEntry failed: %v", err)
 	}
@@ -1592,14 +1604,16 @@ type mockApprovalSnoozer struct {
 	calledName          string
 	calledType          string
 	calledIntegrationID uint
+	calledExternalID    string
 	calledDiskGroupID   *uint
 	calledDuration      int
 }
 
-func (m *mockApprovalSnoozer) CreateSnoozedEntry(name, mediaType string, integrationID uint, diskGroupID *uint, duration int) (*time.Time, error) {
+func (m *mockApprovalSnoozer) CreateSnoozedEntry(name, mediaType string, integrationID uint, externalID string, diskGroupID *uint, duration int) (*time.Time, error) {
 	m.calledName = name
 	m.calledType = mediaType
 	m.calledIntegrationID = integrationID
+	m.calledExternalID = externalID
 	m.calledDiskGroupID = diskGroupID
 	m.calledDuration = duration
 	t := time.Now().Add(time.Duration(duration) * time.Hour)
@@ -1634,7 +1648,7 @@ func TestDeletionService_DryRun_ReturnsToPending_WhenApprovalEntrySet(t *testing
 	// Queue a job with ApprovalEntryID set (simulates ExecuteApproval flow)
 	job := deleteJob{
 		Client:          nil,
-		Item:            integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 1024 * 1024 * 200},
+		Item:            integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 1024 * 1024 * 200},
 		ForceDryRun:     true,
 		ApprovalEntryID: 42,
 	}
@@ -1682,7 +1696,7 @@ func TestDeletionService_DryRun_DoesNotReturn_WhenNoApprovalEntry(t *testing.T) 
 	// Queue a job WITHOUT ApprovalEntryID (normal engine-driven dry-run)
 	job := deleteJob{
 		Client:          nil,
-		Item:            integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 1024 * 1024 * 100},
+		Item:            integrations.MediaItem{Title: "Serenity", ExternalID: "Serenity", Type: "movie", SizeBytes: 1024 * 1024 * 100},
 		ForceDryRun:     true,
 		ApprovalEntryID: 0, // Not from approval queue
 	}
@@ -1725,7 +1739,7 @@ func TestDeletionService_DryRun_UnclaimsSunsetHold(t *testing.T) {
 
 	job := deleteJob{
 		Client:            nil,
-		Item:              integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 1024, IntegrationID: 7},
+		Item:              integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 1024, IntegrationID: 7},
 		ForceDryRun:       true,
 		SunsetQueueItemID: 88,
 		EnqueuedMode:      db.ModeSunset,
@@ -1775,7 +1789,7 @@ func TestDeletionService_ActualDelete_RemovesApprovalEntry(t *testing.T) {
 	// Queue a job WITH ApprovalEntryID and actual deletion enabled
 	job := deleteJob{
 		Client:          &mockIntegration{deleteErr: nil},
-		Item:            integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 1024 * 1024 * 200},
+		Item:            integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 1024 * 1024 * 200},
 		ApprovalEntryID: 42,
 	}
 	if err := svc.enqueue(job); err != nil {
@@ -1840,7 +1854,7 @@ func TestDeletionService_DryRunLoop_ApproveAndReturn(t *testing.T) {
 	deletionSvc.SignalBatchSize(1)
 	if queueErr := deletionSvc.enqueue(deleteJob{
 		Client:          nil,
-		Item:            integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 5069636198},
+		Item:            integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 5069636198},
 		Score:           0.85,
 		ForceDryRun:     true,
 		ApprovalEntryID: item.ID,
@@ -1903,9 +1917,10 @@ func TestProcessJob_ModeChangeCancelsJob(t *testing.T) {
 	if err := svc.enqueue(deleteJob{
 		Client: &mockIntegration{},
 		Item: integrations.MediaItem{
-			Title:     "Serenity",
-			Type:      "movie",
-			SizeBytes: 1024 * 1024 * 100,
+			Title:      "Serenity",
+			ExternalID: "Serenity",
+			Type:       "movie",
+			SizeBytes:  1024 * 1024 * 100,
 		},
 		EnqueuedMode: db.ModeAuto, // was enqueued in auto mode
 	}); err != nil {
@@ -1963,9 +1978,10 @@ func TestProcessJob_SameModeNotCancelled(t *testing.T) {
 	if err := svc.enqueue(deleteJob{
 		Client: &mockIntegration{},
 		Item: integrations.MediaItem{
-			Title:     "Serenity",
-			Type:      "movie",
-			SizeBytes: 1024 * 1024 * 100,
+			Title:      "Serenity",
+			ExternalID: "Serenity",
+			Type:       "movie",
+			SizeBytes:  1024 * 1024 * 100,
 		},
 		EnqueuedMode: db.ModeAuto,
 	}); err != nil {
@@ -2020,9 +2036,10 @@ func TestProcessJob_EmptyEnqueuedModeSkipsCheck(t *testing.T) {
 	if err := svc.enqueue(deleteJob{
 		Client: &mockIntegration{},
 		Item: integrations.MediaItem{
-			Title:     "Firefly",
-			Type:      "show",
-			SizeBytes: 1024 * 1024 * 500,
+			Title:      "Firefly",
+			ExternalID: "Firefly",
+			Type:       "show",
+			SizeBytes:  1024 * 1024 * 500,
 		},
 		EnqueuedMode: "", // empty — backward compat
 	}); err != nil {
@@ -2076,9 +2093,10 @@ func TestProcessJob_AutoToDryRunCancelsJob(t *testing.T) {
 	if err := svc.enqueue(deleteJob{
 		Client: &mockIntegration{},
 		Item: integrations.MediaItem{
-			Title:     "Serenity",
-			Type:      "movie",
-			SizeBytes: 1024 * 1024 * 100,
+			Title:      "Serenity",
+			ExternalID: "Serenity",
+			Type:       "movie",
+			SizeBytes:  1024 * 1024 * 100,
 		},
 		EnqueuedMode: db.ModeAuto, // was enqueued in auto mode
 	}); err != nil {
@@ -2141,9 +2159,10 @@ func TestProcessJob_DryRunToAutoCancelsJob(t *testing.T) {
 	if err := svc.enqueue(deleteJob{
 		Client: nil, // dry-run jobs have nil client
 		Item: integrations.MediaItem{
-			Title:     "Firefly",
-			Type:      "show",
-			SizeBytes: 1024 * 1024 * 500,
+			Title:      "Firefly",
+			ExternalID: "Firefly",
+			Type:       "show",
+			SizeBytes:  1024 * 1024 * 500,
 		},
 		ForceDryRun:  true,
 		EnqueuedMode: db.ModeDryRun, // was enqueued in dry-run mode
@@ -2200,9 +2219,10 @@ func TestDrainAll_MultiplItemsModeChangeCancelsRemaining(t *testing.T) {
 		if err := svc.enqueue(deleteJob{
 			Client: &mockIntegration{},
 			Item: integrations.MediaItem{
-				Title:     fmt.Sprintf("Serenity-%d", i),
-				Type:      "movie",
-				SizeBytes: 1024 * 1024 * 100,
+				Title:      fmt.Sprintf("Serenity-%d", i),
+				ExternalID: fmt.Sprintf("Serenity-%d", i),
+				Type:       "movie",
+				SizeBytes:  1024 * 1024 * 100,
 			},
 			EnqueuedMode: db.ModeAuto,
 		}); err != nil {
@@ -2262,9 +2282,10 @@ func TestProcessJob_ModeChangeCancelsJob_PublishesCancelledEvent(t *testing.T) {
 	if err := svc.enqueue(deleteJob{
 		Client: &mockIntegration{},
 		Item: integrations.MediaItem{
-			Title:     "Serenity",
-			Type:      "movie",
-			SizeBytes: 1024 * 1024 * 100,
+			Title:      "Serenity",
+			ExternalID: "Serenity",
+			Type:       "movie",
+			SizeBytes:  1024 * 1024 * 100,
 		},
 		EnqueuedMode: db.ModeAuto,
 	}); err != nil {
@@ -2313,6 +2334,7 @@ func TestDeletionService_SnoozeDeletionItem(t *testing.T) {
 	err := svc.enqueue(deleteJob{
 		Item: integrations.MediaItem{
 			Title:         "Firefly",
+			ExternalID:    "Firefly",
 			Type:          integrations.MediaTypeShow,
 			IntegrationID: 42,
 		},
@@ -2323,7 +2345,7 @@ func TestDeletionService_SnoozeDeletionItem(t *testing.T) {
 	}
 
 	// Snooze it
-	snoozedUntil, err := svc.SnoozeDeletionItem("Firefly", "show")
+	snoozedUntil, err := svc.SnoozeDeletionItem(&dgID, 42, "Firefly")
 	if err != nil {
 		t.Fatalf("SnoozeDeletionItem returned error: %v", err)
 	}
@@ -2342,6 +2364,9 @@ func TestDeletionService_SnoozeDeletionItem(t *testing.T) {
 	if snoozer.calledIntegrationID != 42 {
 		t.Errorf("expected snoozer called with integrationID 42, got %d", snoozer.calledIntegrationID)
 	}
+	if snoozer.calledExternalID != "Firefly" {
+		t.Errorf("expected snoozer called with externalID 'Firefly', got %q", snoozer.calledExternalID)
+	}
 	if snoozer.calledDuration != 48 {
 		t.Errorf("expected snoozer called with duration 48, got %d", snoozer.calledDuration)
 	}
@@ -2351,7 +2376,7 @@ func TestDeletionService_SnoozeDeletionItem(t *testing.T) {
 
 	// Verify the item was marked as cancelled (CancelDeletion marks items
 	// in the cancellation skip-list; they are physically removed during processing)
-	if !svc.IsCancelled("Firefly", "show") {
+	if !svc.IsCancelled(&dgID, 42, "Firefly") {
 		t.Error("expected item to be marked as cancelled after snooze")
 	}
 }
@@ -2368,7 +2393,7 @@ func TestDeletionService_SnoozeDeletionItem_NotInQueue(t *testing.T) {
 	snoozer := &mockApprovalSnoozer{}
 	svc.SetDependencies(DeletionDeps{Settings: settings, Engine: &mockEngineStatsWriter{}, Metrics: &mockDeletionStatsWriter{}, Approval: &mockApprovalReturner{}, Snoozer: snoozer, DiskGroups: &mockDiskGroupModeReader{}, Clients: &mockClientResolver{}, SunsetCleaner: &mockSunsetQueueCleaner{}})
 
-	snoozedUntil, err := svc.SnoozeDeletionItem("Serenity", "movie")
+	snoozedUntil, err := svc.SnoozeDeletionItem(nil, 42, "Serenity")
 	if !errors.Is(err, ErrDeletionNotQueued) {
 		t.Fatalf("SnoozeDeletionItem error = %v, want ErrDeletionNotQueued", err)
 	}
@@ -2424,9 +2449,10 @@ func TestDeletionService_DrainAll_SortsByScoreDescending(t *testing.T) {
 		if err := svc.enqueue(deleteJob{
 			Client: &mockIntegration{deleteErr: nil},
 			Item: integrations.MediaItem{
-				Title:     item.title,
-				Type:      "movie",
-				SizeBytes: 1024 * 1024 * 100,
+				Title:      item.title,
+				ExternalID: item.title,
+				Type:       "movie",
+				SizeBytes:  1024 * 1024 * 100,
 			},
 			Score: item.score,
 		}); err != nil {
@@ -2546,7 +2572,7 @@ func TestExecuteDeletion_AbortsWhenIntentWriteFails(t *testing.T) {
 
 	svc.executeDeletion(deleteJob{
 		Client: client,
-		Item:   integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 100},
+		Item:   integrations.MediaItem{Title: "Serenity", ExternalID: "Serenity", Type: "movie", SizeBytes: 100},
 	}, nil)
 
 	if client.deleteCalls != 0 {
@@ -2573,7 +2599,7 @@ func TestExecuteDeletion_KeepsIntentWhenMarkDeletedFails(t *testing.T) {
 
 	svc.executeDeletion(deleteJob{
 		Client: client,
-		Item:   integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 100},
+		Item:   integrations.MediaItem{Title: "Serenity", ExternalID: "Serenity", Type: "movie", SizeBytes: 100},
 	}, nil)
 
 	if client.deleteCalls != 1 {
@@ -2609,7 +2635,7 @@ func TestExecuteDeletion_ClearsIntentWhenArrDeleteFails(t *testing.T) {
 
 	svc.executeDeletion(deleteJob{
 		Client: client,
-		Item:   integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 100},
+		Item:   integrations.MediaItem{Title: "Serenity", ExternalID: "Serenity", Type: "movie", SizeBytes: 100},
 	}, nil)
 
 	if client.deleteCalls != 1 {
@@ -2639,9 +2665,12 @@ func TestExecuteDeletion_ClearsIntentWhenArrDeleteFails(t *testing.T) {
 	}
 }
 
-func TestEnqueue_DedupSameMediaKey(t *testing.T) {
-	bus := newTestBus(t)
-	svc := newTestDeletionService(bus, NewAuditLogService(setupTestDB(t)))
+// Jobs are deduplicated and cancelled by (disk group, integration, external ID).
+// Every job here has the same title and type.
+func TestEnqueue_DedupByHoldIdentity(t *testing.T) {
+	database := setupTestDB(t)
+	svc := newTestDeletionService(newTestBus(t), NewAuditLogService(database))
+	client := &recordingIntegration{}
 	svc.SetDependencies(DeletionDeps{
 		Settings:      &mockSettingsReader{deletionsEnabled: true},
 		Engine:        &mockEngineStatsWriter{},
@@ -2649,19 +2678,51 @@ func TestEnqueue_DedupSameMediaKey(t *testing.T) {
 		Approval:      &mockApprovalReturner{},
 		Snoozer:       &mockApprovalSnoozer{},
 		DiskGroups:    &mockDiskGroupModeReader{mode: db.ModeAuto},
-		Clients:       &mockClientResolver{deleter: &mockIntegration{}},
+		Clients:       &mockClientResolver{deleter: client},
 		SunsetCleaner: &mockSunsetQueueCleaner{},
 	})
+	group1, group2 := uint(1), uint(2)
+	for _, id := range []uint{group1, group2} { // audit entries refer to them
+		if err := database.Create(&db.DiskGroup{ID: id, MountPath: fmt.Sprintf("/mnt/%d", id)}).Error; err != nil {
+			t.Fatalf("create disk group: %v", err)
+		}
+	}
 
-	job := deleteJob{Item: integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 1}}
-	if err := svc.enqueue(job); err != nil {
-		t.Fatalf("first enqueue: %v", err)
+	job := func(group *uint, integrationID uint, externalID string) deleteJob {
+		return deleteJob{Client: client, DiskGroupID: group, Item: integrations.MediaItem{
+			Title: "Firefly", Type: "show", SizeBytes: 1, IntegrationID: integrationID, ExternalID: externalID,
+		}}
 	}
-	if err := svc.enqueue(job); err != nil {
-		t.Fatalf("duplicate enqueue should be idempotent, got %v", err)
+	for _, j := range []deleteJob{
+		job(&group1, 1, "1"),
+		job(&group1, 1, "1"), // the only duplicate
+		job(&group1, 1, "2"),
+		job(&group1, 2, "1"),
+		job(&group2, 1, "1"),
+	} {
+		if err := svc.enqueue(j); err != nil {
+			t.Fatalf("enqueue: %v", err)
+		}
 	}
-	if svc.QueueLen() != 1 {
-		t.Errorf("expected 1 queued job after duplicate enqueue, got %d", svc.QueueLen())
+	if svc.QueueLen() != 4 {
+		t.Fatalf("queued %d jobs, want 4", svc.QueueLen())
+	}
+
+	if !svc.CancelDeletion(&group1, 1, "1") {
+		t.Fatal("expected the queued job to be cancelled")
+	}
+	if svc.CancelDeletion(nil, 1, "1") {
+		t.Error("cancelled a job without naming its disk group")
+	}
+	for {
+		j, ok := svc.dequeueJob()
+		if !ok {
+			break
+		}
+		svc.processJob(j, nil)
+	}
+	if got := len(client.titles()); got != 3 {
+		t.Errorf("deleted %d items, want the 3 that were not cancelled", got)
 	}
 }
 
@@ -2723,8 +2784,8 @@ func TestDeletionService_WorkerSurvivesPanic(t *testing.T) {
 			client := &panickingIntegration{panicOn: tt.panicOn}
 			first := tt.job
 			first.Client, first.Score = client, 1
-			first.Item = integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 100}
-			second := deleteJob{Client: client, Item: integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 100}}
+			first.Item = integrations.MediaItem{Title: "Serenity", ExternalID: "Serenity", Type: "movie", SizeBytes: 100}
+			second := deleteJob{Client: client, Item: integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 100}}
 			for _, job := range []deleteJob{first, second} {
 				if err := svc.enqueue(job); err != nil {
 					t.Fatalf("enqueue returned error: %v", err)
@@ -2823,14 +2884,14 @@ func TestDeletionService_Drain_CancelledJobsDoNotRushTheRest(t *testing.T) {
 			} {
 				if err := svc.enqueue(deleteJob{
 					Client: client, Score: float64(10 - i), EnqueuedMode: db.ModeAuto, DiskGroupID: job.group,
-					Item: integrations.MediaItem{Title: job.title, Type: integrations.MediaTypeMovie, SizeBytes: 100},
+					Item: integrations.MediaItem{Title: job.title, ExternalID: job.title, Type: integrations.MediaTypeMovie, SizeBytes: 100},
 				}); err != nil {
 					t.Fatalf("enqueue returned error: %v", err)
 				}
 			}
 			if tt.cancel {
-				svc.CancelDeletion("Serenity 1", "movie")
-				svc.CancelDeletion("Serenity 2", "movie")
+				svc.CancelDeletion(tt.group, 0, "Serenity 1")
+				svc.CancelDeletion(tt.group, 0, "Serenity 2")
 			}
 			svc.Start()
 

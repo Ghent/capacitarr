@@ -28,16 +28,49 @@ func handleListDeletionQueue(reg *services.Registry) echo.HandlerFunc {
 	}
 }
 
+// queuedItemRef identifies a queued item in cancel and snooze requests.
+type queuedItemRef struct {
+	DiskGroupID   *uint  `query:"diskGroupId" json:"diskGroupId"`
+	IntegrationID uint   `query:"integrationId" json:"integrationId"`
+	ExternalID    string `query:"externalId" json:"externalId"`
+
+	// Deprecated: titles are not unique. Remove in the next major version.
+	MediaName string `query:"mediaName" json:"mediaName"`
+	MediaType string `query:"mediaType" json:"mediaType"`
+}
+
+// resolveQueuedItem fills in the identity of a request that only has the
+// deprecated name and type. If it returns false, it has sent the response.
+func resolveQueuedItem(c echo.Context, reg *services.Registry, ref *queuedItemRef) (bool, error) {
+	if ref.IntegrationID != 0 && ref.ExternalID != "" {
+		return true, nil
+	}
+	if ref.MediaName == "" || ref.MediaType == "" {
+		return false, apiError(c, http.StatusBadRequest, "integrationId and externalId are required")
+	}
+	c.Response().Header().Set("Deprecation", "true")
+	item, err := reg.Deletion.FindQueuedByTitle(ref.MediaName, ref.MediaType)
+	if errors.Is(err, services.ErrDeletionAmbiguous) {
+		return false, apiError(c, http.StatusConflict, "Several queued items have this name and type. Send integrationId, externalId, and diskGroupId instead.")
+	}
+	if err != nil {
+		return false, apiError(c, http.StatusNotFound, "Item not found in deletion queue")
+	}
+	ref.DiskGroupID, ref.IntegrationID, ref.ExternalID = item.DiskGroupID, item.IntegrationID, item.ExternalID
+	return true, nil
+}
+
 func handleCancelDeletion(reg *services.Registry) echo.HandlerFunc {
 	return func(c echo.Context) error {
-		mediaName := c.QueryParam("mediaName")
-		mediaType := c.QueryParam("mediaType")
-
-		if mediaName == "" || mediaType == "" {
-			return apiError(c, http.StatusBadRequest, "mediaName and mediaType query parameters are required")
+		var ref queuedItemRef
+		if err := (&echo.DefaultBinder{}).BindQueryParams(c, &ref); err != nil {
+			return apiError(c, http.StatusBadRequest, "Invalid query parameters")
+		}
+		if ok, err := resolveQueuedItem(c, reg, &ref); !ok {
+			return err
 		}
 
-		cancelled := reg.Deletion.CancelDeletion(mediaName, mediaType)
+		cancelled := reg.Deletion.CancelDeletion(ref.DiskGroupID, ref.IntegrationID, ref.ExternalID)
 		if !cancelled {
 			return apiError(c, http.StatusNotFound, "item not found in deletion queue")
 		}
@@ -48,18 +81,15 @@ func handleCancelDeletion(reg *services.Registry) echo.HandlerFunc {
 
 func handleSnoozeDeletion(reg *services.Registry) echo.HandlerFunc {
 	return func(c echo.Context) error {
-		var body struct {
-			MediaName string `json:"mediaName"`
-			MediaType string `json:"mediaType"`
-		}
-		if err := c.Bind(&body); err != nil {
+		var ref queuedItemRef
+		if err := c.Bind(&ref); err != nil {
 			return apiError(c, http.StatusBadRequest, "Invalid request body")
 		}
-		if body.MediaName == "" || body.MediaType == "" {
-			return apiError(c, http.StatusBadRequest, "mediaName and mediaType are required")
+		if ok, err := resolveQueuedItem(c, reg, &ref); !ok {
+			return err
 		}
 
-		snoozedUntil, err := reg.Deletion.SnoozeDeletionItem(body.MediaName, body.MediaType)
+		snoozedUntil, err := reg.Deletion.SnoozeDeletionItem(ref.DiskGroupID, ref.IntegrationID, ref.ExternalID)
 		if errors.Is(err, services.ErrDeletionNotQueued) {
 			return apiError(c, http.StatusNotFound, "Item not found in deletion queue")
 		}

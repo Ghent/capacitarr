@@ -427,7 +427,7 @@ func TestEvaluateAndCleanDisk_ReconcilesDismissesStaleItems(t *testing.T) {
 		Status:        db.StatusRejected,
 		SnoozedUntil:  &snoozedUntil,
 		IntegrationID: integrationID,
-		ExternalID:    "snoozed-1",
+		ExternalID:    "movie-1",
 		DiskGroupID:   &dgID,
 	}
 	if err := database.Create(&snoozedItem).Error; err != nil {
@@ -546,7 +546,7 @@ func TestEvaluateAndCleanDisk_IsSnoozed_AutoMode(t *testing.T) {
 		Status:        db.StatusRejected,
 		SnoozedUntil:  &snoozedUntil,
 		IntegrationID: integrationID,
-		ExternalID:    "snoozed-1",
+		ExternalID:    "movie-1",
 		DiskGroupID:   &dgID,
 	}
 	if err := database.Create(&snoozedItem).Error; err != nil {
@@ -618,7 +618,7 @@ func TestEvaluateAndCleanDisk_IsSnoozed_DryRunMode(t *testing.T) {
 		Status:        db.StatusRejected,
 		SnoozedUntil:  &snoozedUntil,
 		IntegrationID: integrationID,
-		ExternalID:    "snoozed-2",
+		ExternalID:    "show-1",
 		DiskGroupID:   &dgID,
 	}
 	if err := database.Create(&snoozedItem).Error; err != nil {
@@ -940,10 +940,10 @@ func TestEvaluateSunsetMode_EscalateStep3CountsTowardSignalBatchSize(t *testing.
 	}
 	snoozedUntil := time.Now().UTC().Add(24 * time.Hour)
 	dgID := group.ID
-	for _, name := range []string{"HeldA", "HeldB"} {
+	for name, externalID := range map[string]string{"HeldA": "held-a", "HeldB": "held-b"} {
 		if err := database.Create(&db.ApprovalQueueItem{
 			MediaName: name, MediaType: "movie", Status: db.StatusRejected,
-			SnoozedUntil: &snoozedUntil, IntegrationID: 1, ExternalID: "snooze-" + name,
+			SnoozedUntil: &snoozedUntil, IntegrationID: 1, ExternalID: externalID,
 			DiskGroupID: &dgID,
 		}).Error; err != nil {
 			t.Fatalf("create snooze: %v", err)

@@ -3,11 +3,13 @@ package routes_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"capacitarr/internal/db"
 	"capacitarr/internal/integrations"
 	"capacitarr/internal/services"
 	"capacitarr/internal/testutil"
@@ -47,6 +49,7 @@ func TestDeletionQueue_GET_NonEmpty(t *testing.T) {
 		Client: &stubIntegration{},
 		Item: integrations.MediaItem{
 			Title:         "Firefly",
+			ExternalID:    "Firefly",
 			Type:          "show",
 			SizeBytes:     1024 * 1024 * 200,
 			IntegrationID: 1,
@@ -56,6 +59,7 @@ func TestDeletionQueue_GET_NonEmpty(t *testing.T) {
 		Client: &stubIntegration{},
 		Item: integrations.MediaItem{
 			Title:         "Serenity",
+			ExternalID:    "Serenity",
 			Type:          "movie",
 			SizeBytes:     1024 * 1024 * 100,
 			IntegrationID: 2,
@@ -108,8 +112,9 @@ func TestDeletionQueue_DELETE_MissingParams(t *testing.T) {
 		query string
 	}{
 		{"no params", ""},
-		{"missing mediaType", "?mediaName=Firefly"},
-		{"missing mediaName", "?mediaType=show"},
+		{"missing externalId", "?integrationId=1"},
+		{"missing integrationId", "?externalId=1"},
+		{"invalid diskGroupId", "?integrationId=1&externalId=1&diskGroupId=x"},
 	}
 
 	for _, tc := range tests {
@@ -130,7 +135,7 @@ func TestDeletionQueue_DELETE_NotFound(t *testing.T) {
 	e := testutil.SetupTestServer(t, database)
 
 	req := testutil.AuthenticatedRequest(t, http.MethodDelete,
-		"/api/deletion-queue?mediaName=Serenity&mediaType=movie", nil)
+		"/api/deletion-queue?integrationId=1&externalId=1", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
@@ -139,38 +144,100 @@ func TestDeletionQueue_DELETE_NotFound(t *testing.T) {
 	}
 }
 
-func TestDeletionQueue_DELETE_Success(t *testing.T) {
+// Two queued items share a title. Cancel and snooze act on one of them only.
+func TestDeletionQueue_CancelAndSnoozeByIdentity(t *testing.T) {
 	database := testutil.SetupTestDB(t)
-	_, reg := testutil.SetupTestServerWithRegistry(t, database)
+	e, reg := testutil.SetupTestServerWithRegistry(t, database)
+	integration := db.IntegrationConfig{Type: "radarr", Name: "Test", URL: "http://localhost:7878", APIKey: "key"}
+	group := db.DiskGroup{MountPath: "/mnt/media"}
+	if err := database.Create(&integration).Error; err != nil {
+		t.Fatalf("create integration: %v", err)
+	}
+	if err := database.Create(&group).Error; err != nil {
+		t.Fatalf("create disk group: %v", err)
+	}
+	for _, externalID := range []string{"1", "2", "3"} {
+		if err := reg.Deletion.QueueFromEngine(services.EngineDeleteRequest{
+			Client: &stubIntegration{}, DiskGroupID: group.ID,
+			Item: integrations.MediaItem{Title: "Serenity", Type: "movie", IntegrationID: integration.ID, ExternalID: externalID},
+		}); err != nil {
+			t.Fatalf("queue item: %v", err)
+		}
+	}
 
-	// Queue an item directly on the service
-	_ = reg.Deletion.QueueFromEngine(services.EngineDeleteRequest{
-		Client: &stubIntegration{},
-		Item: integrations.MediaItem{
-			Title:         "Firefly",
-			Type:          "show",
-			SizeBytes:     1024 * 1024 * 200,
-			IntegrationID: 1,
-		},
-	})
+	for _, r := range []struct{ method, path, body string }{
+		{http.MethodDelete, fmt.Sprintf("/api/deletion-queue?diskGroupId=%d&integrationId=%d&externalId=1", group.ID, integration.ID), ""},
+		{http.MethodPost, "/api/deletion-queue/snooze", fmt.Sprintf(`{"diskGroupId":%d,"integrationId":%d,"externalId":"2"}`, group.ID, integration.ID)},
+	} {
+		req := testutil.AuthenticatedRequest(t, r.method, r.path, strings.NewReader(r.body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s %s: got %d: %s", r.method, r.path, rec.Code, rec.Body.String())
+		}
+	}
 
-	// Build a test echo from the same registry
-	e := testutil.SetupTestServer(t, database)
+	for externalID, want := range map[string]bool{"1": true, "2": true, "3": false} {
+		if got := reg.Deletion.IsCancelled(&group.ID, integration.ID, externalID); got != want {
+			t.Errorf("item %s cancelled = %v, want %v", externalID, got, want)
+		}
+	}
+	var snoozed []db.ApprovalQueueItem
+	database.Find(&snoozed)
+	if len(snoozed) != 1 || snoozed[0].ExternalID != "2" || snoozed[0].MediaName != "Serenity" {
+		t.Errorf("snoozed rows = %+v, want only item 2", snoozed)
+	}
+}
 
-	// The test server has its own registry, so we can't cancel via the HTTP
-	// endpoint on a different registry. Instead, verify the route handler
-	// contract: 404 when not found (covered above).
-	// For a true end-to-end cancel, we test at the service layer in
-	// deletion_test.go. Here we verify the handler returns 404 for the
-	// server's own empty queue.
-	req := testutil.AuthenticatedRequest(t, http.MethodDelete,
-		"/api/deletion-queue?mediaName=Firefly&mediaType=show", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
+// Clients that still send a name and type keep working while only one queued item
+// matches. With several, neither request may pick one.
+func TestDeletionQueue_DeprecatedTitleParams(t *testing.T) {
+	database := testutil.SetupTestDB(t)
+	e, reg := testutil.SetupTestServerWithRegistry(t, database)
+	integration := db.IntegrationConfig{Type: "radarr", Name: "Test", URL: "http://localhost:7878", APIKey: "key"}
+	group := db.DiskGroup{MountPath: "/mnt/media"}
+	if err := database.Create(&integration).Error; err != nil {
+		t.Fatalf("create integration: %v", err)
+	}
+	if err := database.Create(&group).Error; err != nil {
+		t.Fatalf("create disk group: %v", err)
+	}
+	for externalID, title := range map[string]string{"1": "Serenity", "2": "Serenity", "3": "Serenity 2", "4": "Serenity 3"} {
+		if err := reg.Deletion.QueueFromEngine(services.EngineDeleteRequest{
+			Client: &stubIntegration{}, DiskGroupID: group.ID,
+			Item: integrations.MediaItem{Title: title, Type: "movie", IntegrationID: integration.ID, ExternalID: externalID},
+		}); err != nil {
+			t.Fatalf("queue item: %v", err)
+		}
+	}
 
-	// The test server's own DeletionService has no items, so this should 404.
-	if rec.Code != http.StatusNotFound {
-		t.Errorf("Expected 404 (item not in test server's queue), got %d: %s", rec.Code, rec.Body.String())
+	for _, r := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{http.MethodDelete, "/api/deletion-queue?mediaName=Serenity&mediaType=movie", "", http.StatusConflict},
+		{http.MethodPost, "/api/deletion-queue/snooze", `{"mediaName":"Serenity","mediaType":"movie"}`, http.StatusConflict},
+		{http.MethodDelete, "/api/deletion-queue?mediaName=Unknown&mediaType=movie", "", http.StatusNotFound},
+		{http.MethodDelete, "/api/deletion-queue?mediaName=Serenity%202&mediaType=movie", "", http.StatusOK},
+		{http.MethodPost, "/api/deletion-queue/snooze", `{"mediaName":"Serenity 3","mediaType":"movie"}`, http.StatusOK},
+	} {
+		req := testutil.AuthenticatedRequest(t, r.method, r.path, strings.NewReader(r.body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != r.want {
+			t.Errorf("%s %s %s: got %d, want %d: %s", r.method, r.path, r.body, rec.Code, r.want, rec.Body.String())
+		}
+		if rec.Header().Get("Deprecation") != "true" {
+			t.Errorf("%s %s: no Deprecation header", r.method, r.path)
+		}
+	}
+
+	for externalID, want := range map[string]bool{"1": false, "2": false, "3": true, "4": true} {
+		if got := reg.Deletion.IsCancelled(&group.ID, integration.ID, externalID); got != want {
+			t.Errorf("item %s cancelled = %v, want %v", externalID, got, want)
+		}
 	}
 }
 
@@ -179,7 +246,7 @@ func TestDeletionQueue_DELETE_Unauthenticated(t *testing.T) {
 	e := testutil.SetupTestServer(t, database)
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodDelete,
-		"/api/deletion-queue?mediaName=Firefly&mediaType=show", nil)
+		"/api/deletion-queue?integrationId=1&externalId=1", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
@@ -269,7 +336,7 @@ func TestDeletionQueue_Snooze_MissingFields(t *testing.T) {
 	database := testutil.SetupTestDB(t)
 	e := testutil.SetupTestServer(t, database)
 
-	body := `{"mediaName": ""}`
+	body := `{"integrationId": 1}`
 	req := testutil.AuthenticatedRequest(t, http.MethodPost, "/api/deletion-queue/snooze",
 		strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -285,7 +352,7 @@ func TestDeletionQueue_Snooze_NotQueued(t *testing.T) {
 	database := testutil.SetupTestDB(t)
 	e := testutil.SetupTestServer(t, database)
 
-	body := `{"mediaName": "Firefly", "mediaType": "show"}`
+	body := `{"integrationId": 1, "externalId": "1"}`
 	req := testutil.AuthenticatedRequest(t, http.MethodPost, "/api/deletion-queue/snooze",
 		strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -301,7 +368,7 @@ func TestDeletionQueue_Snooze_Unauthenticated(t *testing.T) {
 	database := testutil.SetupTestDB(t)
 	e := testutil.SetupTestServer(t, database)
 
-	body := `{"mediaName": "Firefly", "mediaType": "show"}`
+	body := `{"integrationId": 1, "externalId": "1"}`
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/deletion-queue/snooze",
 		strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")

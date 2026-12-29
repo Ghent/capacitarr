@@ -652,7 +652,7 @@ func TestEscalate_SkipsSnoozed(t *testing.T) {
 	freed, released, err := svc.Escalate(1, 1e15, SunsetDeps{
 		Settings:    NewSettingsService(database, bus),
 		Deletion:    deletionSvc,
-		SnoozedKeys: map[string]bool{db.MediaKey("Snoozed Show", "show"): true},
+		SnoozedKeys: map[string]bool{db.ItemKey(1, "snoozed"): true},
 	})
 	if err != nil {
 		t.Fatalf("Escalate: %v", err)

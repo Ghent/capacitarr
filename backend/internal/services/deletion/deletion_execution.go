@@ -16,9 +16,15 @@ func (s *DeletionService) executeDryRun(job deleteJob, factorsJSON []byte, delet
 	s.processed.Add(1)
 	s.batchSucceeded.Add(1)
 
+	var integrationID *uint
+	if job.Item.IntegrationID != 0 {
+		integrationID = &job.Item.IntegrationID
+	}
 	logEntry := db.AuditLogEntry{
 		MediaName:       job.Item.Title,
 		MediaType:       string(job.Item.Type),
+		IntegrationID:   integrationID,
+		ExternalID:      job.Item.ExternalID,
 		ScoreDetails:    string(factorsJSON),
 		Action:          db.ActionDryDelete,
 		SizeBytes:       job.Item.SizeBytes,
@@ -215,19 +221,19 @@ func determineDryRunReason(deletionsEnabled, forceDryRun bool) string {
 }
 
 // SnoozeDeletionItem encapsulates the multi-step snooze workflow: look up the
-// queued item for its integration ID, cancel the deletion, read the snooze
+// queued item by its hold identity, cancel the deletion, read the snooze
 // duration from preferences, and create a snoozed entry in the approval queue.
 // Returns the snoozedUntil time on success, or ErrDeletionNotQueued if the item
 // is not in the queue.
-func (s *DeletionService) SnoozeDeletionItem(mediaName, mediaType string) (*time.Time, error) {
-	// Look up the item in the queue to get integration ID and disk group
-	queuedItem := s.FindQueuedItem(mediaName, mediaType)
+func (s *DeletionService) SnoozeDeletionItem(diskGroupID *uint, integrationID uint, externalID string) (*time.Time, error) {
+	// Look up the item in the queue to get its title and type for display
+	queuedItem := s.FindQueuedItem(diskGroupID, integrationID, externalID)
 	if queuedItem == nil {
 		return nil, ErrDeletionNotQueued
 	}
 
 	// Remove from deletion queue. This fails if the item was processed since the lookup.
-	if !s.CancelDeletion(mediaName, mediaType) {
+	if !s.CancelDeletion(diskGroupID, integrationID, externalID) {
 		return nil, ErrDeletionNotQueued
 	}
 
@@ -238,7 +244,7 @@ func (s *DeletionService) SnoozeDeletionItem(mediaName, mediaType string) (*time
 	}
 
 	// Create snoozed entry in approval queue
-	snoozedUntil, err := s.approvalSnoozer.CreateSnoozedEntry(mediaName, mediaType, queuedItem.IntegrationID, queuedItem.DiskGroupID, prefs.SnoozeDurationHours)
+	snoozedUntil, err := s.approvalSnoozer.CreateSnoozedEntry(queuedItem.MediaName, queuedItem.MediaType, integrationID, externalID, diskGroupID, prefs.SnoozeDurationHours)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create snoozed entry: %w", err)
 	}

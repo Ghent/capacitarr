@@ -51,7 +51,7 @@ func TestQueueFromEngine_ConvertsRequest(t *testing.T) {
 
 	err := svc.QueueFromEngine(EngineDeleteRequest{
 		Client:             &mockIntegration{},
-		Item:               integrations.MediaItem{Title: "Firefly", Type: "show", SizeBytes: 500},
+		Item:               integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 500},
 		Score:              0.85,
 		Factors:            []engine.ScoreFactor{{Name: "size", RawScore: 0.5}},
 		RunStatsID:         42,
@@ -97,7 +97,7 @@ func TestQueueFromEngine_SetsTriggerAndMode(t *testing.T) {
 
 	_ = svc.QueueFromEngine(EngineDeleteRequest{
 		Client:      &mockIntegration{},
-		Item:        integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 100},
+		Item:        integrations.MediaItem{Title: "Serenity", ExternalID: "Serenity", Type: "movie", SizeBytes: 100},
 		DiskGroupID: 3,
 	})
 
@@ -139,7 +139,7 @@ func TestQueueFromEngine_RespectsEnqueuedMode(t *testing.T) {
 
 	_ = svc.QueueFromEngine(EngineDeleteRequest{
 		Client:       &mockIntegration{},
-		Item:         integrations.MediaItem{Title: "Serenity", Type: "movie", SizeBytes: 100},
+		Item:         integrations.MediaItem{Title: "Serenity", ExternalID: "Serenity", Type: "movie", SizeBytes: 100},
 		DiskGroupID:  3,
 		EnqueuedMode: db.ModeSunset,
 	})
@@ -374,8 +374,8 @@ func TestQueueManual_QueuesInAutoMode(t *testing.T) {
 
 	upserter := &mockApprovalUpserter{}
 	result, err := svc.QueueManual([]approval.ManualDeleteRequest{
-		{MediaName: "Firefly", MediaType: "show", IntegrationID: 1, SizeBytes: 500, Score: 0.8, ScoreDetails: `[]`},
-		{MediaName: "Serenity", MediaType: "movie", IntegrationID: 1, SizeBytes: 1000, Score: 0.9, ScoreDetails: `[]`},
+		{MediaName: "Firefly", MediaType: "show", IntegrationID: 1, ExternalID: "Firefly", SizeBytes: 500, Score: 0.8, ScoreDetails: `[]`},
+		{MediaName: "Serenity", MediaType: "movie", IntegrationID: 1, ExternalID: "Serenity", SizeBytes: 1000, Score: 0.9, ScoreDetails: `[]`},
 	}, upserter)
 	if err != nil {
 		t.Fatalf("QueueManual returned error: %v", err)
@@ -415,7 +415,7 @@ func TestQueueManual_RoutesToApprovalQueue(t *testing.T) {
 
 	upserter := &mockApprovalUpserter{}
 	result, err := svc.QueueManual([]approval.ManualDeleteRequest{
-		{MediaName: "Firefly", MediaType: "show", IntegrationID: 1, SizeBytes: 500, Score: 0.8},
+		{MediaName: "Firefly", MediaType: "show", IntegrationID: 1, ExternalID: "Firefly", SizeBytes: 500, Score: 0.8},
 	}, upserter)
 	if err != nil {
 		t.Fatalf("QueueManual returned error: %v", err)
@@ -454,7 +454,7 @@ func TestQueueManual_ReportsApprovalSaveFailure(t *testing.T) {
 	})
 
 	result, err := svc.QueueManual([]approval.ManualDeleteRequest{
-		{MediaName: "Serenity", MediaType: "movie", IntegrationID: 1},
+		{MediaName: "Serenity", MediaType: "movie", IntegrationID: 1, ExternalID: "Serenity"},
 	}, &mockApprovalUpserter{err: errors.New("constraint failed")})
 	if err != nil {
 		t.Fatalf("QueueManual returned error: %v", err)
@@ -484,7 +484,7 @@ func TestQueueManual_ClientFailureSkipsItem(t *testing.T) {
 
 	upserter := &mockApprovalUpserter{}
 	result, err := svc.QueueManual([]approval.ManualDeleteRequest{
-		{MediaName: "Firefly", MediaType: "show", IntegrationID: 99},
+		{MediaName: "Firefly", MediaType: "show", IntegrationID: 99, ExternalID: "Firefly"},
 	}, upserter)
 	if err != nil {
 		t.Fatalf("QueueManual returned error: %v", err)
@@ -498,6 +498,32 @@ func TestQueueManual_ClientFailureSkipsItem(t *testing.T) {
 	}
 	if svc.QueueLen() != 0 {
 		t.Error("expected empty queue after client failure")
+	}
+}
+
+func TestQueueManual_MissingIdentityFails(t *testing.T) {
+	svc := newTestDeletionService(newTestBus(t), NewAuditLogService(setupTestDB(t)))
+	svc.SetDependencies(DeletionDeps{
+		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeAuto},
+		Engine:        &mockEngineStatsWriter{},
+		Metrics:       &mockDeletionStatsWriter{},
+		Approval:      &mockApprovalReturner{},
+		Snoozer:       &mockApprovalSnoozer{},
+		DiskGroups:    &mockDiskGroupModeReader{},
+		Clients:       &mockClientResolver{deleter: &mockIntegration{}},
+		SunsetCleaner: &mockSunsetQueueCleaner{},
+	})
+
+	result, err := svc.QueueManual([]approval.ManualDeleteRequest{
+		{MediaName: "Serenity", MediaType: "movie", IntegrationID: 1},
+		{MediaName: "Serenity", MediaType: "movie", ExternalID: "1"},
+		{MediaName: "Serenity", MediaType: "movie", IntegrationID: 1, ExternalID: "1"},
+	}, &mockApprovalUpserter{})
+	if err != nil {
+		t.Fatalf("QueueManual returned error: %v", err)
+	}
+	if result.Failed != 2 || result.Queued != 1 {
+		t.Errorf("failed=%d queued=%d, want 2 and 1", result.Failed, result.Queued)
 	}
 }
 
@@ -520,8 +546,8 @@ func TestQueueManual_ReportsQueueFullSkipped(t *testing.T) {
 	fillDeletionQueue(svc, 500)
 
 	result, err := svc.QueueManual([]approval.ManualDeleteRequest{
-		{MediaName: "Firefly", MediaType: "show", IntegrationID: 1, SizeBytes: 500, Score: 0.8},
-		{MediaName: "Serenity", MediaType: "movie", IntegrationID: 1, SizeBytes: 1000, Score: 0.9},
+		{MediaName: "Firefly", MediaType: "show", IntegrationID: 1, ExternalID: "Firefly", SizeBytes: 500, Score: 0.8},
+		{MediaName: "Serenity", MediaType: "movie", IntegrationID: 1, ExternalID: "Serenity", SizeBytes: 1000, Score: 0.9},
 	}, &mockApprovalUpserter{})
 	if err != nil {
 		t.Fatalf("QueueManual returned error: %v", err)

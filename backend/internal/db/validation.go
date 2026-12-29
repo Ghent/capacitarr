@@ -75,10 +75,9 @@ var ValidNotificationLevels = map[string]bool{
 	"normal": true, "verbose": true,
 }
 
-// MediaKey builds a composite lookup key from a media name and type. This is
-// the canonical key format used throughout the codebase for deduplication,
-// snooze checks, approval queue matching, and audit log upserts. Using a
-// single function ensures all call sites produce identical keys.
+// MediaKey builds a composite lookup key from a media name and type. It is for
+// annotating items for display only. Titles are not unique, so holds, snoozes,
+// queued deletions, and dry-run audit rows are matched with ItemKey or HoldKey.
 //
 // The separator (\x00) is a NUL byte that cannot appear in user-visible media
 // titles or type strings, eliminating collision risk from titles that contain
@@ -91,6 +90,16 @@ func MediaKey(name, mediaType string) string {
 // disk_group_id at the call site. Never title + type (spec §2 / §4.2).
 func ItemKey(integrationID uint, externalID string) string {
 	return strconv.FormatUint(uint64(integrationID), 10) + "\x00" + externalID
+}
+
+// HoldKey is the full hold identity (disk_group_id, integration_id, external_id)
+// for maps that span disk groups. A nil disk group is its own scope.
+func HoldKey(diskGroupID *uint, integrationID uint, externalID string) string {
+	group := ""
+	if diskGroupID != nil {
+		group = strconv.FormatUint(uint64(*diskGroupID), 10)
+	}
+	return group + "\x00" + ItemKey(integrationID, externalID)
 }
 
 // FormatValidKeys returns a sorted, comma-separated string of keys from a

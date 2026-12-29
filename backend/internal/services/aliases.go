@@ -63,6 +63,7 @@ var (
 	NewDeletionService   = deletion.NewDeletionService
 	ErrDeletionQueueFull = deletion.ErrDeletionQueueFull
 	ErrDeletionNotQueued = deletion.ErrDeletionNotQueued
+	ErrDeletionAmbiguous = deletion.ErrDeletionAmbiguous
 
 	NewApprovalService        = approval.NewApprovalService
 	ErrApprovalNotFound       = approval.ErrApprovalNotFound

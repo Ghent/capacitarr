@@ -38,6 +38,11 @@ export interface GracePeriodState {
   queueSize: number;
 }
 
+/** Unique key of a queued item. Titles are for display only. */
+export function deletionQueueKey(item: DeletionQueueItem): string {
+  return `${item.diskGroupId ?? ''}:${item.integrationId}:${item.externalId}`;
+}
+
 export function useDeletionQueue() {
   const api = useApi();
   const { on } = useEventStream();
@@ -86,26 +91,30 @@ export function useDeletionQueue() {
     }
   }
 
-  async function cancelItem(mediaName: string, mediaType: string) {
+  /** Optimistically remove one item from the local list. */
+  function removeLocal(target: DeletionQueueItem) {
+    const key = deletionQueueKey(target);
+    queuedItems.value = queuedItems.value.filter((item) => deletionQueueKey(item) !== key);
+  }
+
+  async function cancelItem(target: DeletionQueueItem) {
+    const { diskGroupId, integrationId, externalId } = target;
     try {
-      await api.DELETE('/deletion-queue', { query: { mediaName, mediaType } });
-      // Optimistically remove from local list
-      queuedItems.value = queuedItems.value.filter(
-        (item) => !(item.mediaName === mediaName && item.mediaType === mediaType),
-      );
+      await api.DELETE('/deletion-queue', { query: { diskGroupId, integrationId, externalId } });
+      removeLocal(target);
     } catch {
       // Refresh to get accurate state
       await fetchQueue();
     }
   }
 
-  async function snoozeItem(mediaName: string, mediaType: string) {
+  async function snoozeItem(target: DeletionQueueItem) {
+    const { diskGroupId, integrationId, externalId } = target;
     try {
-      await api.POST('/deletion-queue/snooze', { body: { mediaName, mediaType } });
-      // Optimistically remove from local list
-      queuedItems.value = queuedItems.value.filter(
-        (item) => !(item.mediaName === mediaName && item.mediaType === mediaType),
-      );
+      await api.POST('/deletion-queue/snooze', {
+        body: { diskGroupId, integrationId, externalId },
+      });
+      removeLocal(target);
     } catch {
       await fetchQueue();
     }
@@ -166,10 +175,8 @@ export function useDeletionQueue() {
         status: 'cancelled',
         timestamp: new Date().toISOString(),
       });
-      // Also remove from queued items
-      queuedItems.value = queuedItems.value.filter(
-        (item) => !(item.mediaName === data.mediaName && item.mediaType === data.mediaType),
-      );
+      // Do not touch queuedItems: the event has no item identity, and another
+      // queued item can share the title. deletion_progress refreshes the queue.
     });
 
     on(EVENT_DELETION_BATCH_COMPLETE, () => {

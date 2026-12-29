@@ -391,7 +391,7 @@ func filterCandidates(candidates []engine.EvaluatedItem, snoozedKeys map[string]
 		}
 
 		// Skip snoozed items.
-		snoozedKey := db.MediaKey(ev.Item.Title, string(ev.Item.Type))
+		snoozedKey := db.ItemKey(ev.Item.IntegrationID, ev.Item.ExternalID)
 		if snoozedKeys[snoozedKey] {
 			stats.snoozed++
 			slog.Debug("Skipping snoozed item", "component", "poller", "media", ev.Item.Title)
@@ -512,7 +512,7 @@ func (o *Orchestrator) expandCollections(ectx *evaluationContext, ev engine.Eval
 
 	// Check if any member is snoozed
 	for _, member := range allMembers {
-		memberSnoozedKey := db.MediaKey(member.Title, string(member.Type))
+		memberSnoozedKey := db.ItemKey(member.IntegrationID, member.ExternalID)
 		if ectx.snoozedKeys[memberSnoozedKey] {
 			slog.Info("Collection skipped — member is snoozed", "component", "poller",
 				"trigger", ev.Item.Title, "collection", collectionGroupName, "snoozedMember", member.Title)

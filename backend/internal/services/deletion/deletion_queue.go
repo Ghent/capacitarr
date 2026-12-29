@@ -14,16 +14,19 @@ var ErrDeletionQueueFull = errors.New("deletion queue is full")
 // ErrDeletionNotQueued is returned when an item is not, or no longer, in the deletion queue.
 var ErrDeletionNotQueued = errors.New("item not found in deletion queue")
 
+// ErrDeletionAmbiguous is returned when a title matches several queued items.
+var ErrDeletionAmbiguous = errors.New("several queued items have this name and type")
+
 // enqueue enqueues a media item for background deletion.
 // Starts or resets the grace period timer.
-// Duplicate MediaKeys already queued or in-flight are treated as success
+// Jobs with the same hold identity already queued or in-flight are treated as success
 // (idempotent) so concurrent sunset/approval handoffs do not double-delete.
 func (s *DeletionService) enqueue(job deleteJob) error {
-	key := cancelKey(job.Item.Title, string(job.Item.Type))
+	key := job.key()
 
 	s.queuedMu.Lock()
 	for _, existing := range s.queuedItems {
-		if cancelKey(existing.Item.Title, string(existing.Item.Type)) == key {
+		if existing.key() == key {
 			s.queuedMu.Unlock()
 			return nil
 		}
@@ -174,19 +177,13 @@ func (s *DeletionService) dequeueJob() (deleteJob, bool) {
 
 	job := s.queuedItems[0]
 	s.queuedItems = s.queuedItems[1:]
-	s.inFlight[cancelKey(job.Item.Title, string(job.Item.Type))] = job
+	s.inFlight[job.key()] = job
 	return job, true
 }
 
 // ---------------------------------------------------------------------------
 // Cancellation skip-list
 // ---------------------------------------------------------------------------
-
-// cancelKey builds the map key for the cancellation skip-list.
-// Delegates to db.MediaKey for a consistent key format across the codebase.
-func cancelKey(mediaName, mediaType string) string {
-	return db.MediaKey(mediaName, mediaType)
-}
 
 // CancelDeletion marks a queued or in-flight item for cancellation. When
 // processJob encounters the item it will skip the actual deletion and log
@@ -196,14 +193,14 @@ func cancelKey(mediaName, mediaType string) string {
 //
 // Also resets the grace period timer if not currently processing, since
 // the queue was mutated.
-func (s *DeletionService) CancelDeletion(mediaName, mediaType string) bool {
-	key := cancelKey(mediaName, mediaType)
+func (s *DeletionService) CancelDeletion(diskGroupID *uint, integrationID uint, externalID string) bool {
+	key := db.HoldKey(diskGroupID, integrationID, externalID)
 
 	// Check whether the item exists in the tracking slice or is in-flight.
 	s.queuedMu.Lock()
 	found := false
 	for _, item := range s.queuedItems {
-		if item.Item.Title == mediaName && string(item.Item.Type) == mediaType {
+		if item.key() == key {
 			found = true
 			break
 		}
@@ -230,15 +227,21 @@ func (s *DeletionService) CancelDeletion(mediaName, mediaType string) bool {
 }
 
 // IsCancelled checks whether a given item has been marked for cancellation.
-func (s *DeletionService) IsCancelled(mediaName, mediaType string) bool {
-	_, ok := s.cancelled.Load(cancelKey(mediaName, mediaType))
+func (s *DeletionService) IsCancelled(diskGroupID *uint, integrationID uint, externalID string) bool {
+	_, ok := s.cancelled.Load(db.HoldKey(diskGroupID, integrationID, externalID))
+	return ok
+}
+
+// isJobCancelled is IsCancelled for a job the worker already holds.
+func (s *DeletionService) isJobCancelled(job deleteJob) bool {
+	_, ok := s.cancelled.Load(job.key())
 	return ok
 }
 
 // clearInFlight removes a job from the in-flight map once processJob finishes.
 func (s *DeletionService) clearInFlight(job deleteJob) {
 	s.queuedMu.Lock()
-	delete(s.inFlight, cancelKey(job.Item.Title, string(job.Item.Type)))
+	delete(s.inFlight, job.key())
 	s.queuedMu.Unlock()
 }
 
@@ -249,7 +252,7 @@ func (s *DeletionService) ClearQueue() int {
 	s.queuedMu.Lock()
 	count := len(s.queuedItems)
 	for _, job := range s.queuedItems {
-		s.cancelled.Store(cancelKey(job.Item.Title, string(job.Item.Type)), true)
+		s.cancelled.Store(job.key(), true)
 	}
 	for key := range s.inFlight {
 		s.cancelled.Store(key, true)
@@ -284,13 +287,13 @@ func (s *DeletionService) ClearQueueForDiskGroup(diskGroupID uint) int {
 	var count int
 	for _, job := range s.queuedItems {
 		if job.DiskGroupID != nil && *job.DiskGroupID == diskGroupID {
-			s.cancelled.Store(cancelKey(job.Item.Title, string(job.Item.Type)), true)
+			s.cancelled.Store(job.key(), true)
 			count++
 		}
 	}
 	for _, job := range s.inFlight {
 		if job.DiskGroupID != nil && *job.DiskGroupID == diskGroupID {
-			s.cancelled.Store(cancelKey(job.Item.Title, string(job.Item.Type)), true)
+			s.cancelled.Store(job.key(), true)
 			count++
 		}
 	}
@@ -302,21 +305,49 @@ func (s *DeletionService) ClearQueueForDiskGroup(diskGroupID uint) int {
 // Queued items tracking
 // ---------------------------------------------------------------------------
 
-// FindQueuedItem returns the summary of a queued item by name and type,
-// or nil if not found. Used by the snooze endpoint to look up integration details.
-func (s *DeletionService) FindQueuedItem(mediaName, mediaType string) *DeleteJobSummary {
+// FindQueuedItem returns the summary of a queued item by hold identity,
+// or nil if not found. Used by the snooze endpoint to look up display details.
+func (s *DeletionService) FindQueuedItem(diskGroupID *uint, integrationID uint, externalID string) *DeleteJobSummary {
+	key := db.HoldKey(diskGroupID, integrationID, externalID)
 	s.queuedMu.Lock()
 	defer s.queuedMu.Unlock()
 
 	for _, job := range s.queuedItems {
-		if job.Item.Title == mediaName && string(job.Item.Type) == mediaType {
+		if job.key() == key {
 			return jobSummary(job)
 		}
 	}
-	if job, ok := s.inFlight[cancelKey(mediaName, mediaType)]; ok {
+	if job, ok := s.inFlight[key]; ok {
 		return jobSummary(job)
 	}
 	return nil
+}
+
+// FindQueuedByTitle returns the only queued item with a title and type. It serves
+// API clients that do not send the hold identity yet, and never picks one of
+// several matches: that is ErrDeletionAmbiguous.
+func (s *DeletionService) FindQueuedByTitle(mediaName, mediaType string) (*DeleteJobSummary, error) {
+	s.queuedMu.Lock()
+	defer s.queuedMu.Unlock()
+
+	matches := make(map[string]deleteJob)
+	for _, job := range s.queuedItems {
+		if job.Item.Title == mediaName && string(job.Item.Type) == mediaType {
+			matches[job.key()] = job
+		}
+	}
+	for key, job := range s.inFlight {
+		if job.Item.Title == mediaName && string(job.Item.Type) == mediaType {
+			matches[key] = job
+		}
+	}
+	if len(matches) > 1 {
+		return nil, ErrDeletionAmbiguous
+	}
+	for _, job := range matches {
+		return jobSummary(job), nil
+	}
+	return nil, ErrDeletionNotQueued
 }
 
 func jobSummary(job deleteJob) *DeleteJobSummary {
@@ -325,6 +356,7 @@ func jobSummary(job deleteJob) *DeleteJobSummary {
 		MediaType:       string(job.Item.Type),
 		SizeBytes:       job.Item.SizeBytes,
 		IntegrationID:   job.Item.IntegrationID,
+		ExternalID:      job.Item.ExternalID,
 		Score:           job.Score,
 		PosterURL:       job.Item.PosterURL,
 		CollectionGroup: job.CollectionGroup,
@@ -340,16 +372,7 @@ func (s *DeletionService) ListQueuedItems() []DeleteJobSummary {
 
 	out := make([]DeleteJobSummary, 0, len(s.queuedItems))
 	for _, job := range s.queuedItems {
-		out = append(out, DeleteJobSummary{
-			MediaName:       job.Item.Title,
-			MediaType:       string(job.Item.Type),
-			SizeBytes:       job.Item.SizeBytes,
-			IntegrationID:   job.Item.IntegrationID,
-			Score:           job.Score,
-			PosterURL:       job.Item.PosterURL,
-			CollectionGroup: job.CollectionGroup,
-			DiskGroupID:     job.DiskGroupID,
-		})
+		out = append(out, *jobSummary(job))
 	}
 	return out
 }

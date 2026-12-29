@@ -118,8 +118,17 @@ func (s *AuditLogService) FailIntent(id uint) error {
 	return nil
 }
 
+// auditKey is the hold identity of a dry-run audit entry.
+func auditKey(e db.AuditLogEntry) string {
+	var integrationID uint
+	if e.IntegrationID != nil {
+		integrationID = *e.IntegrationID
+	}
+	return db.HoldKey(e.DiskGroupID, integrationID, e.ExternalID)
+}
+
 // UpsertDryRun creates or updates a dry-run audit log entry.
-// If an entry with the same media_name, media_type, and action=dry_delete already
+// If an entry with the same hold identity and action=dry_delete already
 // exists, it is updated. Otherwise, a new entry is created. The entry's Action
 // field is forced to ActionDryDelete regardless of what the caller passes.
 func (s *AuditLogService) UpsertDryRun(entry db.AuditLogEntry) error {
@@ -129,20 +138,20 @@ func (s *AuditLogService) UpsertDryRun(entry db.AuditLogEntry) error {
 	// Try to find an existing dry-run entry for the same media
 	var existing db.AuditLogEntry
 	result := s.db.Where(
-		"media_name = ? AND media_type = ? AND action = ?",
-		entry.MediaName, entry.MediaType, db.ActionDryDelete,
+		"disk_group_id IS ? AND integration_id IS ? AND external_id = ? AND action = ?",
+		entry.DiskGroupID, entry.IntegrationID, entry.ExternalID, db.ActionDryDelete,
 	).First(&existing)
 
 	if result.Error == nil {
 		// Update existing entry
 		return s.db.Model(&existing).Updates(map[string]any{
+			"media_name":     entry.MediaName,
+			"media_type":     entry.MediaType,
 			"score_details":  entry.ScoreDetails,
 			"size_bytes":     entry.SizeBytes,
 			"score":          entry.Score,
 			"trigger":        entry.Trigger,
 			"dry_run_reason": entry.DryRunReason,
-			"integration_id": entry.IntegrationID,
-			"disk_group_id":  entry.DiskGroupID,
 			"created_at":     entry.CreatedAt,
 		}).Error
 	}
@@ -152,7 +161,7 @@ func (s *AuditLogService) UpsertDryRun(entry db.AuditLogEntry) error {
 }
 
 // BulkUpsertDryRun creates or updates multiple dry-run audit log entries in a
-// single transaction. Each entry is matched on (media_name, media_type, action='dry_delete').
+// single transaction. Each entry is matched on (hold identity, action='dry_delete').
 // Existing entries are updated; new entries are batch-created.
 func (s *AuditLogService) BulkUpsertDryRun(entries []db.AuditLogEntry) error {
 	if len(entries) == 0 {
@@ -165,7 +174,7 @@ func (s *AuditLogService) BulkUpsertDryRun(entries []db.AuditLogEntry) error {
 		// Step 1: Load all existing dry-run entries for the given media in one query.
 		orConditions := tx.Where("1 = 0")
 		for _, e := range entries {
-			orConditions = orConditions.Or("media_name = ? AND media_type = ?", e.MediaName, e.MediaType)
+			orConditions = orConditions.Or("disk_group_id IS ? AND integration_id IS ? AND external_id = ?", e.DiskGroupID, e.IntegrationID, e.ExternalID)
 		}
 
 		var existing []db.AuditLogEntry
@@ -173,10 +182,10 @@ func (s *AuditLogService) BulkUpsertDryRun(entries []db.AuditLogEntry) error {
 			return fmt.Errorf("failed to load existing dry-run entries: %w", err)
 		}
 
-		// Build lookup map: "name|type" → existing entry ID
+		// Build lookup map: hold identity → existing entry ID
 		existingMap := make(map[string]uint, len(existing))
 		for _, e := range existing {
-			existingMap[db.MediaKey(e.MediaName, e.MediaType)] = e.ID
+			existingMap[auditKey(e)] = e.ID
 		}
 
 		// Step 2: Partition into creates and updates
@@ -184,18 +193,18 @@ func (s *AuditLogService) BulkUpsertDryRun(entries []db.AuditLogEntry) error {
 		for _, entry := range entries {
 			entry.Action = db.ActionDryDelete
 			entry.CreatedAt = now
-			key := db.MediaKey(entry.MediaName, entry.MediaType)
+			key := auditKey(entry)
 
 			if id, exists := existingMap[key]; exists {
 				// Update existing entry
 				if err := tx.Model(&db.AuditLogEntry{}).Where("id = ?", id).Updates(map[string]any{
+					"media_name":     entry.MediaName,
+					"media_type":     entry.MediaType,
 					"score_details":  entry.ScoreDetails,
 					"size_bytes":     entry.SizeBytes,
 					"score":          entry.Score,
 					"trigger":        entry.Trigger,
 					"dry_run_reason": entry.DryRunReason,
-					"integration_id": entry.IntegrationID,
-					"disk_group_id":  entry.DiskGroupID,
 					"created_at":     now,
 				}).Error; err != nil {
 					return fmt.Errorf("failed to update dry-run entry %q: %w", entry.MediaName, err)

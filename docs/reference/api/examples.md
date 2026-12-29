@@ -847,11 +847,11 @@ curl -s -H "X-Api-Key: $CAPACITARR_API_KEY" \
 
 ### Cancel a deletion
 
-Remove a specific item from the deletion queue by name and type (passed as query parameters).
+Remove a specific item from the deletion queue. Pass the `diskGroupId`, `integrationId`, and `externalId` that the list returns for it. Omit `diskGroupId` only if the listed item has none.
 
 ```bash
 curl -s -X DELETE -H "X-Api-Key: $CAPACITARR_API_KEY" \
-  "$CAPACITARR_URL/deletion-queue?mediaName=Firefly%20S01&mediaType=season" | jq
+  "$CAPACITARR_URL/deletion-queue?diskGroupId=1&integrationId=1&externalId=12-s1" | jq
 ```
 
 ### Snooze a deletion queue item
@@ -860,7 +860,7 @@ curl -s -X DELETE -H "X-Api-Key: $CAPACITARR_API_KEY" \
 curl -s -X POST -H "X-Api-Key: $CAPACITARR_API_KEY" \
   -H "Content-Type: application/json" \
   "$CAPACITARR_URL/deletion-queue/snooze" \
-  -d '{"mediaName":"Firefly S01","mediaType":"season"}' | jq
+  -d '{"diskGroupId":1,"integrationId":1,"externalId":"12-s1"}' | jq
 ```
 
 ### Clear the deletion queue

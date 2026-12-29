@@ -221,6 +221,14 @@ func (s *DeletionService) QueueManual(items []approval.ManualDeleteRequest, appr
 			firstResolvedMode = resolvedMode
 		}
 
+		// Without these, different items would share one hold identity.
+		if item.IntegrationID == 0 || item.ExternalID == "" {
+			slog.Error("Manual delete needs an integration ID and an external ID",
+				"component", "services", "media", item.MediaName)
+			failed++
+			continue
+		}
+
 		// 2. If approval mode, route to approval queue
 		if resolvedMode == db.ModeApproval {
 			if approvalUpserter != nil {
