@@ -2,8 +2,7 @@
 -- 3.0: Per-disk-group execution modes, sunset queue, and sunset preferences.
 -- Breaking change: execution mode moves from global (preference_sets) to
 -- per-disk-group (disk_groups.mode). All existing groups start in dry-run.
--- The global execution_mode column rename is handled by a Go fixup in migrate.go
--- because SQLite column renames require conditional logic.
+-- The global execution_mode column is renamed in migration 00025.
 
 -- Add per-disk-group mode (all existing groups start in dry-run)
 ALTER TABLE disk_groups ADD COLUMN mode TEXT NOT NULL DEFAULT 'dry-run';

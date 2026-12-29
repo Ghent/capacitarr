@@ -1,37 +1,60 @@
 package db
 
 import (
+	"path/filepath"
 	"testing"
+	"time"
+
+	"capacitarr/internal/config"
 )
 
-// TestSeedDefaultPreferences_CreatesRowOnEmptyDatabase checks that a fresh
-// database gets the default preferences row.
-func TestSeedDefaultPreferences_CreatesRowOnEmptyDatabase(t *testing.T) {
-	database := openTestDB(t)
+// TestInit_SeedsDefaultPreferencesOnNewInstall runs the real startup sequence on
+// an empty database. Init only logs a failed seed, so the stored row is checked.
+func TestInit_SeedsDefaultPreferencesOnNewInstall(t *testing.T) {
+	database, err := Init(&config.Config{Database: filepath.Join(t.TempDir(), "capacitarr.db")})
+	if err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
 	sqlDB, err := database.DB()
 	if err != nil {
 		t.Fatalf("Failed to get sql.DB: %v", err)
 	}
-	if err := RunMigrations(sqlDB); err != nil {
-		t.Fatalf("Migration failed: %v", err)
-	}
-	// Startup repairs the schema before anything reads preferences.
-	if err := AutoMigrateAll(database); err != nil {
-		t.Fatalf("Schema fixups failed: %v", err)
-	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
 
-	pref, err := seedDefaultPreferences(database)
-	if err != nil {
-		t.Fatalf("seedDefaultPreferences failed: %v", err)
+	var rows []PreferenceSet
+	if err := database.Find(&rows).Error; err != nil {
+		t.Fatalf("Failed to load preferences: %v", err)
 	}
-	if pref.ID != 1 || pref.PollIntervalSeconds != 300 || pref.LogLevel != LogLevelInfo {
-		t.Errorf("unexpected seeded preferences: %+v", pref)
+	if len(rows) != 1 {
+		t.Fatalf("got %d preferences rows, want 1", len(rows))
 	}
-
-	var count int64
-	database.Model(&PreferenceSet{}).Count(&count)
-	if count != 1 {
-		t.Errorf("expected 1 preferences row, got %d", count)
+	got := rows[0]
+	got.UpdatedAt = time.Time{}
+	want := PreferenceSet{
+		ID:                        1,
+		LogLevel:                  LogLevelInfo,
+		AuditLogRetentionDays:     30,
+		PollIntervalSeconds:       300,
+		DefaultDiskGroupMode:      ModeDryRun,
+		TiebreakerMethod:          TiebreakerSizeDesc,
+		DeletionsEnabled:          true,
+		SnoozeDurationHours:       24,
+		CheckForUpdates:           true,
+		DeletionQueueDelaySeconds: 30,
+		DeadContentMinDays:        90,
+		StaleContentDays:          180,
+		SunsetDays:                30,
+		SunsetLabel:               "capacitarr-sunset",
+		PosterOverlayStyle:        "countdown",
+		SunsetRescoreEnabled:      true,
+		SavedDurationDays:         7,
+		SavedLabel:                "capacitarr-saved",
+		BackupRetentionDays:       7,
+		DiskGroupGracePeriodDays:  7,
+		SessionLifetimeDays:       DefaultSessionLifetimeDays,
+	}
+	if got != want {
+		t.Errorf("seeded preferences differ\n got: %+v\nwant: %+v", got, want)
 	}
 }
 
@@ -46,10 +69,6 @@ func TestSeedDefaultPreferences_KeepsChangedPreferences(t *testing.T) {
 	}
 	if err := RunMigrations(sqlDB); err != nil {
 		t.Fatalf("Migration failed: %v", err)
-	}
-	// Startup repairs the schema before anything reads preferences.
-	if err := AutoMigrateAll(database); err != nil {
-		t.Fatalf("Schema fixups failed: %v", err)
 	}
 
 	if _, err := seedDefaultPreferences(database); err != nil {

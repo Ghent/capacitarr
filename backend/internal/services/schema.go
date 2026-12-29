@@ -1,8 +1,6 @@
 package services
 
 import (
-	"context"
-	"database/sql"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -30,7 +28,6 @@ func (e SchemaError) String() string {
 // SchemaReport summarizes the results of a schema validation and repair cycle.
 type SchemaReport struct {
 	IntegrityOK    bool
-	FixupsApplied  []string      // e.g., "renamed engine_run_stats.flagged → candidates"
 	RepairsApplied []string      // e.g., "created table media_cache"
 	Errors         []SchemaError // non-empty = fatal, app must not start
 }
@@ -76,9 +73,8 @@ var allModels = []any{
 
 // ValidateAndRepair runs the full startup schema validation sequence:
 //  1. PRAGMA integrity_check — detect SQLite file corruption
-//  2. Idempotent DDL fixups — absorbed from db/migrate.go
-//  3. AutoMigrate — additive repair for missing tables/columns
-//  4. Schema validation — verify all GORM models match the live schema
+//  2. AutoMigrate — additive repair for missing tables
+//  3. Schema validation — verify all GORM models match the live schema
 //
 // Returns a SchemaReport. If report.Errors is non-empty, the app must not start.
 func (s *SchemaService) ValidateAndRepair() (*SchemaReport, error) {
@@ -91,18 +87,11 @@ func (s *SchemaService) ValidateAndRepair() (*SchemaReport, error) {
 	}
 	report.IntegrityOK = true
 
-	// Step 2: Idempotent DDL fixups (absorbed from db/migrate.go)
-	fixups, err := s.runFixups()
-	if err != nil {
-		return report, fmt.Errorf("post-migration fixups failed: %w", err)
-	}
-	report.FixupsApplied = fixups
-
-	// Step 3: AutoMigrate — additive repair
+	// Step 2: AutoMigrate — additive repair
 	repairs := s.repair()
 	report.RepairsApplied = repairs
 
-	// Step 4: Schema validation
+	// Step 3: Schema validation
 	report.Errors = s.validate()
 
 	return report, nil
@@ -120,122 +109,6 @@ func (s *SchemaService) checkIntegrity() error {
 	}
 	slog.Info("Database integrity check passed", "component", "schema")
 	return nil
-}
-
-// runFixups executes idempotent post-migration DDL fixups that were previously
-// in db/migrate.go. These handle column renames and additions that can't be
-// expressed as conditional DDL in pure Goose SQL migrations.
-func (s *SchemaService) runFixups() ([]string, error) {
-	sqlDB, err := s.database.DB()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get underlying sql.DB: %w", err)
-	}
-
-	var applied []string
-
-	// Fixup 1: engine_run_stats — rename flagged→candidates, add queued column
-	fixup1, err := s.fixupEngineRunStats(sqlDB)
-	if err != nil {
-		return applied, fmt.Errorf("fixup engine_run_stats: %w", err)
-	}
-	applied = append(applied, fixup1...)
-
-	// Fixup 2: preference_sets — rename execution_mode→default_disk_group_mode
-	fixup2, err := s.fixupDefaultDiskGroupModeRename(sqlDB)
-	if err != nil {
-		return applied, fmt.Errorf("fixup default_disk_group_mode: %w", err)
-	}
-	applied = append(applied, fixup2...)
-
-	return applied, nil
-}
-
-// fixupEngineRunStats applies idempotent schema changes to engine_run_stats:
-//   - Renames "flagged" column to "candidates" (if flagged still exists)
-//   - Adds "queued" column (if it doesn't exist yet)
-func (s *SchemaService) fixupEngineRunStats(sqlDB *sql.DB) ([]string, error) {
-	hasFlagged := s.hasColumn(sqlDB, "engine_run_stats", "flagged")
-	hasCandidates := s.hasColumn(sqlDB, "engine_run_stats", "candidates")
-	hasQueued := s.hasColumn(sqlDB, "engine_run_stats", "queued")
-
-	ctx := context.Background()
-	var applied []string
-
-	if hasFlagged && !hasCandidates {
-		slog.Info("Renaming engine_run_stats.flagged → candidates", "component", "schema")
-		if _, err := sqlDB.ExecContext(ctx, "ALTER TABLE engine_run_stats RENAME COLUMN flagged TO candidates"); err != nil {
-			return applied, fmt.Errorf("rename flagged→candidates: %w", err)
-		}
-		applied = append(applied, "renamed engine_run_stats.flagged → candidates")
-	}
-
-	if !hasQueued {
-		slog.Info("Adding engine_run_stats.queued column", "component", "schema")
-		if _, err := sqlDB.ExecContext(ctx, "ALTER TABLE engine_run_stats ADD COLUMN queued INTEGER NOT NULL DEFAULT 0"); err != nil {
-			return applied, fmt.Errorf("add queued column: %w", err)
-		}
-		applied = append(applied, "added engine_run_stats.queued column")
-	}
-
-	return applied, nil
-}
-
-// fixupDefaultDiskGroupModeRename renames execution_mode → default_disk_group_mode
-// on preference_sets and resets the value to "dry-run". This is part of the 3.0
-// migration: execution mode moves from a global preference to a per-disk-group field.
-func (s *SchemaService) fixupDefaultDiskGroupModeRename(sqlDB *sql.DB) ([]string, error) {
-	hasOld := s.hasColumn(sqlDB, "preference_sets", "execution_mode")
-	hasNew := s.hasColumn(sqlDB, "preference_sets", "default_disk_group_mode")
-
-	if !hasOld || hasNew {
-		return nil, nil
-	}
-
-	ctx := context.Background()
-	var applied []string
-
-	slog.Info("Renaming preference_sets.execution_mode → default_disk_group_mode", "component", "schema")
-	if _, err := sqlDB.ExecContext(ctx, "ALTER TABLE preference_sets RENAME COLUMN execution_mode TO default_disk_group_mode"); err != nil {
-		return applied, fmt.Errorf("rename execution_mode→default_disk_group_mode: %w", err)
-	}
-	applied = append(applied, "renamed preference_sets.execution_mode → default_disk_group_mode")
-
-	slog.Info("Resetting default_disk_group_mode to dry-run for 3.0 upgrade safety", "component", "schema")
-	if _, err := sqlDB.ExecContext(ctx, "UPDATE preference_sets SET default_disk_group_mode = 'dry-run'"); err != nil {
-		return applied, fmt.Errorf("reset default_disk_group_mode to dry-run: %w", err)
-	}
-	applied = append(applied, "reset default_disk_group_mode to dry-run")
-
-	return applied, nil
-}
-
-// hasColumn checks if a table has a specific column using PRAGMA table_info.
-// This is a generalized version of the old hasColumnInTable() from db/migrate.go,
-// which required a hardcoded tableColumnCheckers registry. This version works
-// for any table name.
-func (s *SchemaService) hasColumn(sqlDB *sql.DB, tableName, column string) bool {
-	// Use fmt.Sprintf for the PRAGMA since PRAGMA doesn't support ? placeholders.
-	// tableName is always a hardcoded string from within the service, never user input.
-	rows, err := sqlDB.QueryContext(context.Background(), fmt.Sprintf("PRAGMA table_info(%s)", tableName)) //nolint:gosec // nosemgrep
-	if err != nil {
-		return false
-	}
-	defer func() { _ = rows.Close() }()
-
-	for rows.Next() {
-		var cid int
-		var name, colType string
-		var notNull int
-		var dfltValue sql.NullString
-		var pk int
-		if err := rows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); err != nil {
-			continue
-		}
-		if name == column {
-			return true
-		}
-	}
-	return false
 }
 
 // repair creates missing tables using AutoMigrate. Only tables that do NOT

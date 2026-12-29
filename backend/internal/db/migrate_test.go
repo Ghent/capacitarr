@@ -107,6 +107,58 @@ func TestMigration_BackfillsSnoozeExternalID(t *testing.T) {
 	}
 }
 
+// The global mode of a 2.x database must not become the default for new disk
+// groups, or they could start deleting right after the upgrade.
+func TestMigration_RenamesExecutionMode(t *testing.T) {
+	for name, tt := range map[string]struct {
+		from  int64
+		setup []string
+		want  string
+	}{
+		"2.x database is renamed and reset": {5, []string{
+			`INSERT INTO preference_sets (id, execution_mode, poll_interval_seconds) VALUES (1, 'auto', 600)`,
+		}, ModeDryRun},
+		"database renamed by an earlier release keeps its mode": {24, []string{
+			`ALTER TABLE preference_sets RENAME COLUMN execution_mode TO default_disk_group_mode`,
+			`INSERT INTO preference_sets (id, default_disk_group_mode, poll_interval_seconds) VALUES (1, 'auto', 600)`,
+		}, ModeAuto},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gormDB := openTestDB(t)
+			sqlDB, err := gormDB.DB()
+			if err != nil {
+				t.Fatalf("Failed to get sql.DB: %v", err)
+			}
+			goose.SetBaseFS(embedMigrations)
+			if err := goose.SetDialect("sqlite3"); err != nil {
+				t.Fatalf("set dialect: %v", err)
+			}
+			if err := goose.UpTo(sqlDB, "migrations", tt.from); err != nil {
+				t.Fatalf("migrate to %d: %v", tt.from, err)
+			}
+			for _, stmt := range tt.setup {
+				if err := gormDB.Exec(stmt).Error; err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+			}
+
+			if err := RunMigrations(sqlDB); err != nil {
+				t.Fatalf("migrate up: %v", err)
+			}
+			pref, err := seedDefaultPreferences(gormDB)
+			if err != nil {
+				t.Fatalf("load preferences: %v", err)
+			}
+			if pref.DefaultDiskGroupMode != tt.want {
+				t.Errorf("default mode = %q, want %q", pref.DefaultDiskGroupMode, tt.want)
+			}
+			if pref.PollIntervalSeconds != 600 {
+				t.Errorf("poll interval = %d, want 600", pref.PollIntervalSeconds)
+			}
+		})
+	}
+}
+
 // Items stuck by a failed or cancelled deletion get a full countdown again,
 // because the owner may have chosen to keep them. Other items are not touched.
 func TestMigration_ReleasesStuckSunsetItems(t *testing.T) {
