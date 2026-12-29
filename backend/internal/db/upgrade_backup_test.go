@@ -97,7 +97,7 @@ func TestInit_BacksUpBeforeUpgrade(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(backup), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{backup, backup + ".tmp"} {
+	for _, name := range []string{backup, filepath.Join(filepath.Dir(backup), unfinishedBackup)} {
 		if err := os.WriteFile(name, []byte("old"), 0o600); err != nil {
 			t.Fatal(err)
 		}

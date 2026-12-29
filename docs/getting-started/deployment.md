@@ -199,7 +199,7 @@ Capacitarr stores all configuration, rules, audit history, and statistics in a s
 
 Capacitarr saves copies of its database in `/config/backups/`:
 
-- `capacitarr-YYYYMMDD.db`: saved at startup and once a day. **Settings** controls how many are kept.
+- `capacitarr-YYYYMMDD.db`: saved at startup and once a day, using the UTC date. A later backup on the same day replaces the earlier one. **Settings** controls how many are kept.
 - `pre-upgrade-schema-N.db`: saved before an upgrade changes the database. `N` is the database version from before the upgrade. The three newest are kept.
 
 If the copy cannot be saved, Capacitarr does not start the upgrade and leaves the database as it was. The log says why, usually a full disk or a folder it cannot write to.

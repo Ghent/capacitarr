@@ -130,7 +130,7 @@ All services accept `*gorm.DB` and `*events.EventBus` in their constructor and a
 | | SettingsService | Update preferences and thresholds |
 | **Data** | AuditLogService | Create, upsert, dedup audit entries |
 | | BackupService | Settings export/import and backup archive creation |
-| | DatabaseBackupService | Automatic VACUUM INTO backup with rotation and retention |
+| | DatabaseBackupService | Automatic backup at startup and once a day, with rotation |
 | | DataService | Data reset operations |
 | | MetricsService | History, rollup, lifetime stats |
 | | RulesService | Custom rule CRUD, validation, and impact preview |
