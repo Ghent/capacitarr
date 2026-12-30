@@ -264,6 +264,14 @@ func TestLab_AppWithoutADiskIsLeftAlone(t *testing.T) {
 	if changed["radarr"] == 0 || len(changed) != 1 {
 		t.Errorf("deletions by app = %v, want only radarr", changed)
 	}
+	groups, err := reg.DiskGroup.List()
+	if err != nil || len(groups) == 0 {
+		t.Fatalf("disk groups = %+v, %v", groups, err)
+	}
+	users, err := reg.DiskGroup.ListDiskUsers(groups[0].ID)
+	if err != nil || !slices.ContainsFunc(users, func(u services.DiskUser) bool { return u.Name == "radarr-4k" && u.DiskNumber == 0 }) {
+		t.Errorf("users = %+v (error %v), want radarr-4k without a disk", users, err)
+	}
 }
 
 func TestLab_UnreadableDiskChoicesStopTheRun(t *testing.T) {
@@ -326,7 +334,7 @@ func TestLab_PauseStopsQueuedEngineJobsOnly(t *testing.T) {
 	if reg.Deletion.QueueLen() == 0 {
 		t.Fatal("the engine queued nothing, so this test proves nothing")
 	}
-	if err := reg.DiskGroup.RequestDiskChoice(&group); err != nil {
+	if err := reg.DB.Model(&group).Update("awaiting_disk_choice", true).Error; err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
@@ -366,4 +374,52 @@ func waitForChanges(t *testing.T, lab *testlab.Lab) []testlab.Request {
 	}
 	t.Fatal("nothing was deleted")
 	return nil
+}
+
+// From the pause to the user's answer to cleanup, without touching the database.
+func TestLab_AnswerEndsThePause(t *testing.T) {
+	p, reg, lab := setupLab(t, "three-apps", db.ModeAuto)
+	group := onlyDiskGroup(t, p, reg)
+	users, err := reg.DiskGroup.ListDiskUsers(group.ID)
+	if err != nil || len(users) != 3 {
+		t.Fatalf("users = %+v (error %v), want 3", users, err)
+	}
+	disks := map[uint]int{}
+	for _, u := range users {
+		disks[u.IntegrationID] = 1
+		if u.Type == "sonarr" {
+			disks[u.IntegrationID] = 2
+		}
+	}
+	if err := reg.DiskGroup.ChooseDisks(group.ID, disks); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both disks start in dry-run.
+	p.poll()
+	time.Sleep(200 * time.Millisecond)
+	if changes := lab.Requests(testlab.Changes); len(changes) != 0 {
+		t.Fatalf("deleted before the user turned cleanup on again: %+v", changes)
+	}
+	groups, err := reg.DiskGroup.List()
+	if err != nil || len(groups) != 2 {
+		t.Fatalf("disk groups = %+v (error %v), want 2", groups, err)
+	}
+	for _, g := range groups {
+		if want := map[int]int64{1: 900, 2: 200}[g.DiskNumber]; g.UsedBytes/testlab.GB != want {
+			t.Errorf("disk %d uses %d GB, want %d", g.DiskNumber, g.UsedBytes/testlab.GB, want)
+		}
+		if _, err := reg.DiskGroup.UpdateThresholds(g.ID, g.ThresholdPct, g.TargetPct, nil, db.ModeAuto, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	p.poll()
+	waitForChanges(t, lab)
+	time.Sleep(200 * time.Millisecond)
+	for _, r := range lab.Requests(testlab.Changes) {
+		if r.Service == "sonarr" {
+			t.Errorf("deleted from the disk with free space: %s %s", r.Method, r.URI)
+		}
+	}
 }

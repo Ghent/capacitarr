@@ -18,6 +18,7 @@ type fetchResult struct {
 	disks          map[db.DiskID]integrations.DiskSpace
 	diskReadings   map[db.DiskID]map[uint]integrations.DiskSpace // disk → what each integration on it reported
 	unmeasured     map[uint]bool                                 // integrations whose disks could not be read
+	undecided      []db.DiskChoice                               // integrations on a split path whose disk is unknown
 	registry       *integrations.IntegrationRegistry
 	pipeline       *integrations.EnrichmentPipeline
 	anyDiskSuccess bool // true if at least one disk reporter returned data without error
@@ -290,6 +291,7 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 			if !ok {
 				slog.Warn("Skipping a disk until the user chooses which one the integration uses",
 					"component", "poller", "integrationID", dr.id, "path", d.Path)
+				result.undecided = append(result.undecided, db.DiskChoice{MountPath: d.Path, IntegrationID: dr.id})
 				continue
 			}
 			disk := db.DiskID{MountPath: d.Path, Number: number}

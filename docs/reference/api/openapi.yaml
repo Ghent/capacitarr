@@ -528,6 +528,81 @@ paths:
         "500":
           $ref: "#/components/responses/InternalServerError"
 
+  /disk-groups/{id}/disks:
+    get:
+      operationId: listDiskUsers
+      tags: [Disk Groups]
+      summary: List which disk each integration uses at a mount path
+      description: |
+        Returns every integration that uses the disk group's mount path,
+        including offline ones and those on other disks at the same path.
+      parameters:
+        - $ref: "#/components/parameters/PathId"
+      responses:
+        "200":
+          description: Integrations at the mount path
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DiskUser"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Disk group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+    put:
+      operationId: chooseDisks
+      tags: [Disk Groups]
+      summary: Choose which disk each integration uses at a mount path
+      description: |
+        Integrations with the same number share a disk. The request must name
+        every integration that `GET` returns. It ends a pause at that path.
+
+        A disk whose integrations change goes to dry-run mode, and loses its
+        custom size, sunset holds, and queued deletions. Snoozes and the user's
+        own approval requests move with their integration.
+      parameters:
+        - $ref: "#/components/parameters/PathId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/DiskChoice"
+      responses:
+        "200":
+          description: All disk groups after the change
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DiskGroup"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Disk group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
   # ===========================================================================
   # Engine
   # ===========================================================================
@@ -2875,6 +2950,34 @@ components:
       required: [api_key]
 
     # ---- Disk Group ----
+    DiskChoice:
+      type: object
+      properties:
+        integrationId:
+          type: integer
+        diskNumber:
+          type: integer
+          minimum: 1
+      required: [integrationId, diskNumber]
+
+    DiskUser:
+      type: object
+      properties:
+        integrationId:
+          type: integer
+        name:
+          type: string
+        type:
+          type: string
+        diskNumber:
+          type: integer
+          minimum: 0
+          description: The disk that the integration uses, or 0 while it is unknown
+        confirmed:
+          type: boolean
+          description: Whether the user chose the disk
+      required: [integrationId, name, type, diskNumber, confirmed]
+
     DiskGroupIntegration:
       type: object
       properties:

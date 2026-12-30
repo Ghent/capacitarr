@@ -33,6 +33,7 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - Sunset keeps existing holds when usage falls below the sunset threshold. Escalation happens only at the critical threshold.
 - An item belongs to one disk group: the most specific mount that holds its path, matched by whole directory names. If several disks have that path, the disk that the user chose for the item's integration decides. Use `db.DiskLayout.DiskOf`, never a string prefix or the path alone. An integration without a choice on such a path belongs to no group.
 - `DiskGroup.AwaitingDiskChoice` pauses everything that Capacitarr does by itself on a group, because its integrations report different numbers and may be on different disks. Code that deletes without the user asking for that item must respect it. Only the user's answer clears it. Deletions that the user starts or approves still run.
+- `DiskGroupService.ChooseDisks` stores that answer. A disk whose integrations change goes to dry-run, loses its custom size, and drops its queues. Snoozes and `user_initiated` approval items move with their integration. An answer that changes nothing keeps everything.
 - A show that has season items is never a candidate, even if its seasons are protected or snoozed. Remove such shows before scoring or selecting anything. To delete whole shows, the seasons are removed instead ("show level only", or a linked sunset group). Match seasons to shows by ID, because titles are not unique.
 - Approval and sunset stay in separate tables. Do not add a fifth mode pill.
 

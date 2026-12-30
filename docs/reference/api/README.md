@@ -161,7 +161,7 @@ The SSE endpoint supports reconnection replay via the `Last-Event-ID` header. Se
 |-------|-----------|
 | **Health** | `GET /health`, `GET /version` |
 | **Auth** | `GET /auth/status`, `POST /auth/login`, `PUT /auth/password`, `PUT /auth/username`, `POST /auth/apikey`, `GET /auth/apikey` |
-| **Disk Groups** | `GET /disk-groups`, `PUT /disk-groups/:id` |
+| **Disk Groups** | `GET /disk-groups`, `PUT /disk-groups/:id`, `GET /disk-groups/:id/disks`, `PUT /disk-groups/:id/disks` |
 | **Engine** | `POST /engine/run`, `GET /engine/history` |
 | **Integrations** | `GET /integrations`, `GET /integrations/:id`, `POST /integrations`, `PUT /integrations/:id`, `DELETE /integrations/:id`, `POST /integrations/test`, `POST /integrations/sync`, `GET /integrations/health` |
 | **Rules** | `GET /custom-rules`, `POST /custom-rules`, `PUT /custom-rules/:id`, `DELETE /custom-rules/:id`, `PUT /custom-rules/reorder`, `GET /custom-rules/:id/impact`, `GET /custom-rules/:id/context`, `GET /rule-fields`, `GET /rule-values` |

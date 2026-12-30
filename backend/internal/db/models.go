@@ -94,8 +94,8 @@ type DiskGroupIntegration struct {
 }
 
 // DiskChoice is the user's answer to which disk an integration uses at a path.
-// Integrations with the same number share a disk. Without a row, the user has not
-// been asked or has not answered. It is kept while the integration is offline.
+// Integrations with the same number share a disk. 0 means that the user was asked
+// and has not answered yet. The row is kept while the integration is offline.
 type DiskChoice struct {
 	MountPath     string `gorm:"primaryKey"`
 	IntegrationID uint   `gorm:"primaryKey;autoIncrement:false"`

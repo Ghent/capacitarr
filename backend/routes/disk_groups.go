@@ -100,4 +100,58 @@ func RegisterDiskGroupRoutes(g *echo.Group, reg *services.Registry) {
 
 		return c.JSON(http.StatusOK, updated)
 	})
+
+	g.GET("/disk-groups/:id/disks", func(c echo.Context) error {
+		id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+		if err != nil {
+			return apiError(c, http.StatusBadRequest, "Invalid ID")
+		}
+		users, err := reg.DiskGroup.ListDiskUsers(uint(id))
+		if err != nil {
+			return diskChoiceError(c, err)
+		}
+		return c.JSON(http.StatusOK, users)
+	})
+
+	g.PUT("/disk-groups/:id/disks", func(c echo.Context) error {
+		id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+		if err != nil {
+			return apiError(c, http.StatusBadRequest, "Invalid ID")
+		}
+		var req []struct {
+			IntegrationID uint `json:"integrationId"`
+			DiskNumber    int  `json:"diskNumber"`
+		}
+		if err := c.Bind(&req); err != nil {
+			return apiError(c, http.StatusBadRequest, "Invalid request body")
+		}
+		disks := make(map[uint]int, len(req))
+		for _, r := range req {
+			if _, twice := disks[r.IntegrationID]; twice {
+				return apiError(c, http.StatusBadRequest, "An app can only use one disk at a path")
+			}
+			disks[r.IntegrationID] = r.DiskNumber
+		}
+		if err := reg.DiskGroup.ChooseDisks(uint(id), disks); err != nil {
+			return diskChoiceError(c, err)
+		}
+		// The given group may be gone, so return them all.
+		groups, err := reg.DiskGroup.ListWithIntegrations()
+		if err != nil {
+			return apiError(c, http.StatusInternalServerError, "Failed to fetch disk groups")
+		}
+		return c.JSON(http.StatusOK, groups)
+	})
+}
+
+func diskChoiceError(c echo.Context, err error) error {
+	switch {
+	case errors.Is(err, services.ErrNotFound):
+		return apiError(c, http.StatusNotFound, "Disk group not found")
+	case errors.Is(err, services.ErrInvalidDiskChoice):
+		return apiError(c, http.StatusBadRequest, err.Error())
+	default:
+		slog.Error("Failed to handle disk choices", "component", "api", "error", err)
+		return apiError(c, http.StatusInternalServerError, "Failed to handle disk choices")
+	}
 }

@@ -87,11 +87,14 @@ func (e ThresholdBreachedEvent) EventMessage() string {
 // Disk Group Lifecycle Events
 // =============================================================================
 
-// DiskChoiceNeededEvent is published when cleanup of a disk group is paused,
-// because its integrations report different numbers and may be on different disks.
+// DiskChoiceNeededEvent is published when the user has to say which disk an
+// integration uses. Either cleanup of a disk group is paused, because its
+// integrations report different numbers, or a new integration reports a path that
+// has several disks.
 type DiskChoiceNeededEvent struct {
-	DiskGroupID uint   `json:"diskGroupId"`
-	MountPath   string `json:"mountPath"`
+	DiskGroupID     uint   `json:"diskGroupId,omitempty"` // The paused group
+	MountPath       string `json:"mountPath"`
+	IntegrationName string `json:"integrationName,omitempty"` // The new integration
 }
 
 // EventType implements Event.
@@ -99,7 +102,28 @@ func (e DiskChoiceNeededEvent) EventType() string { return "disk_choice_needed" 
 
 // EventMessage implements Event.
 func (e DiskChoiceNeededEvent) EventMessage() string {
+	if e.IntegrationName != "" {
+		return fmt.Sprintf("Nothing is cleaned up for %s until you choose which disk it uses at %s", e.IntegrationName, e.MountPath)
+	}
 	return fmt.Sprintf("Cleanup paused for %s: its apps report different disk sizes or free space, so they may be on different disks", e.MountPath)
+}
+
+// DiskChoicesSavedEvent is published when the user has said which disk each
+// integration uses at a path.
+type DiskChoicesSavedEvent struct {
+	MountPath string `json:"mountPath"`
+	Changed   bool   `json:"changed"` // False if the user confirmed the current disks
+}
+
+// EventType implements Event.
+func (e DiskChoicesSavedEvent) EventType() string { return "disk_choices_saved" }
+
+// EventMessage implements Event.
+func (e DiskChoicesSavedEvent) EventMessage() string {
+	if e.Changed {
+		return fmt.Sprintf("Disks changed for %s. The affected disks are in dry-run mode", e.MountPath)
+	}
+	return fmt.Sprintf("Disks confirmed for %s", e.MountPath)
 }
 
 // DiskGroupStaleEvent is published when a disk group is marked stale (no longer

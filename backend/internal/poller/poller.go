@@ -385,7 +385,7 @@ func (p *Poller) processDisks(pctx *pollContext) int {
 		// Pause this run even if that cannot be saved.
 		if !group.AwaitingDiskChoice && services.NeedsDiskChoice(diskID, pctx.fetched.diskReadings[diskID], pctx.choices) {
 			group.AwaitingDiskChoice = true
-			if err := p.reg.DiskGroup.RequestDiskChoice(group); err != nil {
+			if err := p.reg.DiskGroup.RequestDiskChoice(group, pctx.fetched.diskReadings[diskID]); err != nil {
 				slog.Error("Failed to save the pause of a disk group", "component", "poller", "mount", mountPath, "error", err)
 			}
 		}
@@ -421,6 +421,13 @@ func (p *Poller) processDisks(pctx *pollContext) int {
 
 		// Evaluate and trigger cleanup if threshold breached
 		totalDeletionsQueued += p.evaluateDiskGroup(pctx.acc, *group, layout, pctx.fetched.allItems, pctx.fetched.registry, pctx.runStatsID, pctx.prefs, pctx.weights, pctx.rules, pctx.evalCtx)
+	}
+
+	for _, u := range pctx.fetched.undecided {
+		if err := p.reg.DiskGroup.RequestDiskFor(u.MountPath, u.IntegrationID); err != nil {
+			slog.Error("Failed to ask for the disk of an integration", "component", "poller",
+				"integrationID", u.IntegrationID, "mount", u.MountPath, "error", err)
+		}
 	}
 
 	// Clear approval queue when ALL disk groups are below threshold.

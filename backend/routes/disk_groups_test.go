@@ -189,3 +189,55 @@ func TestListDiskGroups_IncludesOverride(t *testing.T) {
 		t.Errorf("expected second group no override, got %v", groups[1].TotalBytesOverride)
 	}
 }
+
+func TestDiskChoices(t *testing.T) {
+	database := testutil.SetupTestDB(t)
+	e := testutil.SetupTestServer(t, database)
+	group := db.DiskGroup{MountPath: "/media", TotalBytes: 1000, UsedBytes: 900, ThresholdPct: 85, TargetPct: 75, AwaitingDiskChoice: true}
+	if err := database.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	for id, kind := range map[uint]string{1: "radarr", 2: "sonarr"} {
+		if err := database.Create(&db.IntegrationConfig{ID: id, Type: kind, Name: kind, URL: "http://localhost", APIKey: "key"}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := database.Create(&db.DiskGroupIntegration{DiskGroupID: group.ID, IntegrationID: id}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	send := func(method, id, body string, want int, out any) {
+		t.Helper()
+		req := testutil.AuthenticatedRequest(t, method, "/api/disk-groups/"+id+"/disks", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s returned %d, want %d: %s", method, body, rec.Code, want, rec.Body.String())
+		}
+		if out != nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	id := fmt.Sprint(group.ID)
+
+	var users []map[string]any
+	send(http.MethodGet, id, "", http.StatusOK, &users)
+	if len(users) != 2 || users[1]["name"] != "sonarr" || users[1]["diskNumber"] != 1.0 || users[1]["confirmed"] != false {
+		t.Errorf("users = %v", users)
+	}
+	send(http.MethodGet, "99", "", http.StatusNotFound, nil)
+	send(http.MethodGet, "x", "", http.StatusBadRequest, nil)
+	send(http.MethodPut, "99", `[]`, http.StatusNotFound, nil)
+	send(http.MethodPut, id, `{}`, http.StatusBadRequest, nil)
+	send(http.MethodPut, id, `[{"integrationId":1,"diskNumber":1}]`, http.StatusBadRequest, nil)
+	send(http.MethodPut, id, `[{"integrationId":1,"diskNumber":1},{"integrationId":1,"diskNumber":2}]`, http.StatusBadRequest, nil)
+
+	var groups []db.DiskGroup
+	send(http.MethodPut, id, `[{"integrationId":1,"diskNumber":1},{"integrationId":2,"diskNumber":2}]`, http.StatusOK, &groups)
+	if len(groups) != 2 || groups[0].AwaitingDiskChoice || groups[1].DiskNumber != 2 {
+		t.Errorf("groups = %+v, want two that are not paused", groups)
+	}
+}

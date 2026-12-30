@@ -321,6 +321,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/disk-groups/{id}/disks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List which disk each integration uses at a mount path
+         * @description Returns every integration that uses the disk group's mount path,
+         *     including offline ones and those on other disks at the same path.
+         */
+        get: operations["listDiskUsers"];
+        /**
+         * Choose which disk each integration uses at a mount path
+         * @description Integrations with the same number share a disk. The request must name
+         *     every integration that `GET` returns. It ends a pause at that path.
+         *
+         *     A disk whose integrations change goes to dry-run mode, and loses its
+         *     custom size, sunset holds, and queued deletions. Snoozes and the user's
+         *     own approval requests move with their integration.
+         */
+        put: operations["chooseDisks"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/engine/run": {
         parameters: {
             query?: never;
@@ -1695,6 +1725,19 @@ export interface components {
              * @example a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2
              */
             api_key: string;
+        };
+        DiskChoice: {
+            integrationId: number;
+            diskNumber: number;
+        };
+        DiskUser: {
+            integrationId: number;
+            name: string;
+            type: string;
+            /** @description The disk that the integration uses, or 0 while it is unknown */
+            diskNumber: number;
+            /** @description Whether the user chose the disk */
+            confirmed: boolean;
         };
         DiskGroupIntegration: {
             id: number;
@@ -3591,6 +3634,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DiskGroup"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Disk group not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listDiskUsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID */
+                id: components["parameters"]["PathId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Integrations at the mount path */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskUser"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Disk group not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    chooseDisks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID */
+                id: components["parameters"]["PathId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiskChoice"][];
+            };
+        };
+        responses: {
+            /** @description All disk groups after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskGroup"][];
                 };
             };
             400: components["responses"]["BadRequest"];
