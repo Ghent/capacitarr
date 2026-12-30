@@ -183,6 +183,31 @@ If you chose which disk each app uses, the backup contains those choices. An imp
 
 To back up just your custom rules, select only the **Rules** section during export. This produces a portable JSON file containing all your protection rules that can be imported into another Capacitarr instance. Integration references use human-readable names instead of IDs for cross-instance compatibility.
 
+## Apps With the Same Mount Path
+
+The \*arr apps report a path for each disk, such as `/media`, but not which disk it is. If several apps report the same path, Capacitarr treats them as sharing one disk. That is right for most setups.
+
+If the apps are on different disks, choose the disk of each app:
+
+1. Go to the **Rules** page and find the path under **Disk Thresholds**
+2. Click **Change disks**
+3. Give apps that share a disk the same number, and apps on different disks different numbers
+4. Click **Save**, then check the thresholds and mode of each disk
+
+Each disk then has its own card, usage, thresholds, and mode. Media is only deleted from the disk that is full.
+
+Every disk whose apps change goes to **dry-run**, so nothing is deleted until you choose a mode again. Its custom size, sunset countdowns, and queued deletions are cleared. Snoozed items and your own approval requests stay.
+
+### Automatic Cleanup Is Paused
+
+If the apps at one path report total or free space that is more than 1% of the disk's size apart, they may be on different disks. Capacitarr then pauses automatic cleanup of that disk, including sunset countdowns, until you choose the disks. Deletions that you start or approve yourself still work.
+
+Some pooled storage, such as ZFS, reports different numbers for one disk. In that case, give all apps the same number. You are only asked again if a new app reports different numbers.
+
+> **Note:** Different disks with nearly the same size and free space cannot be detected. If your apps use different disks at the same path, choose the disks yourself.
+
+If you add an app to a path that already has several disks, nothing is cleaned up automatically for that app until you choose its disk.
+
 ## Approval Queue
 
 When the engine mode is set to **Approval**, items that meet deletion criteria are placed in the `approval_queue` table instead of being deleted automatically. A user must explicitly approve each item before deletion proceeds.

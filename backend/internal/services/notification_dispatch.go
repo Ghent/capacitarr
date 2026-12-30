@@ -277,7 +277,7 @@ func (s *NotificationDispatchService) handle(event events.Event) {
 		s.dispatchAlert(notifications.Alert{
 			Type:    notifications.AlertError,
 			Title:   "⚠️ Choose Your Disks — " + e.MountPath,
-			Message: e.EventMessage() + ".\nOpen the Scoring Engine page and choose which disk each app uses.",
+			Message: e.EventMessage() + ".\nOpen the Rules page and choose which disk each app uses.",
 		}, eventKindError)
 
 	case events.SunsetExpiredEvent:
