@@ -227,6 +227,9 @@ func TestSonarrClient_GetMediaItems(t *testing.T) {
 	if season.Title != "Firefly - Season 1" {
 		t.Errorf("Expected 'Firefly - Season 1', got %q", season.Title)
 	}
+	if season.ShowExternalID != items[1].ExternalID {
+		t.Errorf("season links to show %q, want %q", season.ShowExternalID, items[1].ExternalID)
+	}
 	if season.QualityProfile != "HD-1080p" {
 		t.Errorf("Expected quality profile 'HD-1080p', got %q", season.QualityProfile)
 	}

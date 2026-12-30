@@ -213,7 +213,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 		group:                  group,
 		groupAcc:               groupAcc,
 		activeMounts:           activeMounts,
-		allItems:               allItems,
+		allItems:               withoutShowsThatHaveSeasons(allItems),
 		registry:               registry,
 		runStatsID:             runStatsID,
 		prefs:                  prefs,
@@ -296,6 +296,29 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 	return deletionsQueued
 }
 
+// withoutShowsThatHaveSeasons removes each show that also has season items, so that
+// only its seasons can be deleted. If the user wants whole shows, the caller has
+// already removed the seasons.
+//
+// This must happen before anything is scored or selected. Otherwise, a show can be
+// selected without its seasons and nothing would stop it from being deleted, even
+// if its seasons are protected.
+func withoutShowsThatHaveSeasons(items []integrations.MediaItem) []integrations.MediaItem {
+	hasSeasons := make(map[string]bool)
+	for _, item := range items {
+		if item.Type == integrations.MediaTypeSeason {
+			hasSeasons[db.ItemKey(item.IntegrationID, item.ShowExternalID)] = true
+		}
+	}
+	kept := make([]integrations.MediaItem, 0, len(items))
+	for _, item := range items {
+		if item.Type != integrations.MediaTypeShow || !hasSeasons[db.ItemKey(item.IntegrationID, item.ExternalID)] {
+			kept = append(kept, item)
+		}
+	}
+	return kept
+}
+
 // scoreCandidates filters items to the mount path, runs engine evaluation,
 // and selects candidates within the byte budget. budgetFromPct is the
 // preset binding (targetPct for action budget, sunsetPct for hold budget).
@@ -368,34 +391,19 @@ func (o *Orchestrator) scoreCandidates(ectx *evaluationContext, currentPct float
 // skipStats tracks how many candidates were skipped for each reason.
 type skipStats struct {
 	zeroScore           int
-	dedup               int
 	snoozed             int
 	collectionProtected int
 }
 
-// filterCandidates applies show/season dedup, snooze-skip, and zero-score
-// removal. Returns the filtered list and skip statistics.
+// filterCandidates applies snooze-skip and zero-score removal. Returns the
+// filtered list and skip statistics.
 func filterCandidates(candidates []engine.EvaluatedItem, snoozedKeys map[string]bool) ([]engine.EvaluatedItem, skipStats) {
 	var stats skipStats
-
-	// Pre-build set of shows that have season-level entries.
-	showsWithSeasons := make(map[string]bool)
-	for _, ev := range candidates {
-		if ev.Item.Type == integrations.MediaTypeSeason && ev.Item.ShowTitle != "" {
-			showsWithSeasons[ev.Item.ShowTitle] = true
-		}
-	}
 
 	filtered := make([]engine.EvaluatedItem, 0, len(candidates))
 	for _, ev := range candidates {
 		if ev.IsProtected || ev.Score <= 0 {
 			stats.zeroScore++
-			continue
-		}
-
-		// Dedup: skip show-level entries when season entries exist.
-		if ev.Item.Type == integrations.MediaTypeShow && showsWithSeasons[ev.Item.Title] {
-			stats.dedup++
 			continue
 		}
 
@@ -789,7 +797,6 @@ func (o *Orchestrator) dispatchFiltered(ectx *evaluationContext, filtered []engi
 			"mode", ectx.group.Mode,
 			"candidates", len(filtered),
 			"skippedZeroScore", stats.zeroScore,
-			"skippedDedup", stats.dedup,
 			"skippedSnoozed", stats.snoozed,
 			"skippedCollectionProtected", stats.collectionProtected,
 			"bytesFreedSoFar", bytesFreed)
