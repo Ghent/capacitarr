@@ -395,70 +395,6 @@ func TestDiskGroupService_ListWithIntegrations_Empty(t *testing.T) {
 	}
 }
 
-// mockEngineRunTrigger records whether TriggerRun was called.
-type mockEngineRunTrigger struct {
-	triggered bool
-}
-
-func (m *mockEngineRunTrigger) TriggerRun() string {
-	m.triggered = true
-	return "started"
-}
-
-func TestDiskGroupService_UpdateThresholds_TriggersEngineRun(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewDiskGroupService(database, bus)
-
-	mock := &mockEngineRunTrigger{}
-	svc.SetEngineService(mock)
-
-	group := db.DiskGroup{
-		MountPath:    "/mnt/media",
-		TotalBytes:   1000000000,
-		UsedBytes:    800000000,
-		ThresholdPct: 85.0,
-		TargetPct:    75.0,
-	}
-	if err := database.Create(&group).Error; err != nil {
-		t.Fatalf("Failed to create disk group: %v", err)
-	}
-
-	// Update thresholds — should trigger an engine run
-	_, err := svc.UpdateThresholds(group.ID, 90.0, 80.0, nil, "", nil)
-	if err != nil {
-		t.Fatalf("UpdateThresholds returned error: %v", err)
-	}
-
-	if !mock.triggered {
-		t.Error("expected engine run to be triggered after threshold change")
-	}
-}
-
-func TestDiskGroupService_UpdateThresholds_NoEngineService(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewDiskGroupService(database, bus)
-	// Do NOT call SetEngineService — engine is nil
-
-	group := db.DiskGroup{
-		MountPath:    "/mnt/media",
-		TotalBytes:   1000000000,
-		UsedBytes:    800000000,
-		ThresholdPct: 85.0,
-		TargetPct:    75.0,
-	}
-	if err := database.Create(&group).Error; err != nil {
-		t.Fatalf("Failed to create disk group: %v", err)
-	}
-
-	// Should not panic when engine is nil
-	_, err := svc.UpdateThresholds(group.ID, 90.0, 80.0, nil, "", nil)
-	if err != nil {
-		t.Fatalf("UpdateThresholds returned error: %v", err)
-	}
-}
-
 func TestDiskGroupService_RemoveAll_ClearsJunctionTable(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)
@@ -860,7 +796,6 @@ func TestDiskGroupService_UpdateThresholds_ClearsDeletionQueueOnModeChange(t *te
 	svc := NewDiskGroupService(database, bus)
 	clearer := &mockDeletionQueueGroupClearer{}
 	svc.SetDeletionClearer(clearer)
-	svc.SetEngineService(&mockEngineRunTrigger{})
 
 	group := createDiskGroupWithMode(t, database, "/mnt/media", db.ModeAuto)
 
@@ -884,7 +819,6 @@ func TestDiskGroupService_UpdateThresholds_ClearsDeletionQueueOnModeAdvance(t *t
 	svc := NewDiskGroupService(database, bus)
 	clearer := &mockDeletionQueueGroupClearer{}
 	svc.SetDeletionClearer(clearer)
-	svc.SetEngineService(&mockEngineRunTrigger{})
 
 	// Create a disk group (default mode is dry-run from column default)
 	database.Create(&db.DiskGroup{MountPath: "/mnt/media", TotalBytes: 1000, UsedBytes: 500, ThresholdPct: 80, TargetPct: 70})
@@ -907,7 +841,6 @@ func TestDiskGroupService_UpdateThresholds_NoClearWhenModeUnchanged(t *testing.T
 	svc := NewDiskGroupService(database, bus)
 	clearer := &mockDeletionQueueGroupClearer{}
 	svc.SetDeletionClearer(clearer)
-	svc.SetEngineService(&mockEngineRunTrigger{})
 
 	group := createDiskGroupWithMode(t, database, "/mnt/media", db.ModeAuto)
 
@@ -958,7 +891,6 @@ func TestDiskGroupService_UpdateThresholds_ExitsSunsetOnLeave(t *testing.T) {
 			exiter := &mockSunsetGroupExiter{}
 			svc.SetDeletionClearer(clearer)
 			svc.SetSunsetExiter(exiter)
-			svc.SetEngineService(&mockEngineRunTrigger{})
 
 			group := createDiskGroupWithMode(t, database, "/mnt/media", tc.oldMode)
 			var sunsetPct *float64
@@ -998,7 +930,6 @@ func TestDiskGroupService_UpdateThresholds_NilSunsetExiterDoesNotPanic(t *testin
 	bus := newTestBus(t)
 	svc := NewDiskGroupService(database, bus)
 	svc.SetDeletionClearer(&mockDeletionQueueGroupClearer{})
-	svc.SetEngineService(&mockEngineRunTrigger{})
 
 	group := createDiskGroupWithMode(t, database, "/mnt/media", db.ModeSunset)
 	if _, err := svc.UpdateThresholds(group.ID, 80, 70, nil, db.ModeDryRun, nil); err != nil {
@@ -1014,9 +945,7 @@ func TestDiskGroupService_UpdateThresholds_ExitSunsetCancelsOnlyThatGroup(t *tes
 
 	svc := NewDiskGroupService(database, bus)
 	clearer := &mockDeletionQueueGroupClearer{}
-	engine := &mockEngineRunTrigger{}
 	svc.SetDeletionClearer(clearer)
-	svc.SetEngineService(engine)
 	svc.SetSunsetExiter(NewSunsetGroupExiter(sunsetSvc, nil, settingsSvc, nil, nil, nil, nil))
 
 	g1 := createDiskGroupWithMode(t, database, "/mnt/a", db.ModeSunset)
@@ -1061,9 +990,6 @@ func TestDiskGroupService_UpdateThresholds_ExitSunsetCancelsOnlyThatGroup(t *tes
 	if len(clearer.clearedGroupIDs) != 1 || clearer.clearedGroupIDs[0] != g1.ID {
 		t.Errorf("expected deletion queue cleared for group %d, got %v", g1.ID, clearer.clearedGroupIDs)
 	}
-	if !engine.triggered {
-		t.Error("expected engine run after leaving sunset")
-	}
 }
 
 type mockApprovalGroupExiter struct {
@@ -1105,7 +1031,6 @@ func TestDiskGroupService_UpdateThresholds_ExitsApprovalOnLeave(t *testing.T) {
 	approvalExiter := &mockApprovalGroupExiter{}
 	svc.SetDeletionClearer(clearer)
 	svc.SetApprovalExiter(approvalExiter)
-	svc.SetEngineService(&mockEngineRunTrigger{})
 
 	ch := bus.Subscribe()
 	defer bus.Unsubscribe(ch)
@@ -1151,7 +1076,6 @@ func TestDiskGroupService_UpdateThresholds_ApprovalExitUsesRealService(t *testin
 	approvalSvc := NewApprovalService(database, bus)
 	svc := NewDiskGroupService(database, bus)
 	svc.SetDeletionClearer(&mockDeletionQueueGroupClearer{})
-	svc.SetEngineService(&mockEngineRunTrigger{})
 	svc.SetApprovalExiter(approvalSvc)
 
 	group := createDiskGroupWithMode(t, database, "/mnt/media", db.ModeApproval)
@@ -1187,7 +1111,6 @@ func TestDiskGroupService_GetModeForIntegration(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)
 	svc := NewDiskGroupService(database, bus)
-	svc.SetEngineService(&mockEngineRunTrigger{})
 	svc.SetDeletionClearer(&mockDeletionQueueGroupClearer{})
 
 	// Seed a valid integration (FK constraint requires it)

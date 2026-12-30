@@ -115,10 +115,36 @@ func (l *LidarrClient) GetMediaItems() ([]MediaItem, error) {
 // GetQualityProfiles, GetTags are provided by arrBaseClient.
 // GetLanguages is overridden above (Lidarr has no language endpoint).
 
-// DeleteMediaItem removes an artist and its files from disk via the Lidarr API.
-// When opts.AddImportExclusion is true, the artist is added to Lidarr's import
-// list exclusion to prevent automatic re-addition by import lists.
+// DeleteMediaItem deletes the files of an artist and then removes it from Lidarr.
 func (l *LidarrClient) DeleteMediaItem(item MediaItem, opts DeleteOptions) error {
-	endpoint := fmt.Sprintf("/api/v1/artist/%s?deleteFiles=true&addImportListExclusion=%t", item.ExternalID, opts.AddImportExclusion)
-	return arrSimpleDelete(l.URL, l.APIKey, endpoint)
+	d, err := l.deletion(item)
+	if err != nil {
+		return err
+	}
+	d.itemArgs = fmt.Sprintf("deleteFiles=true&addImportListExclusion=%t", opts.AddImportExclusion)
+	return d.run(opts)
+}
+
+// FilesLeft implements DeletionChecker.
+func (l *LidarrClient) FilesLeft(item MediaItem) (int, error) {
+	d, err := l.deletion(item)
+	if err != nil {
+		return 0, err
+	}
+	return d.filesLeft()
+}
+
+func (l *LidarrClient) deletion(item MediaItem) (arrDeletion, error) {
+	id, err := strconv.Atoi(item.ExternalID)
+	if err != nil {
+		return arrDeletion{}, fmt.Errorf("invalid artist ID %q", item.ExternalID)
+	}
+	return arrDeletion{
+		arrBaseClient: &l.arrBaseClient,
+		files:         fmt.Sprintf("/trackfile?artistId=%d", id),
+		belongs:       func(f arrFile) bool { return f.ArtistID == id },
+		bulk:          "/trackfile/bulk",
+		bulkIDs:       "trackFileIds",
+		item:          fmt.Sprintf("/artist/%d", id),
+	}, nil
 }

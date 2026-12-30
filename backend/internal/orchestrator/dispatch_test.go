@@ -204,6 +204,7 @@ func (s *capturingDeletion) QueueFromEngine(req services.EngineDeleteRequest) er
 }
 
 type capturingSunset struct {
+	review           services.SunsetReview
 	titles           []string
 	items            []db.SunsetQueueItem
 	held             map[string]bool
@@ -232,6 +233,9 @@ func (s *capturingSunset) BulkQueueSunset(items []db.SunsetQueueItem, _ services
 	return len(items), nil
 }
 
+func (s *capturingSunset) Review(uint, services.SunsetCheck, services.SunsetDeps) (services.SunsetReview, error) {
+	return s.review, nil
+}
 func (s *capturingSunset) Escalate(uint, int64, services.SunsetDeps) (int64, int, error) {
 	s.escalateCalls++
 	return s.escalateFreed, s.escalateReleased, s.escalateErr

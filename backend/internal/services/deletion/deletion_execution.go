@@ -1,6 +1,7 @@
 package deletion
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -12,7 +13,7 @@ import (
 
 // executeDryRun handles the dry-delete path: logs the action but does not
 // actually remove the file from the media server.
-func (s *DeletionService) executeDryRun(job deleteJob, factorsJSON []byte, deletionsEnabled bool, deferredAuditEntries *[]db.AuditLogEntry) {
+func (s *DeletionService) executeDryRun(job deleteJob, factorsJSON []byte, deletionsEnabled bool) {
 	s.processed.Add(1)
 	s.batchSucceeded.Add(1)
 
@@ -34,13 +35,7 @@ func (s *DeletionService) executeDryRun(job deleteJob, factorsJSON []byte, delet
 		DiskGroupID:     job.DiskGroupID,
 		CollectionGroup: job.CollectionGroup,
 	}
-	if job.UpsertAudit && deferredAuditEntries != nil {
-		*deferredAuditEntries = append(*deferredAuditEntries, logEntry)
-	} else if job.UpsertAudit {
-		if err := s.auditLog.UpsertDryRun(logEntry); err != nil {
-			slog.Error("Failed to upsert audit log entry", "component", "services", "error", err)
-		}
-	} else if err := s.auditLog.Create(logEntry); err != nil {
+	if err := s.auditLog.Create(logEntry); err != nil {
 		slog.Error("Failed to create audit log entry", "component", "services", "error", err)
 	}
 
@@ -103,7 +98,7 @@ func (s *DeletionService) executeDeletion(job deleteJob, factorsJSON []byte) {
 		logEntry.IntegrationID = &job.Item.IntegrationID
 		logEntry.ExternalID = job.Item.ExternalID
 	}
-	intentID, intentErr := s.auditLog.CreateIntent(logEntry)
+	intentID, intentErr := s.auditLog.LogSent(logEntry)
 	if intentErr != nil {
 		slog.Error("Failed to write pending delete audit — aborting live delete",
 			"component", "services", "media", job.Item.Title, "error", intentErr)
@@ -114,33 +109,78 @@ func (s *DeletionService) executeDeletion(job deleteJob, factorsJSON []byte) {
 		return
 	}
 
-	if err := job.Client.DeleteMediaItem(job.Item, integrations.DeleteOptions{
-		AddImportExclusion: job.AddImportExclusion,
-	}); err != nil {
+	err := job.Client.DeleteMediaItem(job.Item, s.deleteOptions(job))
+	switch {
+	case err == nil:
+	case errors.Is(err, integrations.ErrItemNotRemoved):
+		s.reportNotRemoved(job, err)
+	case errors.Is(err, integrations.ErrDeletionInterrupted):
+		// The hold stays claimed until the next start. The audit log gets no result.
+		slog.Warn("Stopped waiting for a deletion, because Capacitarr is shutting down",
+			"component", "services", "media", job.Item.Title)
+		return
+	case errors.Is(err, integrations.ErrDeletionStuck) && job.DiskGroupID != nil:
+		s.failed.Add(1)
+		s.batchFailed.Add(1)
+		s.settleHold(job)
+		s.pauseForStuck(job, intentID, err)
+		s.publishProgress()
+		return
+	default:
 		slog.Error("Deletion failed", "component", "services", "item", job.Item.Title, "error", err)
 		s.failed.Add(1)
 		s.batchFailed.Add(1)
 		s.settleHold(job)
 
-		if failErr := s.auditLog.FailIntent(intentID); failErr != nil {
-			s.auditFailIntentFailures.Add(1)
-			slog.Error("Failed to cancel pending delete audit after *arr failure — intent row remains",
-				"component", "services", "auditID", intentID, "media", job.Item.Title, "error", failErr)
+		// Without a disk group there is nothing to pause, but the result is unknown too.
+		if !errors.Is(err, integrations.ErrDeletionStuck) {
+			if failErr := s.auditLog.LogFailed(intentID); failErr != nil {
+				s.auditFailIntentFailures.Add(1)
+				slog.Error("Failed to log a failed deletion", "component", "services",
+					"auditID", intentID, "media", job.Item.Title, "error", failErr)
+			}
 		}
 
-		s.bus.Publish(events.DeletionFailedEvent{
-			MediaName:     job.Item.Title,
-			MediaType:     string(job.Item.Type),
-			IntegrationID: job.Item.IntegrationID,
-			Error:         err.Error(),
-		})
+		s.publishFailed(job, err)
 		s.publishProgress()
 		return
 	}
 
 	s.processed.Add(1)
 	s.batchSucceeded.Add(1)
+	s.completeDeletion(job, intentID)
+}
 
+func (s *DeletionService) deleteOptions(job deleteJob) integrations.DeleteOptions {
+	return integrations.DeleteOptions{
+		AddImportExclusion: job.AddImportExclusion,
+		CheckInterval:      s.checkInterval,
+		StallTimeout:       s.stallTimeout,
+		Cancel:             s.stopCh,
+	}
+}
+
+func (s *DeletionService) publishFailed(job deleteJob, err error) {
+	s.bus.Publish(events.DeletionFailedEvent{
+		MediaName:     job.Item.Title,
+		MediaType:     string(job.Item.Type),
+		IntegrationID: job.Item.IntegrationID,
+		Error:         err.Error(),
+	})
+}
+
+func (s *DeletionService) reportNotRemoved(job deleteJob, err error) {
+	slog.Error("The files are deleted, but the item is still in the app's library",
+		"component", "services", "media", job.Item.Title, "error", err)
+	s.bus.Publish(events.ItemNotRemovedEvent{
+		MediaName:     job.Item.Title,
+		IntegrationID: job.Item.IntegrationID,
+		Error:         err.Error(),
+	})
+}
+
+// completeDeletion records that the media of a job is gone.
+func (s *DeletionService) completeDeletion(job deleteJob, intentID uint) {
 	// Increment deleted counter and freed bytes on the engine run stats row
 	if err := s.engine.IncrementDeletedStats(job.RunStatsID, job.Item.SizeBytes); err != nil {
 		slog.Error("Failed to increment engine deleted stats", "component", "services", "error", err)
@@ -151,9 +191,9 @@ func (s *DeletionService) executeDeletion(job deleteJob, factorsJSON []byte) {
 		slog.Error("Failed to increment lifetime deletion stats", "component", "services", "error", err)
 	}
 
-	if err := s.auditLog.MarkDeleted(intentID); err != nil {
+	if err := s.auditLog.LogDeleted(intentID); err != nil {
 		s.auditPostDeleteFailures.Add(1)
-		slog.Error("Failed to complete pending delete audit — intent row remains",
+		slog.Error("Failed to log a finished deletion",
 			"component", "services", "auditID", intentID, "media", job.Item.Title, "error", err)
 	}
 

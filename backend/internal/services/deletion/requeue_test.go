@@ -131,7 +131,7 @@ func TestEnqueue_CancelledJobInFlight(t *testing.T) {
 		t.Errorf("enqueue behind a cancelled running job = %v, want ErrDeletionBusy", err)
 	}
 
-	svc.processJob(job, nil)
+	svc.processJob(job)
 	if client.deleteCalls != 0 {
 		t.Error("deleted a cancelled item")
 	}

@@ -1,12 +1,10 @@
 package testlab
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -82,6 +80,7 @@ type sonarrEpisodeFile struct {
 func NewSonarr(storage Storage, shows ...Show) *Sonarr {
 	s := &Sonarr{arr: newArr("sonarr", "/api/v3", "4.0.0.0", storage)}
 	s.handle("GET", "/series", s.listSeries)
+	s.handle("GET", "/series/{id}", s.getSeries)
 	s.handle("DELETE", "/series/{id}", s.deleteSeries)
 	s.handle("GET", "/episodefile", s.listFiles)
 	s.handle("DELETE", "/episodefile/bulk", s.deleteFiles)
@@ -124,9 +123,24 @@ func NewSonarr(storage Storage, shows ...Show) *Sonarr {
 	return s
 }
 
-// listSeries counts the files on every request, so it always matches them. As in
+func (s *Sonarr) listSeries(*http.Request) (any, error) { return s.withStatistics(), nil }
+
+func (s *Sonarr) getSeries(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	for _, series := range s.withStatistics() {
+		if series.ID == id {
+			return series, nil
+		}
+	}
+	return nil, apiError{http.StatusNotFound, fmt.Sprintf("Series with ID %d does not exist", id)}
+}
+
+// withStatistics counts the files on every request, so it always matches them. As in
 // Sonarr, a season stays listed when its files are gone.
-func (s *Sonarr) listSeries(*http.Request) (any, error) {
+func (s *Sonarr) withStatistics() []sonarrSeries {
 	list := make([]sonarrSeries, len(s.series))
 	for i, series := range s.series {
 		series.Seasons = slices.Clone(series.Seasons)
@@ -150,7 +164,7 @@ func (s *Sonarr) listSeries(*http.Request) (any, error) {
 		}
 		list[i] = series
 	}
-	return list, nil
+	return list
 }
 
 // listFiles lists the files of a whole series. Sonarr has no season filter and
@@ -179,32 +193,39 @@ func (s *Sonarr) listFiles(r *http.Request) (any, error) {
 	return files, nil
 }
 
-// deleteFiles deletes exactly the given files. If any is missing it deletes none,
-// because Sonarr looks them all up first.
+// deleteFiles deletes exactly the given files, and answers when they are gone. If any
+// is missing it deletes none, because Sonarr looks them all up first. If one cannot be
+// deleted, it and the ones after it stay listed.
 func (s *Sonarr) deleteFiles(r *http.Request) (any, error) {
-	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
-		return nil, apiError{http.StatusUnsupportedMediaType, "Unsupported Media Type"}
+	ids, err := fileIDs(r, "episodeFileIds")
+	if err != nil {
+		return nil, err
 	}
-	var body struct {
-		EpisodeFileIDs []int `json:"episodeFileIds"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		return nil, apiError{http.StatusBadRequest, err.Error()}
-	}
-	if len(body.EpisodeFileIDs) == 0 {
-		return nil, apiError{http.StatusBadRequest, "Sequence contains no elements"}
-	}
-	selected := func(f sonarrEpisodeFile) bool { return slices.Contains(body.EpisodeFileIDs, f.ID) }
-	found := 0
+	var selected []sonarrEpisodeFile
 	for _, f := range s.files {
-		if selected(f) {
-			found++
+		if slices.Contains(ids, f.ID) {
+			selected = append(selected, f)
 		}
 	}
-	if found != len(body.EpisodeFileIDs) {
-		return nil, fmt.Errorf("Expected query to return %d rows but returned %d", len(body.EpisodeFileIDs), found) //nolint:staticcheck,revive // Sonarr's message
+	if len(selected) != len(ids) {
+		return nil, fmt.Errorf("Expected query to return %d rows but returned %d", len(ids), len(selected)) //nolint:staticcheck,revive // Sonarr's message
 	}
-	s.removeFiles(selected)
+	path := ""
+	for _, series := range s.series {
+		if series.ID == selected[0].SeriesID {
+			path = series.Path
+		}
+	}
+	for _, f := range selected {
+		if err := s.waitForDisk(path); err != nil {
+			return nil, apiError{http.StatusInternalServerError, "Unable to delete episode file"}
+		}
+		// Another request may have deleted it in the meantime.
+		if i := slices.Index(s.files, f); i >= 0 {
+			s.files = slices.Delete(s.files, i, i+1)
+			s.disk(path).remove(f.Size)
+		}
+	}
 	return struct{}{}, nil
 }
 
@@ -226,23 +247,17 @@ func (s *Sonarr) deleteSeries(r *http.Request) (any, error) {
 	if i < 0 {
 		return nil, fmt.Errorf("Expected query to return 1 rows but returned 0") //nolint:staticcheck,revive // Sonarr's message
 	}
-	inSeries := func(f sonarrEpisodeFile) bool { return f.SeriesID == id }
-	if withFiles {
-		s.removeFiles(inSeries)
-	} else {
-		s.files = slices.DeleteFunc(s.files, inSeries)
-	}
-	s.series = slices.Delete(s.series, i, i+1)
-	return nil, nil
-}
-
-// removeFiles deletes files and frees their space.
-func (s *Sonarr) removeFiles(selected func(sonarrEpisodeFile) bool) {
-	for _, f := range s.files {
-		if selected(f) {
-			i := slices.IndexFunc(s.series, func(series sonarrSeries) bool { return series.ID == f.SeriesID })
-			s.disk(s.series[i].Path).remove(f.Size)
+	var sizes []int64
+	s.files = slices.DeleteFunc(s.files, func(f sonarrEpisodeFile) bool {
+		if f.SeriesID == id {
+			sizes = append(sizes, f.Size)
 		}
+		return f.SeriesID == id
+	})
+	path := s.series[i].Path
+	s.series = slices.Delete(s.series, i, i+1)
+	if withFiles {
+		s.deleteFolder(path, sizes)
 	}
-	s.files = slices.DeleteFunc(s.files, selected)
+	return nil, nil
 }

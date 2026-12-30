@@ -34,7 +34,8 @@ type EngineCompleteEvent struct {
 	DurationMs       int64           `json:"durationMs"`
 	DiskGroupModes   map[uint]string `json:"diskGroupModes"`
 	FreedBytes       int64           `json:"freedBytes"`       // Potential bytes freed (approval/dry-run) or actual bytes queued (auto)
-	CompletedAtEpoch int64           `json:"completedAtEpoch"` // Unix epoch seconds when the run finished
+	CompletedAtEpoch int64           `json:"completedAtEpoch"` // Unix epoch seconds when the evaluation finished
+	DeletionsPending bool            `json:"deletionsPending"` // The run goes on until DeletionsIdleEvent
 }
 
 // EventType implements Event.

@@ -81,9 +81,20 @@ type DeleteOptions struct {
 	//   Radarr/Readarr: addImportExclusion
 	//   Sonarr/Lidarr:  addImportListExclusion
 	AddImportExclusion bool
+
+	// While an app deletes files, its list of files is checked at this interval.
+	// If the list does not change for StallTimeout, the deletion counts as stuck.
+	// Zero means the default.
+	CheckInterval time.Duration
+	StallTimeout  time.Duration
+	// Cancel stops waiting for the app when it is closed. This does not stop the app.
+	Cancel <-chan struct{}
 }
 
 // MediaDeleter is implemented by integrations that can delete media items.
+// DeleteMediaItem returns when the files are gone, or one of the errors
+// ErrDeletionStuck, ErrDeletionInterrupted and ErrItemNotRemoved. After any other
+// error, the app did not delete everything and is not working on it anymore.
 type MediaDeleter interface {
 	DeleteMediaItem(item MediaItem, opts DeleteOptions) error
 }

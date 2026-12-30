@@ -53,8 +53,9 @@ func run(ctx context.Context, command string, args []string) error {
 	case "serve":
 		addr := flags.String("listen", ":8080", "address of the fake services")
 		uiAddr := flags.String("ui", ":2187", "address that relays Capacitarr's web UI")
+		delay := flags.Duration("delete-delay", time.Second, "how long it takes to delete each file")
 		_ = flags.Parse(args) // Exits on an error
-		return serve(ctx, *name, *addr, *uiAddr, *app)
+		return serve(ctx, *name, *addr, *uiAddr, *app, *delay)
 	case "seed":
 		services := flags.String("services", "http://lab:8080", "URL of the fake services, as Capacitarr reaches them")
 		mode := flags.String("mode", "approval", "mode of every disk group: dry-run, approval, auto, or sunset")
@@ -76,7 +77,7 @@ func run(ctx context.Context, command string, args []string) error {
 
 // serve runs until the context ends. It relays the web UI because Capacitarr's own
 // container is on a network without a route out, so it cannot publish a port.
-func serve(ctx context.Context, name, addr, uiAddr, app string) error {
+func serve(ctx context.Context, name, addr, uiAddr, app string, deleteDelay time.Duration) error {
 	scenario, err := testlab.FindScenario(name)
 	if err != nil {
 		return err
@@ -91,6 +92,7 @@ func serve(ctx context.Context, name, addr, uiAddr, app string) error {
 			log.Printf("%s: %s %s %s -> %d", r.Service, r.Method, r.URI, r.Body, r.Status)
 		}
 	})
+	lab.BeforeDelete(func(string) error { time.Sleep(deleteDelay); return nil })
 	relay := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
 		r.SetURL(appURL)
 		r.Out.Host = r.In.Host

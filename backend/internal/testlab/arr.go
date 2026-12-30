@@ -27,6 +27,8 @@ type arr struct {
 	storage Storage
 	mux     *http.ServeMux
 	mu      sync.Mutex // Held while an endpoint runs, so endpoints can use the library freely
+
+	beforeDelete func(path string) error // See Lab.BeforeDelete
 }
 
 func newArr(kind, prefix, version string, storage Storage) *arr {
@@ -135,6 +137,63 @@ func (a *arr) rootFolders(*http.Request) (any, error) {
 		folders[i] = folder{ID: i + 1, Path: path, Accessible: true, FreeSpace: free}
 	}
 	return folders, nil
+}
+
+// setBeforeDelete sets the hook of Lab.BeforeDelete.
+func (a *arr) setBeforeDelete(fn func(path string) error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.beforeDelete = fn
+}
+
+// waitForDisk runs the hook of Lab.BeforeDelete for one file in the folder at path.
+// The caller must hold mu. It is released in the meantime, because a real app keeps
+// answering while it deletes, so the library may be different afterwards.
+func (a *arr) waitForDisk(path string) error {
+	fn := a.beforeDelete
+	if fn == nil {
+		return nil
+	}
+	a.mu.Unlock()
+	defer a.mu.Lock()
+	return fn(path)
+}
+
+// deleteFolder deletes the files of an item that is no longer in the library. The
+// real apps answer before they start, and only log an error. Without a hook the files
+// are gone at once, so that simple tests need not wait. The caller must hold mu.
+func (a *arr) deleteFolder(path string, sizes []int64) {
+	if a.beforeDelete == nil {
+		for _, size := range sizes {
+			a.disk(path).remove(size)
+		}
+		return
+	}
+	go func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		for _, size := range sizes {
+			if a.waitForDisk(path) != nil {
+				return
+			}
+			a.disk(path).remove(size)
+		}
+	}()
+}
+
+// fileIDs reads the IDs of a bulk delete from the field with the given name.
+func fileIDs(r *http.Request, field string) ([]int, error) {
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		return nil, apiError{http.StatusUnsupportedMediaType, "Unsupported Media Type"}
+	}
+	var body map[string][]int
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		return nil, apiError{http.StatusBadRequest, err.Error()}
+	}
+	if len(body[field]) == 0 {
+		return nil, apiError{http.StatusBadRequest, field + " must be provided"}
+	}
+	return body[field], nil
 }
 
 func (a *arr) disk(path string) *Disk { return diskAt(a.storage.Mounts, path) }

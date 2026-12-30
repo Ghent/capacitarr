@@ -48,6 +48,25 @@ type DiskGroup struct {
 	// group. Its apps report different numbers, so they may be on different disks.
 	// It stays set until the user answers, even if an app goes offline.
 	AwaitingDiskChoice bool `gorm:"not null;default:false" json:"awaitingDiskChoice"`
+
+	// StuckDeletions pause the group in the same way. An app has not confirmed them,
+	// so it may still be deleting. Only DiskGroupService knows them. They are not
+	// stored, because after a restart Capacitarr starts over with current data.
+	StuckDeletions []StuckDeletion `gorm:"-" json:"stuckDeletions,omitempty"`
+}
+
+// Paused reports whether Capacitarr must not clean up the group by itself. What the
+// user deletes or approves is still deleted.
+func (g DiskGroup) Paused() bool { return g.AwaitingDiskChoice || len(g.StuckDeletions) > 0 }
+
+// StuckDeletion is a deletion that an app was asked for but did not confirm.
+type StuckDeletion struct {
+	ID            uint   `json:"id"`
+	DiskGroupID   uint   `json:"diskGroupId"`
+	IntegrationID uint   `json:"integrationId"`
+	ExternalID    string `json:"externalId"`
+	MediaType     string `json:"mediaType"`
+	MediaName     string `json:"mediaName"`
 }
 
 // EffectiveTotalBytes returns the user override if set, otherwise the API-detected total.
@@ -138,7 +157,7 @@ type PreferenceSet struct {
 	SunsetDays                int       `gorm:"default:30;not null" json:"sunsetDays"`                                                 // Default countdown period in days for sunset mode
 	SunsetLabel               string    `gorm:"default:'capacitarr-sunset';not null" json:"sunsetLabel"`                               // Label/tag applied to media server items in sunset queue
 	PosterOverlayStyle        string    `gorm:"default:'countdown';not null" json:"posterOverlayStyle"`                                // "off" (disabled), "countdown" (exact days), or "simple" ("Leaving soon")
-	SunsetRescoreEnabled      bool      `gorm:"default:true;not null" json:"sunsetRescoreEnabled"`                                     // Enable daily re-scoring of sunset queue items; if score drops, item is saved instead of deleted
+	SunsetRescoreEnabled      bool      `gorm:"default:true;not null" json:"sunsetRescoreEnabled"`                                     // Score sunset queue items again on every run; if the score drops, item is saved instead of deleted
 	SavedDurationDays         int       `gorm:"default:7;not null" json:"savedDurationDays"`                                           // How long the "Saved" marker/overlay persists before auto-cleanup (days)
 	SavedLabel                string    `gorm:"default:'capacitarr-saved';not null" json:"savedLabel"`                                 // Label/tag applied to media server items that were saved by activity
 	BackupRetentionDays       int       `gorm:"default:7;not null" json:"backupRetentionDays"`                                         // How many days of automatic database backups to keep (3, 7, 14, 30)
@@ -287,7 +306,8 @@ const (
 	ActionDeleted       = "deleted"
 	ActionDryDelete     = "dry_delete"
 	ActionCancelled     = "cancelled"
-	ActionPendingDelete = "pending_delete" // intent written before a live *arr delete
+	ActionPendingDelete = "pending_delete" // sent for deletion; written before a live *arr delete
+	ActionFailed        = "failed"
 )
 
 // Trigger constants — used in AuditLogEntry.Trigger and ApprovalQueueItem.Trigger fields.
@@ -305,22 +325,21 @@ const (
 )
 
 // AuditLogEntry stores a permanent record of deletions and dry-runs.
-// Rows are append-only except for three documented exceptions:
-//   - dry-run upserts (same media_name/media_type, action=dry_delete)
-//   - pending_delete → deleted after a successful live *arr API call
-//   - pending_delete → cancelled after a live *arr API call fails
+// Rows are never changed. A live delete writes pending_delete before the *arr API
+// call, and a second row, deleted or failed, once the result is known. Without a
+// second row nobody knows the result.
 type AuditLogEntry struct {
 	ID              uint      `gorm:"primarykey" json:"id"`
 	MediaName       string    `gorm:"index;not null" json:"mediaName"`
 	MediaType       string    `gorm:"not null" json:"mediaType"`
 	ScoreDetails    string    `gorm:"type:text" json:"scoreDetails"` // JSON-encoded []ScoreFactor
-	Action          string    `gorm:"not null" json:"action"`        // "deleted", "dry_delete", "cancelled", "pending_delete"
+	Action          string    `gorm:"not null" json:"action"`        // "deleted", "dry_delete", "cancelled", "pending_delete", "failed"
 	SizeBytes       int64     `gorm:"not null;default:0" json:"sizeBytes"`
 	Score           float64   `gorm:"not null;default:0" json:"score"`                      // Numeric score from engine evaluation
 	Trigger         string    `gorm:"not null;default:'engine'" json:"trigger"`             // "engine", "user", "approval"
 	DryRunReason    string    `gorm:"not null;default:''" json:"dryRunReason"`              // "deletions_disabled", "execution_mode", "" (empty if not dry-run)
 	IntegrationID   *uint     `json:"integrationId,omitempty" gorm:"column:integration_id"` // FK to IntegrationConfig (nullable — preserved on integration delete)
-	ExternalID      string    `gorm:"not null;default:''" json:"externalId,omitempty"`      // External ID in the integration; set on dry-run entries, which are upserted by identity, and on sunset deletions, which are recovered by identity
+	ExternalID      string    `gorm:"not null;default:''" json:"externalId,omitempty"`      // External ID in the integration; set on dry-run entries, and on sunset deletions, which are recovered by identity
 	DiskGroupID     *uint     `gorm:"index" json:"diskGroupId,omitempty"`                   // FK to DiskGroup (nullable — set by poller to scope audit entries per disk group)
 	CollectionGroup string    `gorm:"not null;default:''" json:"collectionGroup,omitempty"` // Groups collection deletions (e.g., "Sonic the Hedgehog Collection")
 	CreatedAt       time.Time `json:"createdAt"`

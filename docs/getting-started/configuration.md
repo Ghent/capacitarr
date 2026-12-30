@@ -271,7 +271,7 @@ See the [Sunset Mode Guide](../guides/sunset-mode.md) for full documentation.
 | `sunsetLabel` | `capacitarr-sunset` | Label/tag applied to media server items in the sunset queue |
 | `savedLabel` | `capacitarr-saved` | Label/tag applied to items saved by popular demand |
 | `posterOverlayStyle` | `countdown` | Poster overlay style: `off`, `countdown`, `simple` |
-| `sunsetRescoreEnabled` | `true` | Enable daily re-scoring of sunset queue items |
+| `sunsetRescoreEnabled` | `true` | Score sunset queue items again on every engine run, and save those whose score dropped significantly |
 | `savedDurationDays` | `7` | Days the "Saved by popular demand" marker persists (3-30) |
 
 ### Content Analytics
@@ -286,7 +286,7 @@ See the [Sunset Mode Guide](../guides/sunset-mode.md) for full documentation.
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `logLevel` | `info` | Log level: `debug`, `info`, `warn`, `error` |
-| `auditLogRetentionDays` | `30` | Days to keep audit log entries (0 = indefinite) |
+| `auditLogRetentionDays` | `30` | Days to keep audit log entries (0 = indefinite). Every dry run adds entries, so a disk in dry-run mode can fill the log quickly |
 | `backupRetentionDays` | `7` | Days to keep automatic database backups (3, 7, 14, 30) |
 | `sessionLifetimeDays` | `1` | Days until you have to sign in again (1, 7, 30, 90) |
 | `checkForUpdates` | `true` | Enable outbound update check to GitHub (cached 6 hours) |

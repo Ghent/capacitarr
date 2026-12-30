@@ -219,13 +219,6 @@ func (s *DiskGroupService) ChooseDisks(groupID uint, disks map[uint]int) error {
 	}
 
 	s.finishDiskChange(change)
-
-	// Measure the disks and evaluate them right away.
-	if s.engine != nil {
-		status := s.engine.TriggerRun()
-		slog.Info("Disk choice triggered an engine run",
-			"component", "diskgroup_service", "mount", change.mountPath, "status", status)
-	}
 	return nil
 }
 

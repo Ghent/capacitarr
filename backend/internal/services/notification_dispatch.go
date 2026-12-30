@@ -280,6 +280,20 @@ func (s *NotificationDispatchService) handle(event events.Event) {
 			Message: e.EventMessage() + ".\nOpen the Rules page and choose which disk each app uses.",
 		}, eventKindError)
 
+	case events.DeletionStuckEvent:
+		s.dispatchAlert(notifications.Alert{
+			Type:    notifications.AlertError,
+			Title:   "⚠️ Cleanup Paused — " + e.MountPath,
+			Message: e.EventMessage() + ".\nIt continues once the files are gone, or when you resume it on the Rules page.",
+		}, eventKindError)
+
+	case events.ItemNotRemovedEvent:
+		s.dispatchAlert(notifications.Alert{
+			Type:    notifications.AlertError,
+			Title:   "⚠️ Still in the Library — " + e.MediaName,
+			Message: e.EventMessage() + ".",
+		}, eventKindError)
+
 	case events.SunsetExpiredEvent:
 		s.enrichment.mu.Lock()
 		s.enrichment.expired[e.DiskGroupID]++

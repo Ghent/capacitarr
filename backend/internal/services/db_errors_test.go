@@ -8,7 +8,6 @@ import (
 	"capacitarr/internal/config"
 	"capacitarr/internal/db"
 	"capacitarr/internal/db/dbtest"
-	"capacitarr/internal/integrations"
 )
 
 // These tests check that a failed query is reported, and not taken for empty
@@ -77,22 +76,6 @@ func TestEscalate_ExpiredBeforeHigherScore(t *testing.T) {
 	}
 }
 
-func TestRescoreAndSave_FailedSaveIsNotReportedAsSaved(t *testing.T) {
-	database, _, svc := setupSunsetTest(t)
-	seedHold(t, svc, "ext-1", 30)
-	dbtest.Fail(t, database, dbtest.Update, "sunset_queue", 0)
-
-	saved, err := svc.RescoreAndSave(SunsetDeps{
-		Preview: stubPreviewLibrary{items: []integrations.MediaItem{{
-			Title: "Firefly", Type: integrations.MediaTypeShow, IntegrationID: 1, ExternalID: "ext-1",
-			SizeBytes: 2 * 1024 * 1024 * 1024,
-		}}},
-	}, db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc}, map[string]int{"file_size": 10})
-	if err != nil || saved != 0 {
-		t.Errorf("RescoreAndSave = %d, %v; want 0 saved", saved, err)
-	}
-}
-
 func TestQueueUserHold_FailedCheckIsAnError(t *testing.T) {
 	database, _, svc := setupSunsetTest(t)
 	dbtest.Fail(t, database, dbtest.Read, "sunset_queue", 0)
@@ -155,23 +138,6 @@ func TestDiskGroupGetByID_TellsMissingFromFailed(t *testing.T) {
 	dbtest.Fail(t, database, dbtest.Read, "disk_groups", 0)
 	if _, err := svc.GetByID(99); !errors.Is(err, dbtest.ErrInjected) || errors.Is(err, ErrNotFound) {
 		t.Errorf("failed query: %v, want the database error", err)
-	}
-}
-
-func TestUpsertDryRun_FailedLookupDoesNotCreate(t *testing.T) {
-	database := setupTestDB(t)
-	svc := NewAuditLogService(database)
-	entry := db.AuditLogEntry{MediaName: "Serenity", MediaType: "movie", ExternalID: "7", Action: db.ActionDryDelete}
-
-	restore := dbtest.Fail(t, database, dbtest.Read, "audit_log", 0)
-	err := svc.UpsertDryRun(entry)
-	restore()
-	if !errors.Is(err, dbtest.ErrInjected) {
-		t.Errorf("UpsertDryRun error = %v, want the database error", err)
-	}
-	var count int64
-	if err := database.Model(&db.AuditLogEntry{}).Count(&count).Error; err != nil || count != 0 {
-		t.Errorf("count = %d, err = %v; want no entry", count, err)
 	}
 }
 

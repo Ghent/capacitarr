@@ -108,6 +108,37 @@ func (e DiskChoiceNeededEvent) EventMessage() string {
 	return fmt.Sprintf("Cleanup paused for %s: its apps report different disk sizes or free space, so they may be on different disks", e.MountPath)
 }
 
+// DeletionStuckEvent is published when cleanup of a disk group is paused, because an
+// app did not confirm that it deleted something.
+type DeletionStuckEvent struct {
+	DiskGroupID uint   `json:"diskGroupId"`
+	MountPath   string `json:"mountPath"`
+	MediaName   string `json:"mediaName"`
+}
+
+// EventType implements Event.
+func (e DeletionStuckEvent) EventType() string { return "deletion_stuck" }
+
+// EventMessage implements Event.
+func (e DeletionStuckEvent) EventMessage() string {
+	return fmt.Sprintf("Cleanup paused for %s: it is unclear whether the files of %q were deleted", e.MountPath, e.MediaName)
+}
+
+// DiskGroupResumedEvent is published when cleanup of a disk group continues after
+// DeletionStuckEvent.
+type DiskGroupResumedEvent struct {
+	DiskGroupID uint   `json:"diskGroupId"`
+	MountPath   string `json:"mountPath"`
+}
+
+// EventType implements Event.
+func (e DiskGroupResumedEvent) EventType() string { return "disk_group_resumed" }
+
+// EventMessage implements Event.
+func (e DiskGroupResumedEvent) EventMessage() string {
+	return fmt.Sprintf("Cleanup continues for %s", e.MountPath)
+}
+
 // DiskChoicesSavedEvent is published when the user has said which disk each
 // integration uses at a path.
 type DiskChoicesSavedEvent struct {

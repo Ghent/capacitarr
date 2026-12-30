@@ -241,3 +241,34 @@ func TestDiskChoices(t *testing.T) {
 		t.Errorf("groups = %+v, want two that are not paused", groups)
 	}
 }
+
+func TestResumeCleanup(t *testing.T) {
+	database := testutil.SetupTestDB(t)
+	e, reg := testutil.SetupTestServerWithRegistry(t, database)
+	group := db.DiskGroup{MountPath: "/media", TotalBytes: 1000, UsedBytes: 900, ThresholdPct: 85, TargetPct: 75}
+	if err := database.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	integration := db.IntegrationConfig{Type: "radarr", Name: "Radarr", URL: "http://localhost", APIKey: "key"}
+	if err := database.Create(&integration).Error; err != nil {
+		t.Fatal(err)
+	}
+	stuck := db.StuckDeletion{DiskGroupID: group.ID, IntegrationID: integration.ID, ExternalID: "1", MediaType: "movie", MediaName: "Serenity"}
+	reg.DiskGroup.PauseForStuckDeletion(stuck)
+
+	for id, want := range map[string]int{
+		"x":                  http.StatusBadRequest,
+		"99":                 http.StatusNotFound,
+		fmt.Sprint(group.ID): http.StatusNoContent,
+	} {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, testutil.AuthenticatedRequest(t, http.MethodPost, "/api/disk-groups/"+id+"/resume", nil))
+		if rec.Code != want {
+			t.Errorf("resume %q returned %d, want %d: %s", id, rec.Code, want, rec.Body.String())
+		}
+	}
+
+	if left := reg.DiskGroup.ListStuckDeletions(); len(left) != 0 {
+		t.Errorf("unconfirmed deletions left: %+v", left)
+	}
+}

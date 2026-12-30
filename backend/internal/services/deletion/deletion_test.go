@@ -84,6 +84,10 @@ func (m *mockDiskGroupModeReader) ResolveForItem(_ uint, _ string) (*db.DiskGrou
 	return &db.DiskGroup{ID: *m.diskGroupID, Mode: m.mode}, nil
 }
 
+func (*mockDiskGroupModeReader) PauseForStuckDeletion(db.StuckDeletion) uint { return 0 }
+func (*mockDiskGroupModeReader) ListStuckDeletions() []db.StuckDeletion      { return nil }
+func (*mockDiskGroupModeReader) EndStuckDeletion(db.StuckDeletion)           {}
+
 // mockClientResolver implements ClientResolver for deletion tests.
 type mockClientResolver struct {
 	deleter integrations.MediaDeleter
@@ -1016,7 +1020,7 @@ func TestDeletionService_CancelDeletion_InFlight(t *testing.T) {
 		t.Fatal("expected IsCancelled=true after cancelling in-flight job")
 	}
 
-	svc.processJob(job, nil)
+	svc.processJob(job)
 
 	if mock.deleteCalls != 0 {
 		t.Errorf("expected in-flight cancel to skip deletion, got %d delete calls", mock.deleteCalls)
@@ -1081,7 +1085,7 @@ func TestDeletionService_ProgressEvent_Failure(t *testing.T) {
 	}
 }
 
-func TestDeletionService_UpsertAudit_UsesUpsertSemantics(t *testing.T) {
+func TestDeletionService_DryRunsAreAppended(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)
 	auditLog := NewAuditLogService(database)
@@ -1100,62 +1104,13 @@ func TestDeletionService_UpsertAudit_UsesUpsertSemantics(t *testing.T) {
 	svc.Start()
 	defer svc.Stop()
 
-	// Queue the same item twice with UpsertAudit=true — should produce only 1 audit entry
-	for i := 0; i < 2; i++ {
-		runSingleJobBatch(t, svc, bus, deleteJob{
-			Client:      nil, // Dry-run with nil client
-			Item:        integrations.MediaItem{Title: "Firefly", ExternalID: "Firefly", Type: "show", SizeBytes: 1024 * 1024 * 200},
-			Score:       float64(i+1) * 0.5,
-			ForceDryRun: true,
-			UpsertAudit: true,
-		})
-	}
-
-	// Verify: only 1 audit entry (upsert semantics)
-	var count int64
-	database.Model(&db.AuditLogEntry{}).Count(&count)
-	if count != 1 {
-		t.Errorf("expected 1 audit entry (upsert), got %d", count)
-	}
-
-	// Verify the entry has the latest score
-	var entry db.AuditLogEntry
-	database.First(&entry)
-	if entry.Score != 1.0 {
-		t.Errorf("expected score 1.0 (latest upsert), got %f", entry.Score)
-	}
-	if entry.Action != db.ActionDryDelete {
-		t.Errorf("expected action %q, got %q", db.ActionDryDelete, entry.Action)
-	}
-}
-
-func TestDeletionService_UpsertAudit_False_AppendsMultiple(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	auditLog := NewAuditLogService(database)
-	svc := newTestDeletionService(bus, auditLog)
-	svc.SetDependencies(DeletionDeps{
-		Settings:      &mockSettingsReader{deletionsEnabled: false, deletionQueueDelaySeconds: 1},
-		Engine:        &mockEngineStatsWriter{},
-		Metrics:       &mockDeletionStatsWriter{},
-		Approval:      &mockApprovalReturner{},
-		Snoozer:       &mockApprovalSnoozer{},
-		DiskGroups:    &mockDiskGroupModeReader{},
-		Clients:       &mockClientResolver{},
-		SunsetCleaner: &mockSunsetQueueCleaner{},
-	})
-
-	svc.Start()
-	defer svc.Stop()
-
-	// Queue the same item twice with UpsertAudit=false — should produce 2 audit entries
+	// Queue the same item twice — every run is recorded
 	for i := 0; i < 2; i++ {
 		runSingleJobBatch(t, svc, bus, deleteJob{
 			Client:      nil,
 			Item:        integrations.MediaItem{Title: "Serenity", ExternalID: "Serenity", Type: "movie", SizeBytes: 1024 * 1024 * 100},
 			Score:       float64(i+1) * 0.3,
 			ForceDryRun: true,
-			UpsertAudit: false,
 		})
 	}
 
@@ -2491,7 +2446,7 @@ func TestDeletionService_DrainAll_SortsByScoreDescending(t *testing.T) {
 	// Verify audit log entries were created in score-descending order
 	// (created_at ASC = processing order since each takes ~3s)
 	var entries []db.AuditLogEntry
-	if err := database.Order("created_at ASC").Find(&entries).Error; err != nil {
+	if err := database.Where("action = ?", db.ActionDeleted).Order("created_at ASC").Find(&entries).Error; err != nil {
 		t.Fatalf("failed to query audit log: %v", err)
 	}
 
@@ -2532,16 +2487,14 @@ func TestDeletionService_DrainAll_SortsByScoreDescending(t *testing.T) {
 type mockDeletionAuditor struct {
 	createIntentErr error
 	markDeletedErr  error
-	failIntentErr   error
 	nextID          uint
 	intents         []db.AuditLogEntry
 	markCalls       int
-	failCalls       int
 }
 
 func (m *mockDeletionAuditor) Create(_ db.AuditLogEntry) error { return nil }
 
-func (m *mockDeletionAuditor) CreateIntent(entry db.AuditLogEntry) (uint, error) {
+func (m *mockDeletionAuditor) LogSent(entry db.AuditLogEntry) (uint, error) {
 	if m.createIntentErr != nil {
 		return 0, m.createIntentErr
 	}
@@ -2552,28 +2505,12 @@ func (m *mockDeletionAuditor) CreateIntent(entry db.AuditLogEntry) (uint, error)
 	return entry.ID, nil
 }
 
-func (m *mockDeletionAuditor) MarkDeleted(_ uint) error {
+func (m *mockDeletionAuditor) LogDeleted(_ uint) error {
 	m.markCalls++
 	return m.markDeletedErr
 }
 
-func (m *mockDeletionAuditor) FailIntent(id uint) error {
-	m.failCalls++
-	if m.failIntentErr != nil {
-		return m.failIntentErr
-	}
-	for i := range m.intents {
-		if m.intents[i].ID == id && m.intents[i].Action == db.ActionPendingDelete {
-			m.intents[i].Action = db.ActionCancelled
-			return nil
-		}
-	}
-	return errors.New("pending delete audit entry not found")
-}
-
-func (m *mockDeletionAuditor) UpsertDryRun(_ db.AuditLogEntry) error { return nil }
-
-func (m *mockDeletionAuditor) BulkUpsertDryRun(_ []db.AuditLogEntry) error { return nil }
+func (m *mockDeletionAuditor) LogFailed(uint) error { return nil }
 
 func TestExecuteDeletion_AbortsWhenIntentWriteFails(t *testing.T) {
 	bus := newTestBus(t)
@@ -2630,14 +2567,14 @@ func TestExecuteDeletion_KeepsIntentWhenMarkDeletedFails(t *testing.T) {
 		t.Errorf("expected pending_delete intent row, got %+v", auditor.intents)
 	}
 	if auditor.markCalls != 1 {
-		t.Errorf("expected MarkDeleted to be attempted once, got %d", auditor.markCalls)
+		t.Errorf("expected LogDeleted to be attempted once, got %d", auditor.markCalls)
 	}
 	if svc.auditPostDeleteFailures.Load() != 1 {
 		t.Errorf("expected auditPostDeleteFailures=1, got %d", svc.auditPostDeleteFailures.Load())
 	}
 }
 
-func TestExecuteDeletion_ClearsIntentWhenArrDeleteFails(t *testing.T) {
+func TestExecuteDeletion_LogsFailure(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)
 	audit := NewAuditLogService(database)
@@ -2663,26 +2600,18 @@ func TestExecuteDeletion_ClearsIntentWhenArrDeleteFails(t *testing.T) {
 		t.Errorf("expected live delete to be attempted, got %d calls", client.deleteCalls)
 	}
 
-	var pending []db.AuditLogEntry
-	if err := database.Where("action = ?", db.ActionPendingDelete).Find(&pending).Error; err != nil {
-		t.Fatalf("failed to query pending_delete rows: %v", err)
+	var entries []db.AuditLogEntry
+	if err := database.Order("id").Find(&entries).Error; err != nil {
+		t.Fatalf("failed to query the audit log: %v", err)
 	}
-	if len(pending) != 0 {
-		t.Errorf("expected zero leftover pending_delete rows, got %d: %+v", len(pending), pending)
-	}
-
-	var cancelled []db.AuditLogEntry
-	if err := database.Where("action = ?", db.ActionCancelled).Find(&cancelled).Error; err != nil {
-		t.Fatalf("failed to query cancelled rows: %v", err)
-	}
-	if len(cancelled) != 1 || cancelled[0].MediaName != "Serenity" {
-		t.Errorf("expected one cancelled intent for Serenity, got %+v", cancelled)
+	if len(entries) != 2 || entries[0].Action != db.ActionPendingDelete || entries[1].Action != db.ActionFailed || entries[1].MediaName != "Serenity" {
+		t.Errorf("audit log = %+v, want one sent and one failed entry", entries)
 	}
 	if svc.Failed() != 1 {
 		t.Errorf("expected failed=1, got %d", svc.Failed())
 	}
 	if svc.AuditFailIntentFailures() != 0 {
-		t.Errorf("expected FailIntent to succeed, got auditFailIntentFailures=%d", svc.AuditFailIntentFailures())
+		t.Errorf("expected LogFailed to succeed, got auditFailIntentFailures=%d", svc.AuditFailIntentFailures())
 	}
 }
 
@@ -2740,7 +2669,7 @@ func TestEnqueue_DedupByHoldIdentity(t *testing.T) {
 		if !ok {
 			break
 		}
-		svc.processJob(j, nil)
+		svc.processJob(j)
 	}
 	if got := len(client.titles()); got != 3 {
 		t.Errorf("deleted %d items, want the 3 that were not cancelled", got)
@@ -2855,6 +2784,10 @@ type diskGroupModes map[uint]string
 func (m diskGroupModes) GetByID(id uint) (*db.DiskGroup, error) {
 	return &db.DiskGroup{Mode: m[id]}, nil
 }
+
+func (diskGroupModes) PauseForStuckDeletion(db.StuckDeletion) uint { return 0 }
+func (diskGroupModes) ListStuckDeletions() []db.StuckDeletion      { return nil }
+func (diskGroupModes) EndStuckDeletion(db.StuckDeletion)           {}
 
 func (m diskGroupModes) ResolveForItem(_ uint, _ string) (*db.DiskGroup, error) { return nil, nil }
 

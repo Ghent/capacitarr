@@ -45,6 +45,11 @@
                 {{ $t('rules.chooseDisks') }}
               </UiBadge>
             </NuxtLink>
+            <NuxtLink v-if="group.stuckDeletions?.length" to="/rules">
+              <UiBadge variant="destructive" class="text-[10px] px-1.5 py-0">
+                {{ $t('dashboard.paused') }}
+              </UiBadge>
+            </NuxtLink>
             <UiBadge v-if="isStale" variant="secondary" class="text-[10px] px-1.5 py-0">
               Stale
             </UiBadge>

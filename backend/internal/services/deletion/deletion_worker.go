@@ -53,9 +53,19 @@ func (s *DeletionService) worker() {
 			// Something happened — check if grace period has expired and we should drain
 			if !s.graceActive.Load() && s.queueLen() > 0 {
 				s.drainRecovering()
+				if !s.Busy() {
+					s.bus.Publish(events.DeletionsIdleEvent{})
+				}
 			}
 		}
 	}
+}
+
+// releaseInFlight drops a job that was taken from the queue during shutdown. Starting
+// it would only leave an app working without anybody waiting for the result.
+func (s *DeletionService) releaseInFlight(job deleteJob) {
+	s.settleHold(job)
+	s.clearInFlight(job)
 }
 
 // releaseQueue drops queued jobs without processing them. Sunset holds are
@@ -88,8 +98,6 @@ func (s *DeletionService) releaseQueue() {
 
 // drainAll processes all items currently in the queue. Items added during
 // draining are also processed (no new grace period until we've fully drained).
-// Dry-run audit entries with UpsertAudit=true are collected and batch-flushed
-// at the end to reduce per-item DB overhead.
 func (s *DeletionService) drainAll() {
 	s.processing.Store(true)
 	defer s.processing.Store(false)
@@ -128,9 +136,6 @@ func (s *DeletionService) drainAll() {
 	})
 	s.queuedMu.Unlock()
 
-	// Collect dry-run audit entries for batch flush after drain completes.
-	var deferredAuditEntries []db.AuditLogEntry
-
 drainLoop:
 	for {
 		job, ok := s.dequeueJob()
@@ -141,8 +146,7 @@ drainLoop:
 		// Check for stop signal between jobs
 		select {
 		case <-s.stopCh:
-			// Process this last job then break to flush
-			s.processJob(job, &deferredAuditEntries)
+			s.releaseInFlight(job)
 			break drainLoop
 		default:
 		}
@@ -151,27 +155,15 @@ drainLoop:
 		// clearing a long queue is quick. Every other job still waits, which
 		// leaves time to cancel it.
 		if s.willCancel(job) {
-			s.processJob(job, &deferredAuditEntries)
+			s.processJob(job)
 			continue
 		}
 
 		if err := s.rateLimiter.Wait(s.stopCtx); err != nil {
-			// Context cancelled during shutdown — process this final job then exit.
-			s.processJob(job, &deferredAuditEntries)
+			s.releaseInFlight(job)
 			break drainLoop
 		}
-		s.processJob(job, &deferredAuditEntries)
-	}
-
-	// Batch-flush deferred dry-run audit entries
-	if len(deferredAuditEntries) > 0 {
-		if err := s.auditLog.BulkUpsertDryRun(deferredAuditEntries); err != nil {
-			slog.Error("Failed to batch upsert dry-run audit entries", "component", "services",
-				"count", len(deferredAuditEntries), "error", err)
-		} else {
-			slog.Info("Batch upserted dry-run audit entries", "component", "services",
-				"count", len(deferredAuditEntries))
-		}
+		s.processJob(job)
 	}
 }
 
@@ -192,10 +184,8 @@ func (s *DeletionService) willCancel(job deleteJob) bool {
 	return err == nil && currentMode != job.EnqueuedMode
 }
 
-// processJob handles a single deletion job. When deferredAuditEntries is non-nil,
-// dry-run entries with UpsertAudit=true are collected for batch flush instead of
-// being written individually to the database.
-func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.AuditLogEntry) {
+// processJob handles a single deletion job.
+func (s *DeletionService) processJob(job deleteJob) {
 	s.currentlyDeleting.Store(job.Item.Title)
 	defer s.currentlyDeleting.Store("")
 	defer s.clearInFlight(job)
@@ -242,7 +232,7 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 		return
 	}
 	if paused {
-		s.finishCancelled(job, factorsJSON, "disk group waits for a disk choice")
+		s.finishCancelled(job, factorsJSON, "cleanup of the disk group is paused")
 		return
 	}
 
@@ -267,7 +257,7 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 	}
 
 	if !deletionsEnabled || job.ForceDryRun {
-		s.executeDryRun(job, factorsJSON, deletionsEnabled, deferredAuditEntries)
+		s.executeDryRun(job, factorsJSON, deletionsEnabled)
 		return
 	}
 
@@ -278,9 +268,8 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 	s.executeDeletion(job, factorsJSON)
 }
 
-// isPaused reports whether a job must not run, because its disk group waits for the
-// user to say which disk each integration uses. Only the engine is paused. What the
-// user deletes or approves is still deleted.
+// isPaused reports whether a job must not run, because its disk group is paused. Only
+// the engine is paused. What the user deletes or approves is still deleted.
 func (s *DeletionService) isPaused(job deleteJob) (bool, error) {
 	if job.Trigger != db.TriggerEngine || job.DiskGroupID == nil || s.diskGroups == nil {
 		return false, nil
@@ -289,7 +278,7 @@ func (s *DeletionService) isPaused(job deleteJob) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("load disk group %d: %w", *job.DiskGroupID, err)
 	}
-	return group.AwaitingDiskChoice, nil
+	return group.Paused(), nil
 }
 
 // failUnchecked fails a job without deleting anything, because a check that it

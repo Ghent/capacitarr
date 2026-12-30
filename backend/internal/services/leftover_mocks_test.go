@@ -176,3 +176,7 @@ func (m *mockApprovalSnoozer) CreateSnoozedEntry(name, mediaType string, integra
 	t := time.Now().Add(time.Duration(duration) * time.Hour)
 	return &t, nil
 }
+
+func (*mockDiskGroupModeReader) PauseForStuckDeletion(db.StuckDeletion) uint { return 0 }
+func (*mockDiskGroupModeReader) ListStuckDeletions() []db.StuckDeletion      { return nil }
+func (*mockDiskGroupModeReader) EndStuckDeletion(db.StuckDeletion)           {}

@@ -128,7 +128,7 @@ All services accept `*gorm.DB` and `*events.EventBus` in their constructor and a
 | | DiskGroupService | Disk group CRUD, threshold management |
 | | EngineService | Trigger runs, get stats |
 | | SettingsService | Update preferences and thresholds |
-| **Data** | AuditLogService | Create, upsert, dedup audit entries |
+| **Data** | AuditLogService | Append, list, and prune audit entries |
 | | BackupService | Settings export/import and backup archive creation |
 | | DatabaseBackupService | Automatic backup at startup and once a day, with rotation |
 | | DataService | Data reset operations |
@@ -343,14 +343,14 @@ See [notifications.md](../guides/notifications.md) for the full user-facing guid
 | **Auth** | `login`, `password_changed`, `username_changed`, `api_key_generated` |
 | **Integration** | `integration_added`, `integration_updated`, `integration_removed`, `integration_test`, `integration_test_failed`, `integration_recovered`, `integration_recovery_attempt` |
 | **Approval** | `approval_approved`, `approval_rejected`, `approval_unsnoozed`, `approval_bulk_unsnoozed`, `approval_orphans_recovered`, `approval_queue_cleared`, `approval_dismissed`, `approval_queue_reconciled`, `approval_returned_to_pending` |
-| **Deletion** | `deletion_success`, `deletion_failed`, `deletion_dry_run`, `deletion_batch_complete`, `deletion_progress`, `deletion_queued`, `deletion_cancelled`, `deletion_grace_period` |
+| **Deletion** | `deletion_success`, `deletion_failed`, `deletion_dry_run`, `deletion_batch_complete`, `deletion_progress`, `deletion_queued`, `deletion_cancelled`, `deletion_grace_period`, `deletions_idle`, `deletion_stuck`, `item_not_removed` |
 | **Rules** | `rule_created`, `rule_updated`, `rule_deleted` |
 | **Notifications** | `notification_channel_added`, `notification_channel_updated`, `notification_channel_removed`, `notification_sent`, `notification_delivery_failed` |
 | **Sunset** | `sunset_created`, `sunset_cancelled`, `sunset_expired`, `sunset_rescheduled`, `sunset_escalated`, `sunset_misconfigured`, `sunset_saved`, `sunset_saved_cleaned`, `sunset_label_applied`, `sunset_label_removed`, `sunset_label_failed` |
 | **Poster Overlay** | `poster_overlay_applied`, `poster_overlay_restored`, `poster_overlay_failed` |
 | **Preview** | `preview_updated`, `preview_invalidated`, `analytics_updated` |
 | **Data** | `data_reset` |
-| **Disk Groups** | `mode_changed`, `disk_group_stale`, `disk_group_reaped`, `disk_group_resurrected`, `disk_choice_needed`, `disk_choices_saved` |
+| **Disk Groups** | `mode_changed`, `disk_group_stale`, `disk_group_reaped`, `disk_group_resurrected`, `disk_choice_needed`, `disk_choices_saved`, `disk_group_resumed` |
 | **System** | `server_started`, `update_available`, `version_check` |
 
 ### SSE (Server-Sent Events)
@@ -404,7 +404,7 @@ Active approval queue items with a state machine (`pending` → `approved`/`reje
 
 ### Audit Log
 
-Permanent, append-only history of deletions and dry-runs:
+Append-only history of deletions and dry-runs. Entries are never changed, only pruned after `auditLogRetentionDays`. A live deletion has two: `pending_delete` when it is sent to the app, and `deleted` or `failed` when the result is known. Every dry run adds its own entries.
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -413,10 +413,10 @@ Permanent, append-only history of deletions and dry-runs:
 | `media_type` | TEXT | Media type |
 | `reason` | TEXT | Score explanation |
 | `score_details` | TEXT | JSON-encoded score breakdown |
-| `action` | TEXT | `deleted`, `dry_run`, `dry_delete` |
+| `action` | TEXT | `pending_delete`, `deleted`, `failed`, `cancelled`, `dry_delete` |
 | `size_bytes` | INTEGER | File size |
 | `integration_id` | INTEGER | FK to `integration_configs` (nullable — preserved on integration delete) |
-| `external_id` | TEXT | External ID in the integration. Set on dry-run entries, which are upserted by hold identity |
+| `external_id` | TEXT | External ID in the integration. Set on dry-run entries and sunset deletions |
 | `created_at` | DATETIME | Row creation |
 
 ### Activity Events

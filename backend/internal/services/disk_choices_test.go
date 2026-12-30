@@ -3,7 +3,6 @@ package services
 import (
 	"maps"
 	"testing"
-	"time"
 
 	"capacitarr/internal/db"
 	"capacitarr/internal/integrations"
@@ -165,33 +164,5 @@ func TestNeedsDiskChoice(t *testing.T) {
 				t.Errorf("NeedsDiskChoice = %v, want %v", got, tt.want)
 			}
 		})
-	}
-}
-
-// Expired holds of a paused group must wait, because the item may not be on the
-// disk that was full.
-func TestGetExpired_SkipsPausedGroups(t *testing.T) {
-	database, _, svc := setupSunsetTest(t)
-	paused := db.DiskGroup{MountPath: "/paused", AwaitingDiskChoice: true}
-	if err := database.Create(&paused).Error; err != nil {
-		t.Fatal(err)
-	}
-	for title, groupID := range map[string]uint{"Serenity": 1, "Firefly": paused.ID} {
-		if err := database.Create(&db.SunsetQueueItem{
-			MediaName: title, MediaType: "movie", IntegrationID: 1, ExternalID: title,
-			DiskGroupID: groupID, Trigger: db.TriggerEngine, DeletionDate: time.Now().UTC().AddDate(0, 0, -1),
-		}).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	if due, err := svc.GetExpired(); err != nil || len(due) != 1 || due[0].MediaName != "Serenity" {
-		t.Errorf("due while paused = %+v (error %v), want only Serenity", due, err)
-	}
-	if err := database.Model(&paused).Update("awaiting_disk_choice", false).Error; err != nil {
-		t.Fatal(err)
-	}
-	if due, err := svc.GetExpired(); err != nil || len(due) != 2 {
-		t.Errorf("due after the pause = %+v (error %v), want both", due, err)
 	}
 }

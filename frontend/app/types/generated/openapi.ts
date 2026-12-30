@@ -321,6 +321,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/disk-groups/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume cleanup after unconfirmed deletions
+         * @description Ends the pause of a disk group although an app has not confirmed that it
+         *     deleted some files. Does not start a run.
+         */
+        post: operations["resumeCleanup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/disk-groups/{id}/disks": {
         parameters: {
             query?: never;
@@ -362,8 +383,9 @@ export interface paths {
         put?: never;
         /**
          * Trigger an engine evaluation
-         * @description Triggers an immediate evaluation cycle. If a run is already pending
-         *     (queued but not started), returns `"already_pending"` instead.
+         * @description Triggers an immediate evaluation cycle. Only one run can be active. It
+         *     lasts until everything it queued is deleted. Until then, nothing is
+         *     started and the status is `already_running`.
          */
         post: operations["triggerEngineRun"];
         delete?: never;
@@ -1798,6 +1820,8 @@ export interface components {
             staleSince?: string | null;
             /** @description True while automatic cleanup is paused, because the integrations report different numbers and may be on different disks */
             awaitingDiskChoice: boolean;
+            /** @description Deletions that an app has not confirmed. Automatic cleanup is paused while there are any. They are forgotten when Capacitarr restarts */
+            stuckDeletions?: components["schemas"]["StuckDeletion"][];
             integrations?: components["schemas"]["DiskGroupIntegration"][];
             /** @description Integrations at this mount path without a disk. Nothing is cleaned up for them until the user chooses one */
             undecided?: components["schemas"]["DiskGroupIntegration"][];
@@ -1805,6 +1829,15 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+        };
+        StuckDeletion: {
+            id: number;
+            diskGroupId: number;
+            integrationId: number;
+            externalId: string;
+            mediaType: string;
+            /** @example Serenity */
+            mediaName: string;
         };
         DiskGroupThresholdUpdate: {
             /**
@@ -2617,7 +2650,12 @@ export interface components {
             /** Format: date-time */
             UpdatedAt?: string;
         };
-        /** @description A permanent record of a deletion or dry-run action (append-only) */
+        /**
+         * @description A permanent record of a deletion or dry-run action. Entries are never
+         *     changed. A deletion has a `pending_delete` entry from when it was sent to
+         *     the app, and a `deleted` or `failed` entry from when the result was known.
+         *     Every dry run adds its own entries.
+         */
         AuditLogEntry: {
             /** @example 1 */
             id: number;
@@ -2634,7 +2672,7 @@ export interface components {
              * @example deleted
              * @enum {string}
              */
-            action: "deleted" | "dry_delete" | "cancelled" | "pending_delete";
+            action: "deleted" | "dry_delete" | "cancelled" | "failed" | "pending_delete";
             /**
              * Format: int64
              * @example 5368709120
@@ -2834,7 +2872,7 @@ export interface components {
             children: components["schemas"]["AuditLogEntry"][];
             /**
              * Format: int64
-             * @description Combined size of all children
+             * @description Combined size of the children with the action `deleted`
              */
             totalSize: number;
             /** @description Action of the first child (representative) */
@@ -3674,6 +3712,39 @@ export interface operations {
             500: components["responses"]["InternalServerError"];
         };
     };
+    resumeCleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID */
+                id: components["parameters"]["PathId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cleanup continues with the next run */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Disk group not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["InternalServerError"];
+        };
+    };
     listDiskUsers: {
         parameters: {
             query?: never;
@@ -3757,7 +3828,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Engine run triggered or already pending */
+            /** @description Engine run started, or one is already in progress */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3765,7 +3836,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        status?: "triggered" | "already_pending";
+                        status: "started" | "already_running";
                     };
                 };
             };
@@ -4409,7 +4480,7 @@ export interface operations {
                 /** @description Filter by media name (substring match) */
                 search?: string;
                 /** @description Filter by action type */
-                action?: "deleted" | "dry_delete" | "cancelled" | "pending_delete";
+                action?: "deleted" | "dry_delete" | "cancelled" | "failed" | "pending_delete";
                 /** @description Column to sort by */
                 sort_by?: "created_at" | "media_name" | "size_bytes" | "action";
                 /** @description Sort direction */

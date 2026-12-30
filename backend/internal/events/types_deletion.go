@@ -90,6 +90,32 @@ func (e DeletionCancelledEvent) EventMessage() string {
 	return fmt.Sprintf("Deletion cancelled: %s", e.MediaName)
 }
 
+// DeletionsIdleEvent is published when no deletions are waiting or running anymore. If
+// they belonged to a run, the run is over.
+type DeletionsIdleEvent struct{}
+
+// EventType implements Event.
+func (e DeletionsIdleEvent) EventType() string { return "deletions_idle" }
+
+// EventMessage implements Event.
+func (e DeletionsIdleEvent) EventMessage() string { return "All deletions are finished" }
+
+// ItemNotRemovedEvent is published when the files of an item are deleted, but its app
+// still has it in its library and may download it again.
+type ItemNotRemovedEvent struct {
+	MediaName     string `json:"mediaName"`
+	IntegrationID uint   `json:"integrationId"`
+	Error         string `json:"error"`
+}
+
+// EventType implements Event.
+func (e ItemNotRemovedEvent) EventType() string { return "item_not_removed" }
+
+// EventMessage implements Event.
+func (e ItemNotRemovedEvent) EventMessage() string {
+	return fmt.Sprintf("The files of %q are deleted, but it is still in the app's library and may be downloaded again", e.MediaName)
+}
+
 // DeletionBatchCompleteEvent is published when all queued deletions for an
 // engine cycle have been processed (successfully or not). Used by the SSE
 // broadcaster and audit log to signal batch completion.

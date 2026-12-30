@@ -23,6 +23,10 @@ export const EVENT_DELETION_QUEUED = 'deletion_queued' as const;
 export const EVENT_DELETION_FAILED = 'deletion_failed' as const;
 export const EVENT_DELETION_CANCELLED = 'deletion_cancelled' as const;
 export const EVENT_DELETION_BATCH_COMPLETE = 'deletion_batch_complete' as const;
+export const EVENT_DELETIONS_IDLE = 'deletions_idle' as const;
+export const EVENT_DELETION_STUCK = 'deletion_stuck' as const;
+export const EVENT_ITEM_NOT_REMOVED = 'item_not_removed' as const;
+export const EVENT_DISK_GROUP_RESUMED = 'disk_group_resumed' as const;
 export const EVENT_DELETION_GRACE_PERIOD = 'deletion_grace_period' as const;
 export const EVENT_DELETION_QUEUE_FULL = 'deletion_queue_full' as const;
 

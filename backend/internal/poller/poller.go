@@ -66,7 +66,6 @@ func newOrchestrator(reg *services.Registry) *orchestrator.Orchestrator {
 			Deletion:      reg.Deletion,
 			Engine:        reg.Engine,
 			Settings:      reg.Settings,
-			Preview:       reg.Preview,
 			PosterOverlay: reg.PosterOverlay,
 			Mapping:       reg.Mapping,
 		},
@@ -189,12 +188,15 @@ type pollContext struct {
 }
 
 func (p *Poller) poll() {
-	if p.reg.Engine.IsRunning() {
-		slog.Info("Skipping poll — previous run still in progress", "component", "poller")
+	// Until everything is deleted, the disks look too full and the same space would be
+	// freed twice.
+	if !p.reg.Engine.BeginRun() {
+		slog.Info("Skipping this run, because the previous one or its deletions are still in progress", "component", "poller")
 		return
 	}
-	p.reg.Engine.SetRunning(true)
 	defer p.reg.Engine.SetRunning(false)
+
+	p.reg.Deletion.CheckStuck()
 
 	pctx, ok := p.prepareContext()
 	if !ok {
@@ -515,12 +517,12 @@ func (p *Poller) finalizeCycle(pctx *pollContext, totalDeletionsQueued int) {
 		DurationMs: time.Since(pctx.pollStart).Milliseconds(),
 	})
 
-	// Persist run stats — avoid double-counting freed bytes when any group is in auto mode.
-	// In auto mode, IncrementDeletedStats() accumulates actual freed bytes per-item,
+	// Persist run stats — avoid double-counting freed bytes when any group is in auto or sunset mode.
+	// In these modes, IncrementDeletedStats() accumulates actual freed bytes per-item,
 	// so we zero the engine-level estimate to prevent double-counting.
 	writeFreedBytes := freedBytes
 	for _, mode := range pctx.diskGroupModes {
-		if mode == db.ModeAuto {
+		if mode == db.ModeAuto || mode == db.ModeSunset {
 			writeFreedBytes = 0
 			break
 		}
@@ -553,6 +555,7 @@ func (p *Poller) finalizeCycle(pctx *pollContext, totalDeletionsQueued int) {
 		DiskGroupModes:   pctx.diskGroupModes,
 		FreedBytes:       freedBytes,
 		CompletedAtEpoch: time.Now().UTC().Unix(),
+		DeletionsPending: p.reg.Deletion.Busy(),
 	})
 
 	slog.Debug("Poll cycle complete", "component", "poller",

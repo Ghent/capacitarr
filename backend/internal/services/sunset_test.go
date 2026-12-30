@@ -130,7 +130,7 @@ func TestReschedule(t *testing.T) {
 	}
 }
 
-func TestProcessExpired_WithoutDeletion(t *testing.T) {
+func TestReview_WithoutDeletion(t *testing.T) {
 	database, bus, svc := setupSunsetTest(t)
 
 	// Create an already-expired item
@@ -147,10 +147,7 @@ func TestProcessExpired_WithoutDeletion(t *testing.T) {
 
 	// Without a DeletionService or Registry, expired items should NOT be processed
 	// (they remain in the queue for retry when deletion becomes available)
-	processed, err := svc.ProcessExpired(sunsetDeps(database, bus))
-	if err != nil {
-		t.Fatalf("ProcessExpired returned error: %v", err)
-	}
+	processed := reviewUnchanged(t, svc, 1, sunsetDeps(database, bus)).Queued
 	if processed != 0 {
 		t.Errorf("Expected 0 processed (no deletion service), got %d", processed)
 	}
@@ -162,7 +159,7 @@ func TestProcessExpired_WithoutDeletion(t *testing.T) {
 	}
 }
 
-func TestProcessExpired_WithDeletion(t *testing.T) {
+func TestReview_WithDeletion(t *testing.T) {
 	database, bus, svc := setupSunsetTest(t)
 	auditSvc := NewAuditLogService(database)
 	deletionSvc := NewDeletionService(bus, auditSvc)
@@ -185,10 +182,7 @@ func TestProcessExpired_WithDeletion(t *testing.T) {
 		Settings: NewSettingsService(database, bus),
 		Deletion: deletionSvc,
 	}
-	processed, err := svc.ProcessExpired(deps)
-	if err != nil {
-		t.Fatalf("ProcessExpired returned error: %v", err)
-	}
+	processed := reviewUnchanged(t, svc, 1, deps).Queued
 	if processed != 0 {
 		t.Errorf("Expected 0 processed (no registry), got %d", processed)
 	}
@@ -306,7 +300,7 @@ func TestEscalate_OrderAndTargetBytes(t *testing.T) {
 	})
 
 	// Escalate without a registry/deletion service — items can't actually be
-	// processed (same pattern as TestProcessExpired_WithDeletion), but we verify:
+	// processed (same pattern as TestReview_WithDeletion), but we verify:
 	// 1. No panic on escalation
 	// 2. All items remain (since processExpiredItem returns false without deps)
 	// 3. Zero bytes freed
@@ -417,50 +411,6 @@ func TestValidation_NullSunsetPct(t *testing.T) {
 	}
 }
 
-func TestGetExpired_OrdersByScoreDescending(t *testing.T) {
-	database, _, svc := setupSunsetTest(t)
-
-	// Seed 3 expired items with different scores, inserted in ascending score
-	// order. GetExpired() must return them highest-score-first.
-	database.Create(&db.SunsetQueueItem{
-		MediaName: "Firefly", MediaType: "show", IntegrationID: 1, ExternalID: "ext-1",
-		SizeBytes: 5000000000, Score: 0.45, DiskGroupID: 1, Trigger: db.TriggerEngine,
-		DeletionDate: time.Now().UTC().AddDate(0, 0, -1), // expired
-	})
-	database.Create(&db.SunsetQueueItem{
-		MediaName: "Serenity", MediaType: "movie", IntegrationID: 1, ExternalID: "ext-2",
-		SizeBytes: 3000000000, Score: 0.85, DiskGroupID: 1, Trigger: db.TriggerEngine,
-		DeletionDate: time.Now().UTC().AddDate(0, 0, -2), // expired earlier
-	})
-	database.Create(&db.SunsetQueueItem{
-		MediaName: "Firefly Movie", MediaType: "movie", IntegrationID: 1, ExternalID: "ext-3",
-		SizeBytes: 2000000000, Score: 1.20, DiskGroupID: 1, Trigger: db.TriggerEngine,
-		DeletionDate: time.Now().UTC().AddDate(0, 0, -3), // expired earliest
-	})
-
-	expired, err := svc.GetExpired()
-	if err != nil {
-		t.Fatalf("GetExpired returned error: %v", err)
-	}
-	if len(expired) != 3 {
-		t.Fatalf("Expected 3 expired items, got %d", len(expired))
-	}
-
-	// Verify score-descending order
-	if expired[0].MediaName != "Firefly Movie" || expired[0].Score != 1.20 {
-		t.Errorf("Expected first item 'Firefly Movie' (score 1.20), got %q (score %.2f)",
-			expired[0].MediaName, expired[0].Score)
-	}
-	if expired[1].MediaName != "Serenity" || expired[1].Score != 0.85 {
-		t.Errorf("Expected second item 'Serenity' (score 0.85), got %q (score %.2f)",
-			expired[1].MediaName, expired[1].Score)
-	}
-	if expired[2].MediaName != "Firefly" || expired[2].Score != 0.45 {
-		t.Errorf("Expected third item 'Firefly' (score 0.45), got %q (score %.2f)",
-			expired[2].MediaName, expired[2].Score)
-	}
-}
-
 func TestCancelAllForDiskGroup(t *testing.T) {
 	database, bus, svc := setupSunsetTest(t)
 
@@ -493,7 +443,7 @@ func TestCancelAllForDiskGroup(t *testing.T) {
 	}
 }
 
-func TestProcessExpired_ConcurrentHandoffQueuesOnce(t *testing.T) {
+func TestReview_ConcurrentHandoffQueuesOnce(t *testing.T) {
 	database, bus, svc := setupSunsetTest(t)
 	deletionSvc := NewDeletionService(bus, NewAuditLogService(database))
 	deletionSvc.SetDependencies(DeletionDeps{
@@ -517,12 +467,13 @@ func TestProcessExpired_ConcurrentHandoffQueuesOnce(t *testing.T) {
 		Deletion: deletionSvc,
 	}
 
+	unchanged := unchangedLibrary(t, svc)
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		if _, err := svc.ProcessExpired(deps); err != nil {
-			t.Errorf("ProcessExpired: %v", err)
+		if _, err := svc.Review(1, unchanged, deps); err != nil {
+			t.Errorf("Review: %v", err)
 		}
 	}()
 	go func() {
@@ -550,7 +501,7 @@ func TestProcessExpired_ConcurrentHandoffQueuesOnce(t *testing.T) {
 	}
 }
 
-func TestProcessExpired_DoesNotStripCommsBeforeHandoff(t *testing.T) {
+func TestReview_DoesNotStripCommsBeforeHandoff(t *testing.T) {
 	database, bus, svc := setupSunsetTest(t)
 	deletionSvc := NewDeletionService(bus, NewAuditLogService(database))
 	deletionSvc.SetDependencies(DeletionDeps{
@@ -572,13 +523,10 @@ func TestProcessExpired_DoesNotStripCommsBeforeHandoff(t *testing.T) {
 		t.Fatalf("create sunset item: %v", err)
 	}
 
-	processed, err := svc.ProcessExpired(SunsetDeps{
+	processed := reviewUnchanged(t, svc, 1, SunsetDeps{
 		Settings: NewSettingsService(database, bus),
 		Deletion: deletionSvc,
-	})
-	if err != nil {
-		t.Fatalf("ProcessExpired: %v", err)
-	}
+	}).Queued
 	if processed != 1 {
 		t.Fatalf("expected 1 processed, got %d", processed)
 	}
@@ -604,7 +552,7 @@ func TestProcessExpired_DoesNotStripCommsBeforeHandoff(t *testing.T) {
 	}
 }
 
-func TestEscalate_SkipsSnoozed(t *testing.T) {
+func TestEscalate_SkipsHoldsToKeep(t *testing.T) {
 	database, bus, svc := setupSunsetTest(t)
 	deletionSvc := NewDeletionService(bus, NewAuditLogService(database))
 	deletionSvc.SetDependencies(DeletionDeps{
@@ -634,9 +582,9 @@ func TestEscalate_SkipsSnoozed(t *testing.T) {
 	}
 
 	freed, released, err := svc.Escalate(1, 1e15, SunsetDeps{
-		Settings:    NewSettingsService(database, bus),
-		Deletion:    deletionSvc,
-		SnoozedKeys: map[string]bool{db.ItemKey(1, "snoozed"): true},
+		Settings: NewSettingsService(database, bus),
+		Deletion: deletionSvc,
+		Keep:     map[uint]bool{1: true},
 	})
 	if err != nil {
 		t.Fatalf("Escalate: %v", err)
@@ -781,154 +729,5 @@ func TestQueueSunset_AppliesPosterOnCreate(t *testing.T) {
 	}
 	if _, ok := mockMgr.getUploaded("plex-serenity"); !ok {
 		t.Error("expected poster overlay upload on QueueSunset")
-	}
-}
-
-type stubPreviewLibrary struct {
-	items []integrations.MediaItem
-}
-
-func (s stubPreviewLibrary) GetCachedItems() []integrations.MediaItem { return s.items }
-
-func TestRescoreAndSave_SkipsEmptyLibrary(t *testing.T) {
-	_, bus, svc := setupSunsetTest(t)
-	if err := svc.QueueSunset(db.SunsetQueueItem{
-		MediaName: "Firefly", MediaType: "show", IntegrationID: 1, ExternalID: "ext-1",
-		SizeBytes: 10_000_000_000, Score: 1.0, DiskGroupID: 1, Trigger: db.TriggerEngine,
-		DeletionDate: time.Now().UTC().AddDate(0, 0, 30),
-	}, SunsetDeps{}); err != nil {
-		t.Fatalf("QueueSunset: %v", err)
-	}
-
-	saved, err := svc.RescoreAndSave(SunsetDeps{Preview: stubPreviewLibrary{}}, db.PreferenceSet{}, map[string]int{"file_size": 10})
-	if err != nil {
-		t.Fatalf("RescoreAndSave: %v", err)
-	}
-	if saved != 0 {
-		t.Errorf("saved = %d, want 0 on empty library", saved)
-	}
-	_ = bus
-}
-
-func TestRescoreAndSave_SavesWhenEngineScoreDrops(t *testing.T) {
-	database, bus, svc := setupSunsetTest(t)
-	if err := svc.QueueSunset(db.SunsetQueueItem{
-		MediaName: "Firefly", MediaType: "show", IntegrationID: 1, ExternalID: "ext-1",
-		SizeBytes: 50 * 1024 * 1024 * 1024, Score: 1.0, DiskGroupID: 1, Trigger: db.TriggerEngine,
-		DeletionDate: time.Now().UTC().AddDate(0, 0, 30),
-	}, SunsetDeps{}); err != nil {
-		t.Fatalf("QueueSunset: %v", err)
-	}
-
-	saved, err := svc.RescoreAndSave(SunsetDeps{
-		Preview: stubPreviewLibrary{items: []integrations.MediaItem{{
-			Title: "Firefly", Type: integrations.MediaTypeShow,
-			IntegrationID: 1, ExternalID: "ext-1",
-			SizeBytes: 2 * 1024 * 1024 * 1024,
-		}}},
-	}, db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc}, map[string]int{"file_size": 10})
-	if err != nil {
-		t.Fatalf("RescoreAndSave: %v", err)
-	}
-	if saved != 1 {
-		t.Fatalf("saved = %d, want 1", saved)
-	}
-
-	var item db.SunsetQueueItem
-	database.First(&item)
-	if item.Status != db.SunsetStatusSaved {
-		t.Errorf("status = %q, want saved", item.Status)
-	}
-	_ = bus
-}
-
-func TestRescoreAndSave_KeepsWhenEngineScoreHolds(t *testing.T) {
-	database, _, svc := setupSunsetTest(t)
-	const size int64 = 40 * 1024 * 1024 * 1024
-	if err := svc.QueueSunset(db.SunsetQueueItem{
-		MediaName: "Serenity", MediaType: "movie", IntegrationID: 1, ExternalID: "ext-2",
-		SizeBytes: size, Score: 0.8, DiskGroupID: 1, Trigger: db.TriggerEngine,
-		DeletionDate: time.Now().UTC().AddDate(0, 0, 30),
-	}, SunsetDeps{}); err != nil {
-		t.Fatalf("QueueSunset: %v", err)
-	}
-
-	saved, err := svc.RescoreAndSave(SunsetDeps{
-		Preview: stubPreviewLibrary{items: []integrations.MediaItem{{
-			Title: "Serenity", Type: integrations.MediaTypeMovie,
-			IntegrationID: 1, ExternalID: "ext-2",
-			SizeBytes: size,
-		}}},
-	}, db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc}, map[string]int{"file_size": 10})
-	if err != nil {
-		t.Fatalf("RescoreAndSave: %v", err)
-	}
-	if saved != 0 {
-		t.Errorf("saved = %d, want 0", saved)
-	}
-	var item db.SunsetQueueItem
-	database.First(&item)
-	if item.Status != db.SunsetStatusPending {
-		t.Errorf("status = %q, want pending", item.Status)
-	}
-}
-
-func TestRescoreAndSave_SkipsUnknownIdentity(t *testing.T) {
-	database, _, svc := setupSunsetTest(t)
-	if err := svc.QueueSunset(db.SunsetQueueItem{
-		MediaName: "Firefly", MediaType: "show", IntegrationID: 1, ExternalID: "held",
-		SizeBytes: 50 * 1024 * 1024 * 1024, Score: 1.0, DiskGroupID: 1, Trigger: db.TriggerEngine,
-		DeletionDate: time.Now().UTC().AddDate(0, 0, 30),
-	}, SunsetDeps{}); err != nil {
-		t.Fatalf("QueueSunset: %v", err)
-	}
-
-	saved, err := svc.RescoreAndSave(SunsetDeps{
-		Preview: stubPreviewLibrary{items: []integrations.MediaItem{{
-			Title: "Firefly", Type: integrations.MediaTypeShow,
-			IntegrationID: 1, ExternalID: "other",
-			SizeBytes: 1 * 1024 * 1024 * 1024,
-		}}},
-	}, db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc}, map[string]int{"file_size": 10})
-	if err != nil {
-		t.Fatalf("RescoreAndSave: %v", err)
-	}
-	if saved != 0 {
-		t.Errorf("saved = %d, want 0 when identity is missing from library", saved)
-	}
-	var item db.SunsetQueueItem
-	database.First(&item)
-	if item.Status != db.SunsetStatusPending {
-		t.Errorf("status = %q, want pending", item.Status)
-	}
-}
-
-func TestRescoreAndSave_SavesAtHalfThreshold(t *testing.T) {
-	database, _, svc := setupSunsetTest(t)
-	if err := svc.QueueSunset(db.SunsetQueueItem{
-		MediaName: "Firefly", MediaType: "show", IntegrationID: 1, ExternalID: "ext-half",
-		SizeBytes: 50 * 1024 * 1024 * 1024, Score: 1.0, DiskGroupID: 1, Trigger: db.TriggerEngine,
-		DeletionDate: time.Now().UTC().AddDate(0, 0, 30),
-	}, SunsetDeps{}); err != nil {
-		t.Fatalf("QueueSunset: %v", err)
-	}
-
-	saved, err := svc.RescoreAndSave(SunsetDeps{
-		Preview: stubPreviewLibrary{items: []integrations.MediaItem{{
-			Title: "Firefly", Type: integrations.MediaTypeShow,
-			IntegrationID: 1, ExternalID: "ext-half",
-			SizeBytes: 25 * 1024 * 1024 * 1024, // file_size score 0.5
-		}}},
-	}, db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc}, map[string]int{"file_size": 10})
-	if err != nil {
-		t.Fatalf("RescoreAndSave: %v", err)
-	}
-	if saved != 1 {
-		t.Fatalf("saved = %d, want 1 at exactly 50%%", saved)
-	}
-	var item db.SunsetQueueItem
-	database.First(&item)
-	if item.Status != db.SunsetStatusSaved {
-		t.Errorf("status = %q, want saved", item.Status)
 	}
 }

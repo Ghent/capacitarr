@@ -1,14 +1,12 @@
 package services
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"capacitarr/internal/db"
 )
@@ -59,9 +57,7 @@ func NewAuditLogService(database *gorm.DB) *AuditLogService {
 	return &AuditLogService{db: database}
 }
 
-// Create appends a new audit log entry. Entries are immutable after creation
-// except for CreateIntent/MarkDeleted (pending_delete → deleted),
-// FailIntent (pending_delete → cancelled), and dry-run upserts.
+// Create appends a new audit log entry. Entries are never changed afterwards.
 func (s *AuditLogService) Create(entry db.AuditLogEntry) error {
 	entry.CreatedAt = time.Now().UTC()
 	if err := s.db.Create(&entry).Error; err != nil {
@@ -70,10 +66,10 @@ func (s *AuditLogService) Create(entry db.AuditLogEntry) error {
 	return nil
 }
 
-// CreateIntent writes a pending_delete audit row before a live *arr delete.
+// LogSent records that an item is sent for deletion, before the live *arr delete.
 // Retries on transient write errors. Callers must not delete media if this
 // returns an error (fail closed).
-func (s *AuditLogService) CreateIntent(entry db.AuditLogEntry) (uint, error) {
+func (s *AuditLogService) LogSent(entry db.AuditLogEntry) (uint, error) {
 	entry.Action = db.ActionPendingDelete
 	var err error
 	for attempt := 1; attempt <= auditIntentWriteAttempts; attempt++ {
@@ -89,144 +85,31 @@ func (s *AuditLogService) CreateIntent(entry db.AuditLogEntry) (uint, error) {
 	return 0, fmt.Errorf("failed to create pending delete audit after %d attempts: %w", auditIntentWriteAttempts, err)
 }
 
-// MarkDeleted completes a pending_delete intent row after a successful live delete.
-func (s *AuditLogService) MarkDeleted(id uint) error {
-	result := s.db.Model(&db.AuditLogEntry{}).
-		Where("id = ? AND action = ?", id, db.ActionPendingDelete).
-		Update("action", db.ActionDeleted)
-	if result.Error != nil {
-		return fmt.Errorf("failed to mark audit entry deleted: %w", result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return fmt.Errorf("pending delete audit entry %d not found", id)
-	}
-	return nil
+// LogDeleted records that a deletion logged by LogSent succeeded.
+func (s *AuditLogService) LogDeleted(sentID uint) error {
+	return s.logResult(sentID, db.ActionDeleted)
 }
 
-// FailIntent moves a pending_delete intent to cancelled after a live *arr
-// delete fails. The file is still on disk; leaving pending_delete would
-// claim otherwise.
-func (s *AuditLogService) FailIntent(id uint) error {
-	result := s.db.Model(&db.AuditLogEntry{}).
-		Where("id = ? AND action = ?", id, db.ActionPendingDelete).
-		Update("action", db.ActionCancelled)
-	if result.Error != nil {
-		return fmt.Errorf("failed to fail pending delete audit: %w", result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return fmt.Errorf("pending delete audit entry %d not found", id)
-	}
-	return nil
+// LogFailed records that a deletion logged by LogSent failed.
+func (s *AuditLogService) LogFailed(sentID uint) error {
+	return s.logResult(sentID, db.ActionFailed)
 }
 
-// auditKey is the hold identity of a dry-run audit entry.
-func auditKey(e db.AuditLogEntry) string {
-	var integrationID uint
-	if e.IntegrationID != nil {
-		integrationID = *e.IntegrationID
-	}
-	return db.HoldKey(e.DiskGroupID, integrationID, e.ExternalID)
-}
-
-// UpsertDryRun creates or updates a dry-run audit log entry.
-// If an entry with the same hold identity and action=dry_delete already
-// exists, it is updated. Otherwise, a new entry is created. The entry's Action
-// field is forced to ActionDryDelete regardless of what the caller passes.
-func (s *AuditLogService) UpsertDryRun(entry db.AuditLogEntry) error {
-	entry.CreatedAt = time.Now().UTC()
-	entry.Action = db.ActionDryDelete
-
-	// Try to find an existing dry-run entry for the same media
-	var existing db.AuditLogEntry
-	err := s.db.Where(
-		"disk_group_id IS ? AND integration_id IS ? AND external_id = ? AND action = ?",
-		entry.DiskGroupID, entry.IntegrationID, entry.ExternalID, db.ActionDryDelete,
-	).First(&existing).Error
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return fmt.Errorf("failed to look up dry-run audit entry: %w", err)
-	}
-
-	if err == nil {
-		// Update existing entry
-		return s.db.Model(&existing).Updates(map[string]any{
-			"media_name":     entry.MediaName,
-			"media_type":     entry.MediaType,
-			"score_details":  entry.ScoreDetails,
-			"size_bytes":     entry.SizeBytes,
-			"score":          entry.Score,
-			"trigger":        entry.Trigger,
-			"dry_run_reason": entry.DryRunReason,
-			"created_at":     entry.CreatedAt,
-		}).Error
-	}
-
-	// Create new entry
-	return s.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&entry).Error
-}
-
-// BulkUpsertDryRun creates or updates multiple dry-run audit log entries in a
-// single transaction. Each entry is matched on (hold identity, action='dry_delete').
-// Existing entries are updated; new entries are batch-created.
-func (s *AuditLogService) BulkUpsertDryRun(entries []db.AuditLogEntry) error {
-	if len(entries) == 0 {
-		return nil
-	}
-
-	now := time.Now().UTC()
-
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		// Step 1: Load all existing dry-run entries for the given media in one query.
-		orConditions := tx.Where("1 = 0")
-		for _, e := range entries {
-			orConditions = orConditions.Or("disk_group_id IS ? AND integration_id IS ? AND external_id = ?", e.DiskGroupID, e.IntegrationID, e.ExternalID)
+// logResult appends a copy of the sent entry with the result. It reads the entry
+// again, because the disk group or integration may have been removed meanwhile.
+func (s *AuditLogService) logResult(sentID uint, action string) error {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var entry db.AuditLogEntry
+		if err := tx.First(&entry, sentID).Error; err != nil {
+			return err
 		}
-
-		var existing []db.AuditLogEntry
-		if err := tx.Where("action = ?", db.ActionDryDelete).Where(orConditions).Find(&existing).Error; err != nil {
-			return fmt.Errorf("failed to load existing dry-run entries: %w", err)
-		}
-
-		// Build lookup map: hold identity → existing entry ID
-		existingMap := make(map[string]uint, len(existing))
-		for _, e := range existing {
-			existingMap[auditKey(e)] = e.ID
-		}
-
-		// Step 2: Partition into creates and updates
-		var toCreate []db.AuditLogEntry
-		for _, entry := range entries {
-			entry.Action = db.ActionDryDelete
-			entry.CreatedAt = now
-			key := auditKey(entry)
-
-			if id, exists := existingMap[key]; exists {
-				// Update existing entry
-				if err := tx.Model(&db.AuditLogEntry{}).Where("id = ?", id).Updates(map[string]any{
-					"media_name":     entry.MediaName,
-					"media_type":     entry.MediaType,
-					"score_details":  entry.ScoreDetails,
-					"size_bytes":     entry.SizeBytes,
-					"score":          entry.Score,
-					"trigger":        entry.Trigger,
-					"dry_run_reason": entry.DryRunReason,
-					"created_at":     now,
-				}).Error; err != nil {
-					return fmt.Errorf("failed to update dry-run entry %q: %w", entry.MediaName, err)
-				}
-			} else {
-				toCreate = append(toCreate, entry)
-			}
-		}
-
-		// Step 3: Batch insert new entries
-		if len(toCreate) > 0 {
-			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(toCreate, 100).Error; err != nil {
-				return fmt.Errorf("failed to batch create dry-run entries: %w", err)
-			}
-		}
-
-		return nil
+		entry.ID, entry.Action, entry.CreatedAt = 0, action, time.Now().UTC()
+		return tx.Create(&entry).Error
 	})
+	if err != nil {
+		return fmt.Errorf("log the result %q of deletion %d: %w", action, sentID, err)
+	}
+	return nil
 }
 
 // ListRecent returns the most recent N audit log entries, ordered newest first.
@@ -262,12 +145,12 @@ func (s *AuditLogService) ListGrouped(limit int) ([]GroupedAuditResult, error) {
 
 			if grp, ok := groups[showTitle]; ok {
 				grp.Children = append(grp.Children, log)
-				grp.TotalSize += log.SizeBytes
+				grp.TotalSize += freedBytes(log)
 			} else {
 				groups[showTitle] = &AuditGroup{
 					ShowTitle: showTitle,
 					Children:  []db.AuditLogEntry{log},
-					TotalSize: log.SizeBytes,
+					TotalSize: freedBytes(log),
 					Action:    log.Action,
 					CreatedAt: log.CreatedAt.Format(time.RFC3339),
 				}
@@ -289,6 +172,14 @@ func (s *AuditLogService) ListGrouped(limit int) ([]GroupedAuditResult, error) {
 	}
 
 	return result, nil
+}
+
+// freedBytes is what an entry freed. A deletion has several entries of the same size.
+func freedBytes(entry db.AuditLogEntry) int64 {
+	if entry.Action != db.ActionDeleted {
+		return 0
+	}
+	return entry.SizeBytes
 }
 
 // ListPaginated returns a paginated, searchable, sortable list of audit log entries.
@@ -317,7 +208,7 @@ func (s *AuditLogService) ListPaginated(params AuditListParams) (*AuditListResul
 	if params.SortDir == "asc" || params.SortDir == "desc" {
 		sortDir = params.SortDir
 	}
-	orderClause := sortBy + " " + sortDir
+	orderClause := sortBy + " " + sortDir + ", id " + sortDir
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {

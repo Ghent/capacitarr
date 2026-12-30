@@ -2,11 +2,9 @@
 package jobs
 
 import (
-	"errors"
 	"log/slog"
 	"time"
 
-	"capacitarr/internal/engine"
 	"capacitarr/internal/services"
 
 	"github.com/robfig/cron/v3"
@@ -50,8 +48,9 @@ func rollup(reg *services.Registry, from, to string, period time.Duration) {
 	}
 }
 
-// processSunset is the daily sunset job: it releases expired holds for deletion,
-// rescores the pending ones, cleans up saved ones and refreshes posters.
+// processSunset is the daily sunset job: it cleans up saved items, refreshes posters
+// and removes old media server mappings. It deletes no media: engine runs check the
+// sunset items and delete the expired ones.
 func processSunset(reg *services.Registry) {
 	// Build integration registry for label/poster operations
 	registry, registryErr := reg.Integration.BuildIntegrationRegistry()
@@ -59,66 +58,21 @@ func processSunset(reg *services.Registry) {
 		slog.Error("Failed to build integration registry for sunset cron", "component", "jobs", "error", registryErr)
 	}
 
-	// Load preferences and weights early — needed by rescore + poster overlay steps
+	// Load preferences and weights early — needed by the poster overlay step
 	prefs, prefsErr := reg.Settings.GetPreferences()
 	if prefsErr != nil {
 		slog.Error("Failed to load preferences for sunset cron", "component", "jobs", "error", prefsErr)
 	}
-	weights, weightsErr := reg.Settings.GetWeightMap()
-	if weightsErr != nil {
-		slog.Error("Failed to load scoring weights for sunset cron", "component", "jobs", "error", weightsErr)
-	}
-	rules, rulesErr := reg.Rules.GetEnabledRules()
-	if rulesErr != nil {
-		slog.Error("Failed to load scoring rules for sunset cron", "component", "jobs", "error", rulesErr)
-	}
-	configs, listErr := reg.Integration.ListEnabled()
-	if listErr != nil {
-		slog.Error("Failed to list integrations for sunset cron", "component", "jobs", "error", listErr)
-	}
-	configTypes := make([]string, 0, len(configs))
-	for _, cfg := range configs {
-		configTypes = append(configTypes, cfg.Type)
-	}
-	var unhealthy []string
-	if reg.Health != nil {
-		unhealthy = reg.Health.UnhealthyTypes()
-	}
-
 	sunsetDeps := services.SunsetDeps{
 		Registry:      registry,
 		Deletion:      reg.Deletion,
 		Engine:        reg.Engine,
 		Settings:      reg.Settings,
-		Preview:       reg.Preview,
 		PosterOverlay: reg.PosterOverlay,
 		Mapping:       reg.Mapping,
-		Rules:         rules,
-		EvalCtx:       engine.NewEvaluationContext(configTypes, unhealthy),
 	}
 
-	// 1. Process expired sunset items → DeletionService
-	processed, sunsetErr := reg.Sunset.ProcessExpired(sunsetDeps)
-	if sunsetErr != nil {
-		slog.Error("Failed to process expired sunset items", "component", "jobs", "error", sunsetErr)
-	} else if processed > 0 {
-		slog.Info("Processed expired sunset items", "component", "jobs", "count", processed)
-	}
-
-	// 2. Rescore pending items and save those with dropped scores (if enabled)
-	// Scores are only comparable to those at admit with the same inputs. If one
-	// is missing, holds could be saved by mistake, so wait for the next run.
-	scoringErr := errors.Join(prefsErr, weightsErr, rulesErr, listErr)
-	if scoringErr == nil && prefs.SunsetRescoreEnabled {
-		rescored, rescoreErr := reg.Sunset.RescoreAndSave(sunsetDeps, prefs, weights)
-		if rescoreErr != nil {
-			slog.Error("Failed to rescore sunset items", "component", "jobs", "error", rescoreErr)
-		} else if rescored > 0 {
-			slog.Info("Sunset items saved by popular demand", "component", "jobs", "count", rescored)
-		}
-	}
-
-	// 3. Cleanup saved items whose marker duration has expired
+	// 1. Cleanup saved items whose marker duration has expired
 	cleaned, cleanErr := reg.Sunset.CleanupSaved(sunsetDeps)
 	if cleanErr != nil {
 		slog.Error("Failed to cleanup saved sunset items", "component", "jobs", "error", cleanErr)
@@ -126,7 +80,7 @@ func processSunset(reg *services.Registry) {
 		slog.Info("Cleaned up expired saved sunset markers", "component", "jobs", "count", cleaned)
 	}
 
-	// 4. Update poster overlays (if enabled and service is available)
+	// 2. Update poster overlays (if enabled and service is available)
 	if reg.PosterOverlay != nil {
 		if prefsErr == nil && prefs.PosterOverlayStyle != "off" {
 			if _, overlayErr := reg.PosterOverlay.UpdateAll(reg.Sunset, prefs.PosterOverlayStyle, services.PosterDeps{
@@ -138,7 +92,7 @@ func processSunset(reg *services.Registry) {
 		}
 	}
 
-	// 5. Garbage collect stale media server ID mappings (Layer 3)
+	// 3. Garbage collect stale media server ID mappings (Layer 3)
 	if reg.Mapping != nil {
 		if cleaned, gcErr := reg.Mapping.GarbageCollect(7 * 24 * time.Hour); gcErr != nil {
 			slog.Error("Failed to garbage collect media server mappings",
@@ -256,7 +210,7 @@ func Start(reg *services.Registry) *cron.Cron {
 		slog.Error("Failed to add database backup cron", "component", "jobs", "operation", "add_cron", "error", err)
 	}
 
-	// Job 9: Daily sunset processing — expire countdowns, rescore, cleanup saved, update poster overlays.
+	// Job 9: Daily sunset upkeep — clean up saved items, update poster overlays.
 	_, err = c.AddFunc("@daily", wrapJob("sunset", func() { processSunset(reg) }))
 	if err != nil {
 		slog.Error("Failed to add sunset expiry cron", "component", "jobs", "operation", "add_cron", "error", err)

@@ -1,10 +1,12 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 
 	"capacitarr/internal/db"
 	"capacitarr/internal/integrations"
+	"capacitarr/internal/services/deletion"
 )
 
 // clientResolverAdapter implements ClientResolver by wrapping IntegrationService
@@ -23,8 +25,11 @@ func NewClientResolver(integrations *IntegrationService) ClientResolver {
 // GetDeleter looks up an integration by ID and creates a MediaDeleter client.
 func (r *clientResolverAdapter) GetDeleter(integrationID uint) (integrations.MediaDeleter, error) {
 	config, err := r.integrations.GetByID(integrationID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, fmt.Errorf("integration %d: %w", integrationID, deletion.ErrIntegrationNotFound)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("integration %d not found: %w", integrationID, err)
+		return nil, fmt.Errorf("load integration %d: %w", integrationID, err)
 	}
 
 	rawClient := integrations.CreateClient(config.Type, config.URL, config.APIKey)

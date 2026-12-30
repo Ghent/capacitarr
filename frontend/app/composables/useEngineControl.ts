@@ -18,6 +18,7 @@ import {
   EVENT_ENGINE_ERROR,
   EVENT_DELETION_PROGRESS,
   EVENT_DELETION_BATCH_COMPLETE,
+  EVENT_DELETIONS_IDLE,
 } from '~/constants';
 
 // Module-level flag: SSE handlers are registered once globally.
@@ -140,6 +141,7 @@ export function useEngineControl() {
         diskGroupModes?: Record<string, string>;
         freedBytes?: number;
         completedAtEpoch?: number;
+        deletionsPending?: boolean;
       };
       const wasRunning = prevIsRunning.value;
 
@@ -154,7 +156,8 @@ export function useEngineControl() {
             : workerStats.value.lastRunFreedBytes;
         workerStats.value = {
           ...workerStats.value,
-          isRunning: false,
+          // The run lasts until its deletions are done, see EVENT_DELETIONS_IDLE.
+          isRunning: event.deletionsPending === true,
           lastRunEvaluated: event.evaluated ?? workerStats.value.lastRunEvaluated,
           lastRunCandidates: event.candidates ?? workerStats.value.lastRunCandidates,
           lastRunFreedBytes: newFreedBytes,
@@ -211,6 +214,11 @@ export function useEngineControl() {
       }
     });
 
+    on(EVENT_DELETIONS_IDLE, () => {
+      // Only the backend knows whether another run is evaluating by now.
+      void fetchStats();
+    });
+
     on(EVENT_DELETION_BATCH_COMPLETE, () => {
       // Clear the progress indicator — batch is done
       deletionProgress.value = null;
@@ -245,7 +253,12 @@ export function useEngineControl() {
   async function triggerRunNow() {
     runNowLoading.value = true;
     try {
-      await api.POST('/engine/run');
+      const result = await api.POST('/engine/run');
+      if (result?.status === 'already_running') {
+        toast.info(t('engine.alreadyRunningToast'));
+        runNowLoading.value = false;
+        return;
+      }
       toast.info(t('engine.runTriggeredToast'));
       // No delay or fetchStats needed — SSE engine_start/engine_complete events
       // will update the UI reactively.

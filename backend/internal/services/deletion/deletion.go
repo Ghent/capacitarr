@@ -3,6 +3,7 @@ package deletion
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,7 +26,6 @@ type deleteJob struct {
 	RunStatsID         uint   // Engine run stats row to increment Deleted counter
 	DiskGroupID        *uint  // Disk group that triggered this deletion (nil for user-initiated deletes)
 	ForceDryRun        bool   // When true, skip actual deletion even if DeletionsEnabled=true
-	UpsertAudit        bool   // When true, use AuditLog.UpsertDryRun() (idempotent poller dry-runs); when false, use AuditLog.Create() (append-only)
 	ApprovalEntryID    uint   // Non-zero if this job originated from an approval queue item
 	SunsetQueueItemID  uint   // Non-zero if this job originated from a sunset queue item; cleaned up after successful deletion
 	CollectionGroup    string // Non-empty if this job is part of a collection deletion (e.g., "Sonic the Hedgehog Collection")
@@ -79,6 +79,8 @@ type DeletionService struct {
 	sunsetHolds      SunsetHoldCreator
 	rateLimiter      *rate.Limiter
 	testGraceDelay   *time.Duration // tests only; overrides preference-based grace
+	checkInterval    time.Duration  // tests only; see integrations.DeleteOptions
+	stallTimeout     time.Duration  // tests only; see integrations.DeleteOptions
 	done             chan struct{}
 
 	// Observable state
@@ -105,7 +107,9 @@ type DeletionService struct {
 	queuedMu    sync.Mutex
 	queuedItems []deleteJob          // full jobs (worker reads from here after grace period)
 	inFlight    map[string]deleteJob // dequeued jobs not yet finished by processJob; guarded by queuedMu
-	startedHold uint                 // sunset hold whose media is being deleted right now, or 0; guarded by queuedMu
+	started     string               // key of the job whose media is being deleted right now, or empty; guarded by queuedMu
+	startedHold uint                 // its sunset hold, or 0; guarded by queuedMu
+	stuck       map[uint]stuckJob    // jobs that no app has confirmed, by db.StuckDeletion ID; guarded by queuedMu
 
 	// Grace period state
 	graceTimerMu  sync.Mutex
@@ -118,14 +122,12 @@ type DeletionService struct {
 	stopCtx       context.Context    // cancelled when Stop() is called; passed to rate limiter
 	stopCancel    context.CancelFunc // cancels stopCtx
 
-	// Count of successful live deletes whose pending_delete row could not be
-	// flipped to deleted. The intent row remains, which is the fail-open
-	// post-delete path (file is gone; history still exists).
+	// Count of successful live deletes whose result could not be written
+	// to the audit log. The entry from before the delete remains.
 	auditPostDeleteFailures atomic.Uint64
 
-	// Count of failed live deletes whose pending_delete row could not be
-	// flipped to cancelled. The intent row remains even though the file
-	// is still on disk — the worse of the two audit-intent holes.
+	// Count of failed live deletes whose result could not be written to
+	// the audit log. The entry from before the delete remains.
 	auditFailIntentFailures atomic.Uint64
 
 	// Count of enqueue attempts rejected because the in-memory queue is full.
@@ -179,8 +181,20 @@ type DiskGroupModeReader interface {
 // Used by the intake layer to resolve the disk group a manual delete belongs to.
 type DiskGroupResolver interface {
 	DiskGroupModeReader
+	StuckDeletionStore
 	ResolveForItem(integrationID uint, externalID string) (*db.DiskGroup, error)
 }
+
+// StuckDeletionStore keeps the deletions that no app has confirmed. A disk group with
+// one is paused.
+type StuckDeletionStore interface {
+	PauseForStuckDeletion(stuck db.StuckDeletion) (id uint)
+	ListStuckDeletions() []db.StuckDeletion
+	EndStuckDeletion(stuck db.StuckDeletion)
+}
+
+// ErrIntegrationNotFound means that the integration of an item was removed.
+var ErrIntegrationNotFound = errors.New("integration not found")
 
 // ClientResolver creates a MediaDeleter and retrieves config from an integration ID.
 // Decouples DeletionService from integration factory internals.
@@ -213,11 +227,9 @@ type SunsetHoldCreator interface {
 // *AuditLogService implements it; tests inject a stub to simulate write failures.
 type deletionAuditor interface {
 	Create(entry db.AuditLogEntry) error
-	CreateIntent(entry db.AuditLogEntry) (uint, error)
-	MarkDeleted(id uint) error
-	FailIntent(id uint) error
-	UpsertDryRun(entry db.AuditLogEntry) error
-	BulkUpsertDryRun(entries []db.AuditLogEntry) error
+	LogSent(entry db.AuditLogEntry) (uint, error)
+	LogDeleted(id uint) error
+	LogFailed(id uint) error
 }
 
 // ---------------------------------------------------------------------------
@@ -259,6 +271,7 @@ func NewDeletionService(bus *events.EventBus, auditLog deletionAuditor) *Deletio
 		stopCtx:     ctx,
 		stopCancel:  cancel,
 		inFlight:    make(map[string]deleteJob),
+		stuck:       make(map[uint]stuckJob),
 	}
 }
 
@@ -270,6 +283,12 @@ func (s *DeletionService) SetTestPace(limiter *rate.Limiter, grace time.Duration
 		s.rateLimiter = limiter
 	}
 	s.testGraceDelay = &grace
+}
+
+// SetTestDeleteWait replaces how often, and how long without progress, the service
+// waits for an app that does not answer.
+func (s *DeletionService) SetTestDeleteWait(checkInterval, stallTimeout time.Duration) {
+	s.checkInterval, s.stallTimeout = checkInterval, stallTimeout
 }
 
 // Wired returns true when all lazily-injected dependencies are non-nil.
@@ -306,8 +325,8 @@ func (s *DeletionService) Start() {
 	go s.worker()
 }
 
-// Stop signals the worker to finish and waits for completion. Queued jobs still
-// in their grace period are released, not deleted.
+// Stop signals the worker to finish and waits for completion. Queued jobs are
+// released, not deleted, and a running deletion is not waited for.
 // The context cancellation ensures the rate limiter returns immediately
 // instead of blocking for up to 3s per remaining queued item.
 func (s *DeletionService) Stop() {
