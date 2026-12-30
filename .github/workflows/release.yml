@@ -41,14 +41,7 @@ jobs:
       # last pre-release instead of the last stable version.
       - name: Extract release notes from CHANGELOG.md
         run: |
-          awk -v heading="## [${GITHUB_REF_NAME#v}]" '
-            index($0, "## [") == 1 { found = index($0, heading) == 1 }
-            found
-          ' CHANGELOG.md > release_notes.md
-          if ! [ -s release_notes.md ]; then
-            echo "CHANGELOG.md has no section for ${GITHUB_REF_NAME}" >&2
-            exit 1
-          fi
+          scripts/release-notes.sh "$GITHUB_REF_NAME" > release_notes.md
           cat release_notes.md
       - uses: actions/upload-artifact@v4
         with:
@@ -100,7 +93,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: release-notes
-      - name: Compare the published notes with CHANGELOG.md
+      - name: Compare the published notes with the extracted ones
         run: |
           gh release view "$GITHUB_REF_NAME" --json body --jq .body | tr -d '\r' > published.md
           diff -B release_notes.md published.md

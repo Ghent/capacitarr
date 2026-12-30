@@ -60,7 +60,7 @@ release:
   # SemVer pre-release tags (alpha/beta/rc) become GitHub pre-releases so
   # they are not marked Latest. Stable tags remain full releases.
   prerelease: auto
-  # CI passes the CHANGELOG.md section of the tag via --release-notes.
+  # CI passes the output of scripts/release-notes.sh via --release-notes.
   # Do NOT add "changelog: disable: true": it drops the --release-notes
   # content and publishes an empty page.
   # Do NOT set header/footer here — they override the --release-notes content.

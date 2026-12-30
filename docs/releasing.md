@@ -8,7 +8,7 @@ Capacitarr uses a tag-triggered release pipeline powered by [git-cliff](https://
 
 Releases are created when you push a `v*` tag to the repository. The CI pipeline then:
 
-1. **Extracts release notes** — copies the section for the tagged version from `CHANGELOG.md`, and stops if there is none
+1. **Extracts release notes** — takes the upgrade notes and highlights for the tagged version from `CHANGELOG.md`, and stops if there is no section for it
 2. **Builds cross-compiled binaries** — GoReleaser compiles `linux/amd64` and `linux/arm64` binaries with the frontend SPA embedded
 3. **Creates a GitHub release** — with binary archives and checksums attached as downloadable assets
 4. **Pushes Docker images** — multi-arch images (`linux/amd64` + `linux/arm64`) to GHCR and Docker Hub
@@ -38,7 +38,10 @@ The standard CI pipeline runs on every push and pull request:
 
 A stable section replaces the sections of its release candidates in `CHANGELOG.md`. Their GitHub release pages keep their own notes.
 
-The section in `CHANGELOG.md` is what gets published, so the file and the GitHub release always match.
+The GitHub release page is made from the section in `CHANGELOG.md` by `scripts/release-notes.sh`:
+
+- **With a Highlights heading:** everything above `## What's Changed`, and a link to the full changelog. The commit list stays in `CHANGELOG.md`.
+- **Without one, as in a release candidate:** the whole section, and the link.
 
 ### Step-by-Step
 
@@ -54,6 +57,8 @@ You need [git-cliff](https://git-cliff.org/) 2.12.0 and npm.
 
    This runs `scripts/release.sh`. It works out the version, adds the new section to `CHANGELOG.md`, and updates the `package.json` files. It does not commit or tag.
 3. **Review the section.** If users have to do something when they upgrade, add a `## ⚠️ Upgrade Notes for vX.Y.Z` section at the top of it, and a `## What's Changed in vX.Y.Z` heading before the generated lists. Give each topic its own `###` heading with an emoji that says who it is for, such as "🩺 If you use a custom healthcheck", followed by short paragraphs. Do not use one long list, or `####` headings, which GitHub shows at the size of normal text. Every breaking change needs one.
+
+   Then add a `## ✨ Highlights in vX.Y.Z` section above `## What's Changed`: a few plain-language points about what users will notice. Remove entries for changes users cannot notice from the list. Check the result with `scripts/release-notes.sh vX.Y.Z`.
 4. **Run a DAST scan** and record it, as described in [`security/zap-scan.md`](security/zap-scan.md). Keep only the last report for each release.
 5. **Run `make ci`**, commit as `chore(release): vX.Y.Z`, and merge the pull request.
 6. **Tag the merged commit on `main`.** This publishes the release:
@@ -81,6 +86,8 @@ Version numbers follow the `MAJOR.MINOR.PATCH` format. The version bump is deter
 | Any type with `BREAKING CHANGE:` footer or `!` | **MAJOR** (0.1.0 → 1.0.0) | `feat!: redesign API endpoints` |
 
 ### Skipped Types
+
+Use one of these types, not `fix`, for a change that users cannot notice, such as an internal cleanup or an update to the documentation site.
 
 The following commit types are excluded from the changelog but still count toward version determination:
 
@@ -143,9 +150,9 @@ These jobs are defined in `.github/workflows/release.yml`.
 
 | Job | Tool / Action | Purpose |
 |-----|---------------|---------|
-| `changelog` | `awk` | Extract the section for the tagged version from `CHANGELOG.md` |
+| `changelog` | `scripts/release-notes.sh` | Make the release page text from `CHANGELOG.md` |
 | `goreleaser` | `goreleaser/goreleaser-action@v6` (GoReleaser v2.14.1) | Cross-compile binaries, create GitHub Release with assets |
-| `verify-release-notes` | `gh`, `diff` | Fail if the published notes differ from `CHANGELOG.md` |
+| `verify-release-notes` | `gh`, `diff` | Fail if the published notes differ from the extracted ones |
 | `docker-build` | `docker/setup-buildx-action` + GHCR login | Build and push multi-arch Docker images to GHCR |
 | `docker-mirror-dockerhub` | `crane copy` | Mirror from GHCR to Docker Hub (`continue-on-error`) |
 | `discord-notify` | `scripts/discord-release-notify.sh` | Send release notification to Discord (`continue-on-error`) |

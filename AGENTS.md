@@ -37,14 +37,16 @@ media, so correctness and data safety matter more than speed.
 
 ## Git
 
-- Work on a branch, not `main`. Use Conventional Commits.
+- Work on a branch, not `main`. Use Conventional Commits. `feat` and `fix` appear
+  in the changelog, so use `refactor` or `chore` for changes users cannot notice.
 - Name branches with the prefixes in `CONTRIBUTING.md`: `feature/`, `fix/`,
   `refactor/`, `docs/`, `test/`, or `chore/`. Do not use `cursor/` as a
   branch category.
 - Prepare releases with `npm run release`, following `docs/releasing.md`. Do not
   generate the changelog or set version numbers another way.
 - For issue fixes, end the commit message with `Closes #N`, a blank line, then
-  the trailers: `Reported-by: @user` and any `Co-Authored-By`. Without the blank
+  the trailers: `Reported-by: @user` (not for issues opened by @Ghent) and any
+  `Co-Authored-By`. Without the blank
   line, Git does not recognize the trailers.
 
 ## Issues and plans
