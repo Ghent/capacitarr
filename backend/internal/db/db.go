@@ -2,6 +2,7 @@
 package db
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -141,20 +142,25 @@ func seedDefaultPreferences(database *gorm.DB) (PreferenceSet, error) {
 func SeedFactorWeights(database *gorm.DB, defaults []FactorDefault) {
 	for _, fd := range defaults {
 		var existing ScoringFactorWeight
-		result := database.Where("factor_key = ?", fd.Key).First(&existing)
-		if result.Error != nil {
-			// Row doesn't exist — seed it
-			row := ScoringFactorWeight{
-				FactorKey: fd.Key,
-				Weight:    fd.DefaultWeight,
-			}
-			if err := database.Create(&row).Error; err != nil {
-				slog.Error("Failed to seed scoring factor weight",
-					"component", "db", "factor", fd.Key, "error", err)
-			} else {
-				slog.Debug("Seeded scoring factor weight",
-					"component", "db", "factor", fd.Key, "weight", fd.DefaultWeight)
-			}
+		err := database.Where("factor_key = ?", fd.Key).First(&existing).Error
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			slog.Error("Failed to look up scoring factor weight",
+				"component", "db", "factor", fd.Key, "error", err)
+			continue
+		}
+		row := ScoringFactorWeight{
+			FactorKey: fd.Key,
+			Weight:    fd.DefaultWeight,
+		}
+		if err := database.Create(&row).Error; err != nil {
+			slog.Error("Failed to seed scoring factor weight",
+				"component", "db", "factor", fd.Key, "error", err)
+		} else {
+			slog.Debug("Seeded scoring factor weight",
+				"component", "db", "factor", fd.Key, "weight", fd.DefaultWeight)
 		}
 	}
 }

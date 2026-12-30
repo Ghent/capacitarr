@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -60,8 +61,11 @@ func analyticsStaleContentHandler(reg *services.Registry) echo.HandlerFunc {
 func analyticsForecastHandler(reg *services.Registry) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		group, err := reg.DiskGroup.GetForecastTarget(parseDiskGroupID(c))
-		if err != nil {
+		if errors.Is(err, services.ErrNotFound) {
 			return apiError(c, http.StatusNotFound, "Disk group not found")
+		}
+		if err != nil {
+			return apiError(c, http.StatusInternalServerError, "Failed to load disk group")
 		}
 		if group == nil {
 			// No disk groups configured — return empty forecast

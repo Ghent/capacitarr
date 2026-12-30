@@ -135,7 +135,10 @@ func RegisterIntegrationRoutes(g *echo.Group, reg *services.Registry) {
 		}
 
 		if deleteErr := reg.Integration.Delete(uint(id)); deleteErr != nil {
-			return apiError(c, http.StatusNotFound, "Integration not found")
+			if errors.Is(deleteErr, services.ErrNotFound) {
+				return apiError(c, http.StatusNotFound, "Integration not found")
+			}
+			return apiError(c, http.StatusInternalServerError, "Failed to delete integration")
 		}
 
 		return c.JSON(http.StatusOK, map[string]string{"status": "deleted"})

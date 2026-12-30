@@ -125,40 +125,56 @@ type AdvancedPreferencePatch struct {
 func (s *SettingsService) UpdatePreferences(payload db.PreferenceSet) (db.PreferenceSet, error) {
 	payload.ID = 1
 
-	// Snapshot current for change detection
 	var oldPrefs db.PreferenceSet
-	s.db.FirstOrCreate(&oldPrefs, db.PreferenceSet{ID: 1})
-
-	if err := s.db.Save(&payload).Error; err != nil {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.FirstOrCreate(&oldPrefs, db.PreferenceSet{ID: 1}).Error; err != nil {
+			return err
+		}
+		return tx.Save(&payload).Error
+	})
+	if err != nil {
 		return payload, fmt.Errorf("failed to save preferences: %w", err)
 	}
 
 	// Apply dynamic log level
 	logger.SetLevel(payload.LogLevel)
 
-	// Detect DeletionsEnabled toggle (true → false) — same class of bug:
-	// auto-mode items in the grace period would still execute if we don't
-	// clear the queue when the user disables deletions.
-	if oldPrefs.DeletionsEnabled && !payload.DeletionsEnabled {
-		if s.deletionClearer != nil {
-			cleared := s.deletionClearer.ReleaseQueue()
-			if cleared > 0 {
-				slog.Info("Cleared deletion queue on deletions disabled",
-					"component", "services", "cleared", cleared)
-			}
-		}
-	}
-
+	s.releaseQueueIfDisabled(oldPrefs, payload)
 	s.bus.Publish(events.SettingsChangedEvent{})
 
 	return payload, nil
 }
 
+// patchPreferences applies column updates and returns the preferences from
+// before and after. It is one transaction, so an error means that nothing
+// changed and callers can rely on both when they look for changes.
+func (s *SettingsService) patchPreferences(updates map[string]any) (oldPrefs, newPrefs db.PreferenceSet, err error) {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.FirstOrCreate(&oldPrefs, db.PreferenceSet{ID: 1}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&db.PreferenceSet{}).Where("id = ?", 1).Updates(updates).Error; err != nil {
+			return err
+		}
+		return tx.First(&newPrefs, 1).Error
+	})
+	return oldPrefs, newPrefs, err
+}
+
+// releaseQueueIfDisabled empties the deletion queue when deletions were just
+// turned off. Otherwise items in the grace period would still be processed.
+func (s *SettingsService) releaseQueueIfDisabled(oldPrefs, newPrefs db.PreferenceSet) {
+	if !oldPrefs.DeletionsEnabled || newPrefs.DeletionsEnabled || s.deletionClearer == nil {
+		return
+	}
+	if cleared := s.deletionClearer.ReleaseQueue(); cleared > 0 {
+		slog.Info("Cleared deletion queue on deletions disabled",
+			"component", "services", "cleared", cleared)
+	}
+}
+
 // PatchEnginePreferences updates only the provided engine behavior fields.
 func (s *SettingsService) PatchEnginePreferences(patch EnginePreferencePatch) (db.PreferenceSet, error) {
-	var oldPrefs db.PreferenceSet
-	s.db.FirstOrCreate(&oldPrefs, db.PreferenceSet{ID: 1})
-
 	updates := make(map[string]any)
 	if patch.DefaultDiskGroupMode != nil {
 		updates["default_disk_group_mode"] = *patch.DefaultDiskGroupMode
@@ -174,39 +190,21 @@ func (s *SettingsService) PatchEnginePreferences(patch EnginePreferencePatch) (d
 	}
 
 	if len(updates) == 0 {
-		return oldPrefs, nil
+		return s.GetPreferences()
 	}
 
-	if err := s.db.Model(&db.PreferenceSet{}).Where("id = ?", 1).Updates(updates).Error; err != nil {
+	oldPrefs, newPrefs, err := s.patchPreferences(updates)
+	if err != nil {
 		return db.PreferenceSet{}, fmt.Errorf("failed to patch engine preferences: %w", err)
 	}
 
-	// Re-read for side-effect detection and response
-	var newPrefs db.PreferenceSet
-	s.db.First(&newPrefs, 1)
-
-	// Detect deletions disabled → clear queue
-	if patch.DeletionsEnabled != nil && oldPrefs.DeletionsEnabled && !*patch.DeletionsEnabled {
-		if s.deletionClearer != nil {
-			cleared := s.deletionClearer.ReleaseQueue()
-			if cleared > 0 {
-				slog.Info("Cleared deletion queue on deletions disabled",
-					"component", "services", "cleared", cleared)
-			}
-		}
-	}
-
+	s.releaseQueueIfDisabled(oldPrefs, newPrefs)
 	s.bus.Publish(events.SettingsChangedEvent{})
 	return newPrefs, nil
 }
 
 // PatchSunsetPreferences updates only the provided sunset behavior fields.
 func (s *SettingsService) PatchSunsetPreferences(patch SunsetPreferencePatch) (db.PreferenceSet, error) {
-	// Snapshot the current sunset label before applying updates so we can
-	// detect changes and trigger label migration.
-	var oldPrefs db.PreferenceSet
-	s.db.FirstOrCreate(&oldPrefs, db.PreferenceSet{ID: 1})
-
 	updates := make(map[string]any)
 	if patch.SunsetDays != nil {
 		updates["sunset_days"] = *patch.SunsetDays
@@ -231,15 +229,13 @@ func (s *SettingsService) PatchSunsetPreferences(patch SunsetPreferencePatch) (d
 	}
 
 	if len(updates) == 0 {
-		return oldPrefs, nil
+		return s.GetPreferences()
 	}
 
-	if err := s.db.Model(&db.PreferenceSet{}).Where("id = ?", 1).Updates(updates).Error; err != nil {
+	oldPrefs, pref, err := s.patchPreferences(updates)
+	if err != nil {
 		return db.PreferenceSet{}, fmt.Errorf("failed to patch sunset preferences: %w", err)
 	}
-
-	var pref db.PreferenceSet
-	s.db.First(&pref, 1)
 
 	// Migrate sunset labels on media server items if the label changed
 	if patch.SunsetLabel != nil && *patch.SunsetLabel != oldPrefs.SunsetLabel && s.labelMigrator != nil {
@@ -265,17 +261,13 @@ func (s *SettingsService) PatchContentPreferences(patch ContentPreferencePatch) 
 	}
 
 	if len(updates) == 0 {
-		var pref db.PreferenceSet
-		s.db.FirstOrCreate(&pref, db.PreferenceSet{ID: 1})
-		return pref, nil
+		return s.GetPreferences()
 	}
 
-	if err := s.db.Model(&db.PreferenceSet{}).Where("id = ?", 1).Updates(updates).Error; err != nil {
+	_, pref, err := s.patchPreferences(updates)
+	if err != nil {
 		return db.PreferenceSet{}, fmt.Errorf("failed to patch content preferences: %w", err)
 	}
-
-	var pref db.PreferenceSet
-	s.db.First(&pref, 1)
 
 	s.bus.Publish(events.SettingsChangedEvent{})
 	return pref, nil
@@ -307,17 +299,13 @@ func (s *SettingsService) PatchAdvancedPreferences(patch AdvancedPreferencePatch
 	}
 
 	if len(updates) == 0 {
-		var pref db.PreferenceSet
-		s.db.FirstOrCreate(&pref, db.PreferenceSet{ID: 1})
-		return pref, nil
+		return s.GetPreferences()
 	}
 
-	if err := s.db.Model(&db.PreferenceSet{}).Where("id = ?", 1).Updates(updates).Error; err != nil {
+	_, pref, err := s.patchPreferences(updates)
+	if err != nil {
 		return db.PreferenceSet{}, fmt.Errorf("failed to patch advanced preferences: %w", err)
 	}
-
-	var pref db.PreferenceSet
-	s.db.First(&pref, 1)
 
 	// Apply dynamic log level if it was changed
 	if patch.LogLevel != nil {

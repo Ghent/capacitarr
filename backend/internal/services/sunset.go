@@ -12,6 +12,7 @@ import (
 	"capacitarr/internal/integrations"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // SunsetService manages the sunset queue lifecycle. Handles countdown tracking,
@@ -60,7 +61,12 @@ func (s *SunsetService) QueueSunset(item db.SunsetQueueItem, deps SunsetDeps) er
 	}
 
 	if deps.Settings != nil {
-		if prefs, err := deps.Settings.GetPreferences(); err == nil {
+		prefs, err := deps.Settings.GetPreferences()
+		if err != nil {
+			// The hold stays: its label and poster can be applied later.
+			slog.Error("Failed to load preferences — sunset label and poster are not applied",
+				"component", "services", "mediaName", item.MediaName, "error", err)
+		} else {
 			s.applyCreateComms(item, prefs, deps)
 		}
 	}
@@ -133,10 +139,21 @@ func (s *SunsetService) BulkQueueSunset(items []db.SunsetQueueItem, deps SunsetD
 func (s *SunsetService) applyCreateComms(item db.SunsetQueueItem, prefs db.PreferenceSet, deps SunsetDeps) {
 	if deps.Registry != nil && prefs.SunsetLabel != "" {
 		if s.applyLabel(item, prefs.SunsetLabel, deps.Registry, deps.Mapping) {
-			s.db.Model(&item).Update("label_applied", true)
+			s.markLabelApplied(&item)
 		}
 	}
 	s.applyCreatePoster(item, prefs, deps)
+}
+
+// markLabelApplied records that the media servers show the sunset label. A
+// failure is only logged: the flag stays false, so RefreshLabels tries again.
+func (s *SunsetService) markLabelApplied(item *db.SunsetQueueItem) bool {
+	if err := s.db.Model(item).Update("label_applied", true).Error; err != nil {
+		slog.Error("Failed to record the applied sunset label",
+			"component", "services", "mediaName", item.MediaName, "error", err)
+		return false
+	}
+	return true
 }
 
 func (s *SunsetService) applyCreatePoster(item db.SunsetQueueItem, prefs db.PreferenceSet, deps SunsetDeps) {
@@ -163,7 +180,7 @@ func (s *SunsetService) Cancel(entryID uint, deps SunsetDeps) error {
 		return fmt.Errorf("cancel sunset item %d: %w", entryID, err)
 	}
 	if len(removed) == 0 {
-		return fmt.Errorf("find sunset item %d: %w", entryID, gorm.ErrRecordNotFound)
+		return ErrSunsetNotFound
 	}
 	s.publishCancelled(removed)
 	return nil
@@ -393,12 +410,18 @@ func (s *SunsetService) RescoreAndSave(deps SunsetDeps, prefs db.PreferenceSet, 
 			now := time.Now().UTC()
 			reason := fmt.Sprintf("Score dropped from %.1f to %.1f due to recent activity", item.Score, newScore)
 
-			s.db.Model(&item).Updates(map[string]any{
+			// Without this write the hold still leads to a deletion, so it must
+			// not be shown as saved. The next rescore tries again.
+			if err := s.db.Model(&item).Updates(map[string]any{
 				"status":       db.SunsetStatusSaved,
 				"saved_at":     now,
 				"saved_score":  newScore,
 				"saved_reason": reason,
-			})
+			}).Error; err != nil {
+				slog.Error("Failed to save sunset item",
+					"component", "services", "mediaName", item.MediaName, "error", err)
+				continue
+			}
 
 			if item.LabelApplied && deps.Registry != nil {
 				s.removeLabel(item, prefs.SunsetLabel, deps.Registry, deps.Mapping)
@@ -493,7 +516,7 @@ func (s *SunsetService) CleanupSaved(deps SunsetDeps) (int, error) {
 }
 
 // Escalate force-expires sunset items for a disk group during threshold breach.
-// Processes expired first, then oldest-in-queue, freeing only enough to reach
+// Processes expired first, then highest score, freeing only enough to reach
 // targetBytes. Returns bytes freed and the number of items handed to the executor.
 func (s *SunsetService) Escalate(diskGroupID uint, targetBytes int64, deps SunsetDeps) (int64, int, error) {
 	var freedBytes int64
@@ -509,39 +532,17 @@ func (s *SunsetService) Escalate(diskGroupID uint, targetBytes int64, deps Sunse
 		}
 	}
 
-	// Step 1: Delete already-expired items first (skip those already handed off).
-	// Ordered by score DESC so highest-priority items are escalated first.
-	var expired []db.SunsetQueueItem
-	s.db.Where("disk_group_id = ? AND deletion_date <= ? AND expired_at IS NULL", diskGroupID, time.Now().UTC()).
-		Order("score DESC").Find(&expired)
-
-	for _, item := range expired {
-		if freedBytes >= targetBytes {
-			break
-		}
-		if deps.SnoozedKeys[db.ItemKey(item.IntegrationID, item.ExternalID)] {
-			continue
-		}
-		if s.processExpiredItem(item, prefs, deps) {
-			freedBytes += item.SizeBytes
-			itemsExpired++
-		}
+	// Already-expired items go first, then the rest, each by score. One query
+	// loads both, so a failure cannot hide the expired items and release holds
+	// that are still counting down. Items already handed off are skipped.
+	var items []db.SunsetQueueItem
+	if err := s.db.Where("disk_group_id = ? AND expired_at IS NULL", diskGroupID).
+		Order(clause.OrderBy{Expression: gorm.Expr("deletion_date <= ? DESC, score DESC", time.Now().UTC())}).
+		Find(&items).Error; err != nil {
+		return 0, 0, fmt.Errorf("list sunset items to escalate: %w", err)
 	}
 
-	if freedBytes >= targetBytes {
-		s.publishEscalationEvent(diskGroupID, itemsExpired, freedBytes)
-		return freedBytes, itemsExpired, nil
-	}
-
-	// Step 2: Delete highest-score items that haven't expired yet.
-	// Previously ordered by created_at ASC ("most warning given"), but this
-	// caused low-score items to be deleted before high-score items when items
-	// were added across multiple engine cycles.
-	var oldest []db.SunsetQueueItem
-	s.db.Where("disk_group_id = ? AND deletion_date > ? AND expired_at IS NULL", diskGroupID, time.Now().UTC()).
-		Order("score DESC").Find(&oldest)
-
-	for _, item := range oldest {
+	for _, item := range items {
 		if freedBytes >= targetBytes {
 			break
 		}
@@ -579,22 +580,15 @@ func (s *SunsetService) RemoveCompleted(id uint) error {
 	return s.db.Delete(&db.SunsetQueueItem{}, id).Error
 }
 
-// IsSunsetted reports whether a title+type is already held. Prefer IsHeld.
-func (s *SunsetService) IsSunsetted(mediaName, mediaType string, diskGroupID uint) bool {
-	var count int64
-	s.db.Model(&db.SunsetQueueItem{}).
-		Where("media_name = ? AND media_type = ? AND disk_group_id = ?", mediaName, mediaType, diskGroupID).
-		Count(&count)
-	return count > 0
-}
-
 // IsHeld reports whether the identity is already in this group's sunset queue.
-func (s *SunsetService) IsHeld(diskGroupID, integrationID uint, externalID string) bool {
+func (s *SunsetService) IsHeld(diskGroupID, integrationID uint, externalID string) (bool, error) {
 	var count int64
-	s.db.Model(&db.SunsetQueueItem{}).
+	if err := s.db.Model(&db.SunsetQueueItem{}).
 		Where("disk_group_id = ? AND integration_id = ? AND external_id = ?", diskGroupID, integrationID, externalID).
-		Count(&count)
-	return count > 0
+		Count(&count).Error; err != nil {
+		return false, fmt.Errorf("check for an existing sunset hold: %w", err)
+	}
+	return count > 0, nil
 }
 
 // QueueUserHold inserts a user-initiated sunset hold. No-op if the identity
@@ -603,8 +597,9 @@ func (s *SunsetService) QueueUserHold(item db.SunsetQueueItem) (bool, error) {
 	if item.DiskGroupID == 0 {
 		return false, fmt.Errorf("sunset hold requires a disk group")
 	}
-	if s.IsHeld(item.DiskGroupID, item.IntegrationID, item.ExternalID) {
-		return false, nil
+	held, err := s.IsHeld(item.DiskGroupID, item.IntegrationID, item.ExternalID)
+	if err != nil || held {
+		return false, err
 	}
 	item.Trigger = db.TriggerUser
 	if err := s.QueueSunset(item, SunsetDeps{}); err != nil {
@@ -648,9 +643,7 @@ func (s *SunsetService) RefreshLabels(deps SunsetDeps) (int, error) {
 
 	applied := 0
 	for i := range items {
-		if s.applyLabel(items[i], prefs.SunsetLabel, deps.Registry, deps.Mapping) {
-			items[i].LabelApplied = true
-			s.db.Model(&items[i]).Update("label_applied", true)
+		if s.applyLabel(items[i], prefs.SunsetLabel, deps.Registry, deps.Mapping) && s.markLabelApplied(&items[i]) {
 			applied++
 		}
 	}
@@ -921,6 +914,9 @@ func (s *SunsetService) RecoverClaims(sunsetDays int) (int, error) {
 	return len(items), nil
 }
 
+// ErrInvalidSunsetConfig means that a disk group's sunset settings are not usable.
+var ErrInvalidSunsetConfig = errors.New("invalid sunset configuration")
+
 // ValidateSunsetConfig validates sunset-mode configuration on a disk group.
 // Returns an error if the configuration is invalid:
 //   - mode is "sunset" but sunsetPct is nil → must be explicitly configured
@@ -934,13 +930,13 @@ func ValidateSunsetConfig(mode string, sunsetPct *float64, targetPct, thresholdP
 		return nil
 	}
 	if sunsetPct == nil {
-		return fmt.Errorf("sunset mode requires a sunset threshold to be configured")
+		return fmt.Errorf("%w: sunset mode requires a sunset threshold to be configured", ErrInvalidSunsetConfig)
 	}
 	if *sunsetPct >= targetPct {
-		return fmt.Errorf("sunset threshold (%.1f%%) must be less than target threshold (%.1f%%)", *sunsetPct, targetPct)
+		return fmt.Errorf("%w: sunset threshold (%.1f%%) must be less than target threshold (%.1f%%)", ErrInvalidSunsetConfig, *sunsetPct, targetPct)
 	}
 	if *sunsetPct >= thresholdPct {
-		return fmt.Errorf("sunset threshold (%.1f%%) must be less than critical threshold (%.1f%%)", *sunsetPct, thresholdPct)
+		return fmt.Errorf("%w: sunset threshold (%.1f%%) must be less than critical threshold (%.1f%%)", ErrInvalidSunsetConfig, *sunsetPct, thresholdPct)
 	}
 	return nil
 }

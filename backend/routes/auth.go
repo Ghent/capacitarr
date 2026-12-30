@@ -78,6 +78,10 @@ func RegisterAuthRoutes(public *echo.Group, protected *echo.Group, reg *services
 
 		// Try to find existing user
 		_, err := reg.Auth.GetByUsername(req.Username)
+		if err != nil && !errors.Is(err, services.ErrUserNotFound) {
+			slog.Error("Failed to look up user at login", "component", "auth", "operation", "login", "error", err)
+			return apiError(c, http.StatusInternalServerError, "Failed to sign in")
+		}
 		if err != nil {
 			// If no user exists in DB at all, bootstrap the first user.
 			user, bootstrapErr := reg.Auth.Bootstrap(req.Username, req.Password)
@@ -92,8 +96,12 @@ func RegisterAuthRoutes(public *echo.Group, protected *echo.Group, reg *services
 
 		// Delegate credential check + JWT generation + event publishing to AuthService
 		tokenString, expires, loginErr := reg.Auth.Login(req.Username, req.Password)
-		if loginErr != nil {
+		if errors.Is(loginErr, services.ErrInvalidCredentials) || errors.Is(loginErr, services.ErrInvalidSession) {
 			return apiError(c, http.StatusUnauthorized, "Invalid credentials")
+		}
+		if loginErr != nil {
+			slog.Error("Login failed", "component", "auth", "operation", "login", "error", loginErr)
+			return apiError(c, http.StatusInternalServerError, "Failed to sign in")
 		}
 
 		setSessionCookies(c, cfg, tokenString, expires)
@@ -235,8 +243,11 @@ func RegisterAuthRoutes(public *echo.Group, protected *echo.Group, reg *services
 		}
 
 		user, err := reg.Auth.GetByUsername(username)
-		if err != nil {
+		if errors.Is(err, services.ErrUserNotFound) {
 			return apiError(c, http.StatusNotFound, "User not found")
+		}
+		if err != nil {
+			return apiError(c, http.StatusInternalServerError, "Failed to load the user")
 		}
 
 		// Never return the actual API key (it's hashed in the DB). Instead

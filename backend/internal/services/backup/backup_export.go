@@ -152,7 +152,9 @@ func (s *BackupService) Export(sections ExportSections, appVersion string) (*Set
 		}
 		// Export scoring factor weights as a dynamic map
 		var factorWeights []db.ScoringFactorWeight
-		s.db.Find(&factorWeights)
+		if err := s.db.Find(&factorWeights).Error; err != nil {
+			return nil, fmt.Errorf("failed to fetch scoring factor weights for export: %w", err)
+		}
 		weightsMap := make(map[string]int, len(factorWeights))
 		for _, fw := range factorWeights {
 			weightsMap[fw.FactorKey] = fw.Weight

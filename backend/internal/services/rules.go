@@ -35,7 +35,7 @@ var arrServiceTypes = map[string]bool{
 // to avoid import cycles between RulesService and IntegrationService.
 type IntegrationContextProvider interface {
 	GetByID(id uint) (*db.IntegrationConfig, error)
-	DetectEnrichment() EnrichmentPresence
+	DetectEnrichment() (EnrichmentPresence, error)
 	FetchRuleValues(integrationID uint, action string) (any, error)
 }
 
@@ -136,11 +136,23 @@ func (s *RulesService) Create(rule db.CustomRule) (*db.CustomRule, error) {
 	return &rule, nil
 }
 
+// getByID returns one rule, or ErrRuleNotFound if it does not exist.
+func (s *RulesService) getByID(id uint) (*db.CustomRule, error) {
+	var rule db.CustomRule
+	if err := s.db.First(&rule, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrRuleNotFound
+		}
+		return nil, fmt.Errorf("failed to load rule: %w", err)
+	}
+	return &rule, nil
+}
+
 // Update modifies an existing custom rule identified by id.
 func (s *RulesService) Update(id uint, rule db.CustomRule) (*db.CustomRule, error) {
-	var existing db.CustomRule
-	if err := s.db.First(&existing, id).Error; err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRuleNotFound, err)
+	existing, err := s.getByID(id)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := s.validateRule(rule); err != nil {
@@ -175,12 +187,12 @@ func (s *RulesService) Update(id uint, rule db.CustomRule) (*db.CustomRule, erro
 
 // Delete removes a custom rule identified by id.
 func (s *RulesService) Delete(id uint) error {
-	var existing db.CustomRule
-	if err := s.db.First(&existing, id).Error; err != nil {
-		return fmt.Errorf("%w: %v", ErrRuleNotFound, err)
+	existing, err := s.getByID(id)
+	if err != nil {
+		return err
 	}
 
-	if err := s.db.Delete(&existing).Error; err != nil {
+	if err := s.db.Delete(existing).Error; err != nil {
 		slog.Error("Failed to delete custom rule", "component", "services", "id", id, "error", err)
 		return fmt.Errorf("failed to delete rule: %w", err)
 	}
@@ -217,9 +229,9 @@ type RuleImpact struct {
 // GetRuleImpact returns how many preview cache items the given rule affects.
 // Uses the engine's rule matching logic against the current preview cache.
 func (s *RulesService) GetRuleImpact(ruleID uint) (*RuleImpact, error) {
-	var rule db.CustomRule
-	if err := s.db.First(&rule, ruleID).Error; err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRuleNotFound, err)
+	rule, err := s.getByID(ruleID)
+	if err != nil {
+		return nil, err
 	}
 
 	if s.preview == nil {
@@ -232,7 +244,7 @@ func (s *RulesService) GetRuleImpact(ruleID uint) (*RuleImpact, error) {
 	}
 
 	// Test the single rule against each item using the engine
-	singleRule := []db.CustomRule{rule}
+	singleRule := []db.CustomRule{*rule}
 	affected := 0
 	for _, item := range items {
 		isProtected, modifier, _, _ := engine.ApplyRulesExported(item, singleRule)
@@ -361,20 +373,20 @@ type RuleContext struct {
 // options/suggestions for the rule's current field. This provides all data the
 // frontend needs to prepopulate the rule editor in a single round-trip.
 func (s *RulesService) GetRuleContext(id uint) (*RuleContext, error) {
-	var rule db.CustomRule
-	if err := s.db.First(&rule, id).Error; err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRuleNotFound, err)
+	rule, err := s.getByID(id)
+	if err != nil {
+		return nil, err
 	}
 
 	if s.integrations == nil {
 		// No integration provider wired — return rule with empty fields/values
-		return &RuleContext{Rule: rule}, nil
+		return &RuleContext{Rule: *rule}, nil
 	}
 
 	if rule.IntegrationID == nil {
 		// Every rule must have an integration — return rule with empty context as a defensive fallback
 		slog.Warn("Rule missing integration_id", "component", "services", "ruleId", id)
-		return &RuleContext{Rule: rule}, nil
+		return &RuleContext{Rule: *rule}, nil
 	}
 
 	integrationID := *rule.IntegrationID
@@ -384,10 +396,15 @@ func (s *RulesService) GetRuleContext(id uint) (*RuleContext, error) {
 	if err != nil {
 		slog.Error("Failed to get integration for rule context", "component", "services", "ruleId", id, "integrationId", integrationID, "error", err)
 		// Still return the rule — fields/values are nice-to-have
-		return &RuleContext{Rule: rule}, nil
+		return &RuleContext{Rule: *rule}, nil
 	}
 
-	enrichment := s.integrations.DetectEnrichment()
+	enrichment, err := s.integrations.DetectEnrichment()
+	if err != nil {
+		slog.Error("Failed to detect enrichment for rule context", "component", "services", "ruleId", id, "error", err)
+		// Still return the rule — fields/values are nice-to-have
+		return &RuleContext{Rule: *rule}, nil
+	}
 	fields := s.GetFieldDefinitions(config.Type, enrichment)
 
 	// Fetch value options for the current field
@@ -403,7 +420,7 @@ func (s *RulesService) GetRuleContext(id uint) (*RuleContext, error) {
 	}
 
 	return &RuleContext{
-		Rule:   rule,
+		Rule:   *rule,
 		Fields: fields,
 		Values: values,
 	}, nil

@@ -140,7 +140,13 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 		// queued. The effective check considers both the stored setting and
 		// virtual overrides (e.g., linked sunset-mode disk groups).
 		effective, effErr := integrationSvc.IsShowLevelOnlyEffective(mr.id)
-		if effErr == nil && effective {
+		if effErr != nil {
+			// Unfiltered, single seasons could be deleted against the user's setting.
+			slog.Error("Failed to check show-level-only, skipping integration for this run",
+				"component", "poller", "integrationID", mr.id, "error", effErr)
+			continue
+		}
+		if effective {
 			originalCount := len(items)
 			filtered := items[:0]
 			for _, item := range items {

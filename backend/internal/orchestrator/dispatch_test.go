@@ -786,3 +786,69 @@ func TestFilterCandidates_SnoozeMatchesIdentityNotTitle(t *testing.T) {
 		}
 	}
 }
+
+// A failed escalation must not fall through to step 3, which deletes items that
+// were never on hold.
+func TestEvaluateDiskGroup_FailedEscalationDeletesNothing(t *testing.T) {
+	del := &capturingDeletion{}
+	bus := &stubPublisher{}
+	o := New(Deps{
+		Approval:     &stubApproval{},
+		Deletion:     del,
+		Integrations: &stubIntegrations{},
+		Sunset:       &capturingSunset{escalateErr: errors.New("database error")},
+		Bus:          bus,
+	})
+	items := []integrations.MediaItem{sizedMovie("Serenity", "1", 12), sizedMovie("Serenity 2", "2", 12)}
+
+	o.EvaluateDiskGroup(
+		NewRunAccumulator(), sunsetEscalateGroup(), []string{"/data"}, items, registryWithDeleter(), 1,
+		db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc, SunsetDays: 30},
+		map[string]int{"file_size": 10}, nil,
+		&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}},
+	)
+
+	if len(del.titles) != 0 {
+		t.Errorf("deleted %v after a failed escalation", del.titles)
+	}
+	for _, ev := range bus.events {
+		if _, ok := ev.(events.EngineErrorEvent); ok {
+			return
+		}
+	}
+	t.Error("the failure was not published")
+}
+
+type failingIntegrations struct{}
+
+func (failingIntegrations) GetByID(uint) (*db.IntegrationConfig, error) {
+	return nil, errors.New("database error")
+}
+
+// Without its settings, an item could be deleted apart from a protected
+// collection, or without the import exclusion the user chose.
+func TestEvaluateDiskGroup_UnknownIntegrationSettingsDeleteNothing(t *testing.T) {
+	for _, collections := range [][]string{nil, {"Firefly Collection"}} {
+		del := &capturingDeletion{}
+		o := New(Deps{
+			Approval:     &stubApproval{},
+			Deletion:     del,
+			Integrations: failingIntegrations{},
+			Bus:          &stubPublisher{},
+		})
+		group := sunsetEscalateGroup()
+		group.Mode = db.ModeAuto
+		item := sizedMovie("Serenity", "1", 12)
+		item.Collections = collections
+
+		o.EvaluateDiskGroup(
+			NewRunAccumulator(), group, []string{"/data"}, []integrations.MediaItem{item}, registryWithDeleter(), 1,
+			db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc},
+			map[string]int{"file_size": 10}, nil,
+			&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}},
+		)
+		if len(del.titles) != 0 {
+			t.Errorf("collections %v: deleted %v without its settings", collections, del.titles)
+		}
+	}
+}

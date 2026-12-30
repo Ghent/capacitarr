@@ -21,12 +21,25 @@ linters:
   settings:
     goconst:
       min-occurrences: 5
+    gocritic:
+      enabled-checks:
+        - ruleguard
+      settings:
+        ruleguard:
+          rules: "${base-path}/ruleguard/*.go"
+          failOn: all
   exclusions:
     rules:
       - path: _test\.go$
         linters:
           - errcheck
           - goconst
+
+      # Tests may ignore the errors of their own setup queries, as with errcheck.
+      - path: _test\.go$
+        text: "ruleguard: the database error"
+        linters:
+          - gocritic
 
       # G117 (gosec): Exported struct field with JSON key matching secret pattern.
       #

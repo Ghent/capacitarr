@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -51,12 +52,40 @@ func (s *BackupService) importPreferences(tx *gorm.DB, p *PreferencesExport) err
 		if weight > 10 {
 			weight = 10
 		}
-		tx.Model(&db.ScoringFactorWeight{}).
+		if err := tx.Model(&db.ScoringFactorWeight{}).
 			Where("factor_key = ?", key).
-			Updates(map[string]any{"weight": weight})
+			Updates(map[string]any{"weight": weight}).Error; err != nil {
+			return fmt.Errorf("failed to import the weight of %q: %w", key, err)
+		}
 	}
 
 	return nil
+}
+
+// matchIntegration finds the integration that an imported rule belongs to. It
+// tries type and name, then type alone if exactly one integration has it. It
+// returns nil if there is no match. A failed lookup is an error, never "no
+// match": the import would drop the rule, and it may protect media.
+func matchIntegration(tx *gorm.DB, intType, intName string) (*uint, error) {
+	var ofType []db.IntegrationConfig
+	if err := tx.Where("type = ?", intType).Order("id").Find(&ofType).Error; err != nil {
+		return nil, fmt.Errorf("failed to look up integration %q: %w", intName, err)
+	}
+	for i := range ofType {
+		if ofType[i].Name == intName {
+			return &ofType[i].ID, nil
+		}
+	}
+	if intType == "" || len(ofType) != 1 {
+		return nil, nil
+	}
+	slog.Warn("Rule integration matched by type-only fallback",
+		"component", "services",
+		"exportedName", intName,
+		"matchedName", ofType[0].Name,
+		"type", intType,
+	)
+	return &ofType[0].ID, nil
 }
 
 // importRules creates rules from the export payload, resolving integration
@@ -80,9 +109,6 @@ func (s *BackupService) importRules(tx *gorm.DB, rules []RuleExport, syncMode bo
 			return 0, 0, 0, fmt.Errorf("%w: rule %d: invalid effect %q", ErrInvalidImport, i, r.Effect)
 		}
 	}
-
-	// Build auto-match cache for integration lookups
-	autoMatchCache := make(map[string]*uint)
 
 	type resolvedRule struct {
 		rule          RuleExport
@@ -113,59 +139,17 @@ func (s *BackupService) importRules(tx *gorm.DB, rules []RuleExport, syncMode bo
 		if r.IntegrationType != nil {
 			intType = *r.IntegrationType
 		}
-		lookupKey := intType + ":" + intName
 
-		// Check auto-match cache
-		if cachedID, ok := autoMatchCache[lookupKey]; ok {
-			if cachedID == nil {
-				unmatched++
-			}
-			resolved = append(resolved, resolvedRule{rule: r, integrationID: cachedID})
-			continue
+		integrationID, err := matchIntegration(tx, intType, intName)
+		if err != nil {
+			return 0, 0, 0, fmt.Errorf("failed to match rule integration: %w", err)
 		}
-
-		// Strategy 1: Exact match by type and name
-		var ic db.IntegrationConfig
-		err := tx.Where("type = ? AND name = ?", intType, intName).First(&ic).Error
-		if err == nil {
-			id := ic.ID
-			autoMatchCache[lookupKey] = &id
-			resolved = append(resolved, resolvedRule{rule: r, integrationID: &id})
+		if integrationID != nil {
+			resolved = append(resolved, resolvedRule{rule: r, integrationID: integrationID})
 			continue
-		}
-
-		// Strategy 2: Type-only fallback — use if exactly one integration of this type exists
-		if intType != "" {
-			typeKey := intType + ":*"
-			if cachedID, ok := autoMatchCache[typeKey]; ok {
-				if cachedID == nil {
-					unmatched++
-				}
-				autoMatchCache[lookupKey] = cachedID
-				resolved = append(resolved, resolvedRule{rule: r, integrationID: cachedID})
-				continue
-			}
-
-			var typeMatches []db.IntegrationConfig
-			if dbErr := tx.Where("type = ?", intType).Find(&typeMatches).Error; dbErr == nil && len(typeMatches) == 1 {
-				id := typeMatches[0].ID
-				autoMatchCache[typeKey] = &id
-				autoMatchCache[lookupKey] = &id
-				slog.Warn("Rule integration matched by type-only fallback",
-					"component", "services",
-					"exportedName", intName,
-					"matchedName", typeMatches[0].Name,
-					"type", intType,
-				)
-				resolved = append(resolved, resolvedRule{rule: r, integrationID: &id})
-				continue
-			}
-			// Ambiguous or empty — cache nil for the type key
-			autoMatchCache[typeKey] = nil
 		}
 
 		// No match found — skip this rule (every rule must belong to an integration)
-		autoMatchCache[lookupKey] = nil
 		unmatched++
 		slog.Error("Rule integration match failed, skipping rule",
 			"component", "services",
@@ -268,6 +252,9 @@ func (s *BackupService) importIntegrations(tx *gorm.DB, integrations []Integrati
 		// Upsert: look up existing by type + name
 		var existing db.IntegrationConfig
 		err := tx.Where("type = ? AND name = ?", ie.Type, ie.Name).First(&existing).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return count, 0, fmt.Errorf("failed to look up integration %q: %w", ie.Name, err)
+		}
 		if err == nil {
 			// Found — update URL, Enabled, and toggle settings but preserve API key
 			existing.URL = ie.URL
@@ -471,6 +458,9 @@ func (s *BackupService) importNotificationChannels(tx *gorm.DB, channels []Notif
 		// Upsert: look up existing by type + name
 		var existing db.NotificationConfig
 		err := tx.Where("type = ? AND name = ?", ne.Type, ne.Name).First(&existing).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return count, 0, fmt.Errorf("failed to look up notification channel %q: %w", ne.Name, err)
+		}
 		if err == nil {
 			// Found — update subscription flags but preserve webhook URL
 			existing.Enabled = ne.Enabled
@@ -623,16 +613,10 @@ func (s *BackupService) importRulesWithOverrides(tx *gorm.DB, rules []RuleExport
 		}
 
 		if intName != "" || intType != "" {
-			// Try exact match
-			var ic db.IntegrationConfig
-			if err := tx.Where("type = ? AND name = ?", intType, intName).First(&ic).Error; err == nil {
-				integrationID = &ic.ID
-			} else if intType != "" {
-				// Type-only fallback
-				var typeMatches []db.IntegrationConfig
-				if dbErr := tx.Where("type = ?", intType).Find(&typeMatches).Error; dbErr == nil && len(typeMatches) == 1 {
-					integrationID = &typeMatches[0].ID
-				}
+			var err error
+			integrationID, err = matchIntegration(tx, intType, intName)
+			if err != nil {
+				return 0, 0, 0, fmt.Errorf("failed to match rule %d: %w", i, err)
 			}
 			if integrationID == nil {
 				unmatched++

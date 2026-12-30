@@ -255,3 +255,41 @@ func TestEnqueue_SunsetHoldBehindUnfinishedJob(t *testing.T) {
 		})
 	}
 }
+
+// If the group's mode cannot be read, nobody can tell whether the deletion is
+// still wanted. That includes a group that no longer exists.
+func TestProcessJob_UnknownModeIsNotDeleted(t *testing.T) {
+	svc, cleaner := newSunsetHoldService(t)
+	svc.diskGroups = &mockDiskGroupModeReader{} // GetByID fails
+	client := &mockIntegration{}
+	job := sunsetJob(client)
+	groupID := uint(1)
+	job.DiskGroupID = &groupID
+
+	svc.processJob(job, nil)
+
+	if client.deleteCalls != 0 {
+		t.Error("deleted media although its disk group could not be loaded")
+	}
+	if svc.Failed() != 1 {
+		t.Errorf("failed = %d, want 1", svc.Failed())
+	}
+	if !slices.Contains(cleaner.unclaimedIDs, testHoldID) {
+		t.Error("the sunset hold was not released")
+	}
+}
+
+func TestQueueFromSunset_UnknownSettingsAreAnError(t *testing.T) {
+	svc, _ := newSunsetHoldService(t)
+	svc.clients = &configlessResolver{}
+	if err := svc.QueueFromSunset(&db.SunsetQueueItem{ID: testHoldID, IntegrationID: 1, ExternalID: "7"}); err == nil {
+		t.Error("queued a deletion without knowing the import exclusion setting")
+	}
+}
+
+// configlessResolver finds the client but fails to load its settings.
+type configlessResolver struct{ mockClientResolver }
+
+func (*configlessResolver) GetIntegrationConfig(uint) (*db.IntegrationConfig, error) {
+	return nil, errors.New("database error")
+}

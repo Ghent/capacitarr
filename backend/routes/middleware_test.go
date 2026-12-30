@@ -12,6 +12,7 @@ import (
 
 	"capacitarr/internal/config"
 	"capacitarr/internal/db"
+	"capacitarr/internal/db/dbtest"
 	"capacitarr/internal/events"
 	"capacitarr/internal/services"
 	"capacitarr/internal/testutil"
@@ -351,5 +352,26 @@ func TestMiddleware_JWTWithoutStoredSession(t *testing.T) {
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("Expected 401 for a token without a stored session, got %d", rec.Code)
+	}
+}
+
+// A database failure is not a 401: the UI would sign the user out.
+func TestMiddleware_DatabaseFailureIsNotUnauthorized(t *testing.T) {
+	cfg := testutil.TestConfig()
+	database := testutil.SetupTestDB(t)
+	bus := events.NewEventBus()
+	t.Cleanup(func() { bus.Close() })
+	e := echo.New()
+	g := e.Group("/api", routes.RequireAuth(services.NewRegistry(database, bus, cfg)))
+	g.GET("/protected", func(c echo.Context) error { return c.NoContent(http.StatusOK) })
+	dbtest.Fail(t, database, dbtest.Read, "auth_configs", 0)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/protected", nil)
+	req.Header.Set("X-Api-Key", "some-key")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", rec.Code)
 	}
 }

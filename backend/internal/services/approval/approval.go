@@ -37,22 +37,52 @@ func NewApprovalService(database *gorm.DB, bus *events.EventBus) *ApprovalServic
 	return &ApprovalService{db: database, bus: bus}
 }
 
+// loadEntry returns one approval queue entry, or ErrApprovalNotFound if it does
+// not exist.
+func loadEntry(tx *gorm.DB, entryID uint) (db.ApprovalQueueItem, error) {
+	var entry db.ApprovalQueueItem
+	if err := tx.First(&entry, entryID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return entry, ErrApprovalNotFound
+		}
+		return entry, fmt.Errorf("failed to load approval entry %d: %w", entryID, err)
+	}
+	return entry, nil
+}
+
+// transition moves an entry out of the given status and returns the stored row.
+// The write and the reload share a transaction, so an error means that nothing
+// changed. Callers publish their event afterwards.
+func (s *ApprovalService) transition(entryID uint, from string, updates map[string]any) (*db.ApprovalQueueItem, error) {
+	var updated db.ApprovalQueueItem
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		entry, err := loadEntry(tx, entryID)
+		if err != nil {
+			return err
+		}
+		if entry.Status != from {
+			return fmt.Errorf("%w (current: %s)", ErrApprovalNotPending, entry.Status)
+		}
+		updates["updated_at"] = time.Now().UTC()
+		if err := tx.Model(&entry).Updates(updates).Error; err != nil {
+			return fmt.Errorf("failed to update approval entry %d: %w", entryID, err)
+		}
+		updated, err = loadEntry(tx, entryID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &updated, nil
+}
+
 // Approve marks a pending item as approved and returns it.
 func (s *ApprovalService) Approve(entryID uint) (*db.ApprovalQueueItem, error) {
-	var entry db.ApprovalQueueItem
-	if err := s.db.First(&entry, entryID).Error; err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrApprovalNotFound, err)
-	}
-
-	if entry.Status != db.StatusPending {
-		return nil, fmt.Errorf("%w (current: %s)", ErrApprovalNotPending, entry.Status)
-	}
-
-	if err := s.db.Model(&entry).Updates(map[string]any{
-		"status":     db.StatusApproved,
-		"updated_at": time.Now().UTC(),
-	}).Error; err != nil {
-		return nil, fmt.Errorf("failed to approve entry: %w", err)
+	entry, err := s.transition(entryID, db.StatusPending, map[string]any{
+		"status": db.StatusApproved,
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	s.bus.Publish(events.ApprovalApprovedEvent{
@@ -62,29 +92,17 @@ func (s *ApprovalService) Approve(entryID uint) (*db.ApprovalQueueItem, error) {
 		SizeBytes: entry.SizeBytes,
 	})
 
-	s.db.First(&entry, entryID) // Reload
-	return &entry, nil
+	return entry, nil
 }
 
 // Reject marks a pending item as rejected and sets a snooze duration.
 func (s *ApprovalService) Reject(entryID uint, snoozeDurationHours int) (*db.ApprovalQueueItem, error) {
-	var entry db.ApprovalQueueItem
-	if err := s.db.First(&entry, entryID).Error; err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrApprovalNotFound, err)
-	}
-
-	if entry.Status != db.StatusPending {
-		return nil, fmt.Errorf("%w (current: %s)", ErrApprovalNotPending, entry.Status)
-	}
-
-	snoozedUntil := time.Now().UTC().Add(time.Duration(snoozeDurationHours) * time.Hour)
-
-	if err := s.db.Model(&entry).Updates(map[string]any{
+	entry, err := s.transition(entryID, db.StatusPending, map[string]any{
 		"status":        db.StatusRejected,
-		"snoozed_until": snoozedUntil,
-		"updated_at":    time.Now().UTC(),
-	}).Error; err != nil {
-		return nil, fmt.Errorf("failed to reject entry: %w", err)
+		"snoozed_until": time.Now().UTC().Add(time.Duration(snoozeDurationHours) * time.Hour),
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	s.bus.Publish(events.ApprovalRejectedEvent{
@@ -94,29 +112,39 @@ func (s *ApprovalService) Reject(entryID uint, snoozeDurationHours int) (*db.App
 		SnoozeDuration: fmt.Sprintf("%dh", snoozeDurationHours),
 	})
 
-	s.db.First(&entry, entryID) // Reload
-	return &entry, nil
+	return entry, nil
 }
 
 // RejectGroup rejects all pending items sharing the given CollectionGroup and
 // sets the same snooze duration on each. Returns the updated entries.
 // If no pending items are found, returns ErrApprovalGroupEmpty.
 func (s *ApprovalService) RejectGroup(collectionGroup string, snoozeDurationHours int) ([]db.ApprovalQueueItem, error) {
-	var entries []db.ApprovalQueueItem
-	if err := s.db.Where("collection_group = ? AND status = ?", collectionGroup, db.StatusPending).
-		Find(&entries).Error; err != nil {
-		return nil, fmt.Errorf("failed to query collection group: %w", err)
-	}
-	if len(entries) == 0 {
-		return nil, fmt.Errorf("%w: %s", ErrApprovalGroupEmpty, collectionGroup)
-	}
+	var entries, updated []db.ApprovalQueueItem
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("collection_group = ? AND status = ?", collectionGroup, db.StatusPending).
+			Find(&entries).Error; err != nil {
+			return fmt.Errorf("failed to query collection group: %w", err)
+		}
+		if len(entries) == 0 {
+			return fmt.Errorf("%w: %s", ErrApprovalGroupEmpty, collectionGroup)
+		}
 
-	now := time.Now().UTC()
-	snoozedUntil := now.Add(time.Duration(snoozeDurationHours) * time.Hour)
-	if err := s.db.Model(&db.ApprovalQueueItem{}).
-		Where("collection_group = ? AND status = ?", collectionGroup, db.StatusPending).
-		Updates(map[string]any{"status": db.StatusRejected, "snoozed_until": snoozedUntil, "updated_at": now}).Error; err != nil {
-		return nil, fmt.Errorf("failed to reject collection group: %w", err)
+		now := time.Now().UTC()
+		snoozedUntil := now.Add(time.Duration(snoozeDurationHours) * time.Hour)
+		if err := tx.Model(&db.ApprovalQueueItem{}).
+			Where("collection_group = ? AND status = ?", collectionGroup, db.StatusPending).
+			Updates(map[string]any{"status": db.StatusRejected, "snoozed_until": snoozedUntil, "updated_at": now}).Error; err != nil {
+			return fmt.Errorf("failed to reject collection group: %w", err)
+		}
+
+		if err := tx.Where("collection_group = ? AND status = ?", collectionGroup, db.StatusRejected).
+			Find(&updated).Error; err != nil {
+			return fmt.Errorf("failed to reload collection group: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	for _, entry := range entries {
@@ -127,30 +155,17 @@ func (s *ApprovalService) RejectGroup(collectionGroup string, snoozeDurationHour
 			SnoozeDuration: fmt.Sprintf("%dh", snoozeDurationHours),
 		})
 	}
-
-	// Reload updated entries
-	var updated []db.ApprovalQueueItem
-	s.db.Where("collection_group = ? AND status = ?", collectionGroup, db.StatusRejected).Find(&updated)
 	return updated, nil
 }
 
 // Unsnooze clears the snooze on a rejected item and resets it to pending.
 func (s *ApprovalService) Unsnooze(entryID uint) (*db.ApprovalQueueItem, error) {
-	var entry db.ApprovalQueueItem
-	if err := s.db.First(&entry, entryID).Error; err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrApprovalNotFound, err)
-	}
-
-	if entry.Status != db.StatusRejected {
-		return nil, fmt.Errorf("%w (current: %s)", ErrApprovalNotPending, entry.Status)
-	}
-
-	if err := s.db.Model(&entry).Updates(map[string]any{
+	entry, err := s.transition(entryID, db.StatusRejected, map[string]any{
 		"status":        db.StatusPending,
 		"snoozed_until": nil,
-		"updated_at":    time.Now().UTC(),
-	}).Error; err != nil {
-		return nil, fmt.Errorf("failed to unsnooze entry: %w", err)
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	s.bus.Publish(events.ApprovalUnsnoozedEvent{
@@ -159,17 +174,16 @@ func (s *ApprovalService) Unsnooze(entryID uint) (*db.ApprovalQueueItem, error) 
 		MediaType: entry.MediaType,
 	})
 
-	s.db.First(&entry, entryID) // Reload
-	return &entry, nil
+	return entry, nil
 }
 
 // Dismiss removes a single approval queue entry that is in a dismissable state
 // (pending or rejected). Approved items cannot be dismissed because they have
 // already been forwarded to the deletion pipeline.
 func (s *ApprovalService) Dismiss(entryID uint) error {
-	var entry db.ApprovalQueueItem
-	if err := s.db.First(&entry, entryID).Error; err != nil {
-		return fmt.Errorf("%w: %v", ErrApprovalNotFound, err)
+	entry, err := loadEntry(s.db, entryID)
+	if err != nil {
+		return err
 	}
 
 	if entry.Status != db.StatusPending && entry.Status != db.StatusRejected {
@@ -200,10 +214,13 @@ func (s *ApprovalService) UpsertPending(item db.ApprovalQueueItem) (bool, error)
 	now := time.Now().UTC()
 
 	var existing db.ApprovalQueueItem
-	result := s.db.Where(whereIdentity, item.DiskGroupID, item.IntegrationID, item.ExternalID).
-		Where("status = ?", db.StatusPending).First(&existing)
+	err := s.db.Where(whereIdentity, item.DiskGroupID, item.IntegrationID, item.ExternalID).
+		Where("status = ?", db.StatusPending).First(&existing).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, fmt.Errorf("failed to look up pending entry: %w", err)
+	}
 
-	if result.Error == nil {
+	if err == nil {
 		// Update existing pending entry
 		if err := s.db.Model(&existing).Updates(map[string]any{
 			"media_name":    item.MediaName,
@@ -310,21 +327,6 @@ func (s *ApprovalService) BulkUpsertPending(items []db.ApprovalQueueItem) (creat
 	return created, updated, err
 }
 
-// IsSnoozed checks if a media item is currently snoozed (rejected with an active snooze window).
-// When diskGroupID is non-nil, the check is scoped to that specific disk group.
-func (s *ApprovalService) IsSnoozed(integrationID uint, externalID string, diskGroupID ...uint) bool {
-	var count int64
-	query := s.db.Model(&db.ApprovalQueueItem{}).Where(
-		"integration_id = ? AND external_id = ? AND status = ? AND snoozed_until IS NOT NULL AND snoozed_until > ?",
-		integrationID, externalID, db.StatusRejected, time.Now().UTC(),
-	)
-	if len(diskGroupID) > 0 {
-		query = query.Where("disk_group_id = ?", diskGroupID[0])
-	}
-	query.Count(&count)
-	return count > 0
-}
-
 // SetListSnoozedKeysError forces ListSnoozedKeys to return err.
 // Tests only — production callers must not use this.
 func (s *ApprovalService) SetListSnoozedKeysError(err error) {
@@ -334,7 +336,7 @@ func (s *ApprovalService) SetListSnoozedKeysError(err error) {
 // ListSnoozedKeys returns the set of db.ItemKey keys that are currently
 // snoozed for the given disk group in a single query. Rows with a NULL
 // disk_group_id are treated as global snoozes and match every group.
-// The caller can do O(1) map lookups instead of per-item IsSnoozed() DB queries.
+// The caller can do O(1) map lookups instead of one query per item.
 func (s *ApprovalService) ListSnoozedKeys(diskGroupID uint) (map[string]bool, error) {
 	if s.listSnoozedKeysErr != nil {
 		return nil, s.listSnoozedKeysErr
@@ -510,9 +512,9 @@ func (s *ApprovalService) ListQueue(status string, limit int, diskGroupID *uint)
 // ghost that never deletes. The caller must provide pre-validated
 // DeletionService and IntegrationService references via ExecuteApprovalDeps.
 func (s *ApprovalService) ExecuteApproval(entryID uint, deps ExecuteApprovalDeps) (*db.ApprovalQueueItem, error) {
-	var entry db.ApprovalQueueItem
-	if err := s.db.First(&entry, entryID).Error; err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrApprovalNotFound, err)
+	entry, err := loadEntry(s.db, entryID)
+	if err != nil {
+		return nil, err
 	}
 	if entry.Status != db.StatusPending {
 		return nil, fmt.Errorf("%w (current: %s)", ErrApprovalNotPending, entry.Status)
@@ -523,32 +525,39 @@ func (s *ApprovalService) ExecuteApproval(entryID uint, deps ExecuteApprovalDeps
 		return &entry, fmt.Errorf("failed to queue deletion: %w", queueErr)
 	}
 
-	now := time.Now().UTC()
-	result := s.db.Model(&db.ApprovalQueueItem{}).
-		Where("id = ? AND status = ?", entryID, db.StatusPending).
-		Updates(map[string]any{
-			"status":     db.StatusApproved,
-			"updated_at": now,
-		})
-	if result.Error != nil {
-		return &entry, fmt.Errorf("failed to approve entry: %w", result.Error)
-	}
-	if result.RowsAffected == 0 {
-		if err := s.db.First(&entry, entryID).Error; err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrApprovalNotFound, err)
+	approved := false
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&db.ApprovalQueueItem{}).
+			Where("id = ? AND status = ?", entryID, db.StatusPending).
+			Updates(map[string]any{
+				"status":     db.StatusApproved,
+				"updated_at": time.Now().UTC(),
+			})
+		if result.Error != nil {
+			return result.Error
 		}
-		return &entry, nil
+		approved = result.RowsAffected > 0
+		stored, err := loadEntry(tx, entryID)
+		if err != nil {
+			return err
+		}
+		entry = stored
+		return nil
+	})
+	if errors.Is(err, ErrApprovalNotFound) {
+		return nil, err
+	}
+	if err != nil {
+		return &entry, fmt.Errorf("failed to approve entry: %w", err)
 	}
 
-	s.bus.Publish(events.ApprovalApprovedEvent{
-		EntryID:   entry.ID,
-		MediaName: entry.MediaName,
-		MediaType: entry.MediaType,
-		SizeBytes: entry.SizeBytes,
-	})
-
-	if err := s.db.First(&entry, entryID).Error; err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrApprovalNotFound, err)
+	if approved {
+		s.bus.Publish(events.ApprovalApprovedEvent{
+			EntryID:   entry.ID,
+			MediaName: entry.MediaName,
+			MediaType: entry.MediaType,
+			SizeBytes: entry.SizeBytes,
+		})
 	}
 	return &entry, nil
 }
@@ -787,9 +796,9 @@ func (s *ApprovalService) RecoverOrphans() (int, error) {
 // the approval queue, creating the intentional loop: approve → dry-delete →
 // return to pending. The user can then approve again when deletions are enabled.
 func (s *ApprovalService) ReturnToPending(entryID uint) error {
-	var entry db.ApprovalQueueItem
-	if err := s.db.First(&entry, entryID).Error; err != nil {
-		return fmt.Errorf("%w: %v", ErrApprovalNotFound, err)
+	entry, err := loadEntry(s.db, entryID)
+	if err != nil {
+		return err
 	}
 
 	if entry.Status != db.StatusApproved {
@@ -838,6 +847,9 @@ func (s *ApprovalService) CreateSnoozedEntry(mediaName, mediaType string, integr
 
 	var existing db.ApprovalQueueItem
 	err := s.db.Where(whereIdentity, diskGroupID, integrationID, externalID).First(&existing).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, fmt.Errorf("failed to look up entry to snooze: %w", err)
+	}
 	if err == nil {
 		// Entry exists — update to snoozed state
 		updates := map[string]any{

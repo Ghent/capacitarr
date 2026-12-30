@@ -1,7 +1,9 @@
 package services
 
 import (
+	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"gorm.io/gorm"
@@ -105,13 +107,17 @@ func (s *MetricsService) GetDashboardStats() (map[string]any, error) {
 	// Use Find+Limit instead of First to avoid GORM logging "record not found" —
 	// having no library history is expected on fresh installs or after data resets.
 	var recentRows []db.LibraryHistory
-	s.db.Where("resolution = ?", "raw").
-		Order("timestamp DESC").Limit(1).Find(&recentRows)
+	if err := s.db.Where("resolution = ?", "raw").
+		Order("timestamp DESC").Limit(1).Find(&recentRows).Error; err != nil {
+		return nil, fmt.Errorf("failed to fetch library history: %w", err)
+	}
 	if len(recentRows) > 0 {
 		recent := recentRows[0]
 		var weekAgoRows []db.LibraryHistory
-		s.db.Where("resolution = ? AND timestamp <= ?", "raw", cutoff).
-			Order("timestamp DESC").Limit(1).Find(&weekAgoRows)
+		if err := s.db.Where("resolution = ? AND timestamp <= ?", "raw", cutoff).
+			Order("timestamp DESC").Limit(1).Find(&weekAgoRows).Error; err != nil {
+			return nil, fmt.Errorf("failed to fetch library history: %w", err)
+		}
 		if len(weekAgoRows) > 0 {
 			weekAgo := weekAgoRows[0]
 			growthBytes = recent.UsedCapacity - weekAgo.UsedCapacity
@@ -131,16 +137,10 @@ func (s *MetricsService) GetDashboardStats() (map[string]any, error) {
 
 // IncrementEngineRuns atomically increments the total_engine_runs counter.
 func (s *MetricsService) IncrementEngineRuns() error {
-	result := s.db.Model(&db.LifetimeStats{}).Where("id = 1").
-		UpdateColumn("total_engine_runs", gorm.Expr("total_engine_runs + ?", 1))
-	if result.Error != nil {
-		return fmt.Errorf("failed to increment engine runs: %w", result.Error)
-	}
-	// Ensure the row exists (first run)
-	if result.RowsAffected == 0 {
-		s.db.FirstOrCreate(&db.LifetimeStats{}, db.LifetimeStats{ID: 1})
-		s.db.Model(&db.LifetimeStats{}).Where("id = 1").
-			UpdateColumn("total_engine_runs", gorm.Expr("total_engine_runs + ?", 1))
+	if err := s.incrementLifetimeStats(map[string]any{
+		"total_engine_runs": gorm.Expr("total_engine_runs + ?", 1),
+	}); err != nil {
+		return fmt.Errorf("failed to increment engine runs: %w", err)
 	}
 	return nil
 }
@@ -149,24 +149,22 @@ func (s *MetricsService) IncrementEngineRuns() error {
 // for total bytes reclaimed and total items removed. Used by the DeletionService
 // after a successful deletion.
 func (s *MetricsService) IncrementDeletionStats(sizeBytes int64) error {
-	result := s.db.Model(&db.LifetimeStats{}).Where("id = 1").
-		UpdateColumns(map[string]any{
-			"total_bytes_reclaimed": gorm.Expr("total_bytes_reclaimed + ?", sizeBytes),
-			"total_items_removed":   gorm.Expr("total_items_removed + ?", 1),
-		})
-	if result.Error != nil {
-		return fmt.Errorf("failed to increment deletion stats: %w", result.Error)
-	}
-	// Ensure the row exists (first run)
-	if result.RowsAffected == 0 {
-		s.db.FirstOrCreate(&db.LifetimeStats{}, db.LifetimeStats{ID: 1})
-		s.db.Model(&db.LifetimeStats{}).Where("id = 1").
-			UpdateColumns(map[string]any{
-				"total_bytes_reclaimed": gorm.Expr("total_bytes_reclaimed + ?", sizeBytes),
-				"total_items_removed":   gorm.Expr("total_items_removed + ?", 1),
-			})
+	if err := s.incrementLifetimeStats(map[string]any{
+		"total_bytes_reclaimed": gorm.Expr("total_bytes_reclaimed + ?", sizeBytes),
+		"total_items_removed":   gorm.Expr("total_items_removed + ?", 1),
+	}); err != nil {
+		return fmt.Errorf("failed to increment deletion stats: %w", err)
 	}
 	return nil
+}
+
+// incrementLifetimeStats applies counter updates to the singleton lifetime stats
+// row, creating it first if it doesn't exist.
+func (s *MetricsService) incrementLifetimeStats(updates map[string]any) error {
+	if _, err := s.GetLifetimeStats(); err != nil {
+		return err
+	}
+	return s.db.Model(&db.LifetimeStats{}).Where("id = 1").UpdateColumns(updates).Error
 }
 
 // RecordLibraryHistory records a library capacity snapshot for a disk group.
@@ -185,42 +183,28 @@ func (s *MetricsService) RecordLibraryHistory(diskGroupID uint, totalBytes, used
 }
 
 // RollupHistory aggregates raw library history entries into a coarser resolution.
-// For each (disk_group_id, resolution) bucket, it averages the total and used capacity
-// within the time window and creates a single summary row.
+// For each disk group with data in the time window, it averages the total and used
+// capacity into one summary row. All rows are written together: callers move their
+// checkpoint only after success, so a partial rollup would be repeated.
 func (s *MetricsService) RollupHistory(fromRes, toRes string, start, end time.Time) error {
-	// Get distinct disk group IDs with data in the range
-	type groupRow struct {
-		DiskGroupID *uint
+	var summaries []db.LibraryHistory
+	if err := s.db.Model(&db.LibraryHistory{}).
+		Select("disk_group_id, CAST(AVG(total_capacity) AS INTEGER) AS total_capacity, CAST(AVG(used_capacity) AS INTEGER) AS used_capacity").
+		Where("disk_group_id IS NOT NULL AND resolution = ? AND timestamp >= ? AND timestamp < ?", fromRes, start, end).
+		Group("disk_group_id").Find(&summaries).Error; err != nil {
+		return fmt.Errorf("failed to average %s history: %w", fromRes, err)
 	}
-	var groups []groupRow
-	s.db.Model(&db.LibraryHistory{}).
-		Select("DISTINCT disk_group_id").
-		Where("resolution = ? AND timestamp >= ? AND timestamp < ?", fromRes, start, end).
-		Find(&groups)
-
-	for _, g := range groups {
-		var avgTotal, avgUsed float64
-		row := s.db.Model(&db.LibraryHistory{}).
-			Select("AVG(total_capacity) as avg_total, AVG(used_capacity) as avg_used").
-			Where("resolution = ? AND disk_group_id = ? AND timestamp >= ? AND timestamp < ?",
-				fromRes, g.DiskGroupID, start, end)
-		sqlRow := row.Row()
-		if sqlRow != nil {
-			if err := sqlRow.Scan(&avgTotal, &avgUsed); err != nil {
-				continue // skip this group if scan fails
-			}
-		}
-
-		summary := db.LibraryHistory{
-			Timestamp:     start,
-			TotalCapacity: int64(avgTotal),
-			UsedCapacity:  int64(avgUsed),
-			Resolution:    toRes,
-			DiskGroupID:   g.DiskGroupID,
-		}
-		s.db.Create(&summary)
+	if len(summaries) == 0 {
+		return nil
 	}
 
+	for i := range summaries {
+		summaries[i].Timestamp = start
+		summaries[i].Resolution = toRes
+	}
+	if err := s.db.Create(&summaries).Error; err != nil {
+		return fmt.Errorf("failed to save %s history: %w", toRes, err)
+	}
 	return nil
 }
 
@@ -239,12 +223,15 @@ func (s *MetricsService) PruneHistory(resolution string, before time.Time) (int6
 
 // GetRollupCheckpoint returns the last completed timestamp for a rollup
 // resolution tier. Returns the zero time if no checkpoint exists.
-func (s *MetricsService) GetRollupCheckpoint(resolution string) time.Time {
+func (s *MetricsService) GetRollupCheckpoint(resolution string) (time.Time, error) {
 	var state db.RollupState
 	if err := s.db.Where("resolution = ?", resolution).First(&state).Error; err != nil {
-		return time.Time{}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return time.Time{}, nil
+		}
+		return time.Time{}, fmt.Errorf("failed to load the %s rollup checkpoint: %w", resolution, err)
 	}
-	return state.LastCompleted
+	return state.LastCompleted, nil
 }
 
 // SetRollupCheckpoint updates the last completed timestamp for a rollup
@@ -372,7 +359,9 @@ func (s *MetricsService) GetWorkerMetrics() map[string]any {
 
 	// Add poll interval from preferences. Per-disk-group modes come from the
 	// latest EngineRunStats row (already included in stats via GetStats()).
-	if prefs, err := s.settings.GetPreferences(); err == nil {
+	if prefs, err := s.settings.GetPreferences(); err != nil {
+		slog.Error("Failed to load the poll interval for worker metrics", "component", "services", "error", err)
+	} else {
 		stats["pollIntervalSeconds"] = prefs.PollIntervalSeconds
 	}
 

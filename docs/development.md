@@ -40,6 +40,17 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - Default preferences are declared on the `PreferenceSet` model. A migration that adds a preference must use the same default. The seed code must not repeat them.
 - Tests create their database with `db.RunMigrations`, so they get the same schema as a real install.
 
+## Database errors
+
+A failed query must not look like empty data, "not found", or a successful write.
+
+- Check `.Error` on every GORM call. `errcheck` cannot see these, so the lint rule in `backend/ruleguard/` reports ignored results. It cannot tell whether a checked error is handled correctly.
+- Only `gorm.ErrRecordNotFound` means that a row does not exist. Return the service's not-found error for it and wrap any other error. Create a row in an upsert only after `ErrRecordNotFound`.
+- If a decision to delete depends on a failed read, do not delete. The engine skips the item, integration, or disk group until the next run, and the deletion worker fails the job.
+- To return the stored row after a write, reload it in the same transaction, so an error means that nothing changed. Publish events after the commit. Inside a transaction use only `tx`: SQLite has one connection, so using `s.db` there deadlocks.
+- Best-effort work may log a failure and continue. Say so in a comment.
+- Use `dbtest.Fail` to make a table's reads or writes fail in a test.
+
 ## Scale and failure visibility
 
 - SQLite uses one connection (`SetMaxOpenConns(1)`). Do not raise this; it avoids `database is locked`.

@@ -40,9 +40,8 @@ func (s *NotificationChannelService) Create(config db.NotificationConfig) (*db.N
 // Update modifies an existing notification channel config (full-replace).
 // Production code uses PartialUpdate; this method exists for test convenience.
 func (s *NotificationChannelService) Update(id uint, config db.NotificationConfig) (*db.NotificationConfig, error) {
-	var existing db.NotificationConfig
-	if err := s.db.First(&existing, id).Error; err != nil {
-		return nil, fmt.Errorf("notification channel not found: %w", err)
+	if _, err := s.GetByID(id); err != nil {
+		return nil, err
 	}
 
 	config.ID = id
@@ -110,12 +109,12 @@ func (s *NotificationChannelService) PartialUpdate(id uint, req db.NotificationC
 
 // Delete removes a notification channel config.
 func (s *NotificationChannelService) Delete(id uint) error {
-	var config db.NotificationConfig
-	if err := s.db.First(&config, id).Error; err != nil {
-		return fmt.Errorf("notification channel not found: %w", err)
+	config, err := s.GetByID(id)
+	if err != nil {
+		return err
 	}
 
-	if err := s.db.Delete(&config).Error; err != nil {
+	if err := s.db.Delete(config).Error; err != nil {
 		return fmt.Errorf("failed to delete notification channel: %w", err)
 	}
 

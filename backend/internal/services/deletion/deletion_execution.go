@@ -192,26 +192,24 @@ func (s *DeletionService) postDeletion(job deleteJob) {
 	}
 }
 
-// resolveCurrentMode returns the current execution mode for a deletion job.
-// When the job has a DiskGroupID, it looks up the per-group mode. Falls back
-// to DefaultDiskGroupMode from preferences if the group lookup fails or the
-// job has no group. Returns "" if the mode could not be determined.
-func (s *DeletionService) resolveCurrentMode(diskGroupID *uint) string {
+// resolveCurrentMode returns the current execution mode for a deletion job: the
+// mode of its disk group, or DefaultDiskGroupMode for a job without a group. A
+// group that cannot be loaded, or no longer exists, is an error, because then
+// nobody can tell whether the deletion is still wanted.
+func (s *DeletionService) resolveCurrentMode(diskGroupID *uint) (string, error) {
 	if diskGroupID != nil && s.diskGroups != nil {
 		group, err := s.diskGroups.GetByID(*diskGroupID)
 		if err != nil {
-			// Group lookup failed (e.g., group deleted while jobs were queued).
-			// Return "" so the caller's "currentMode != ''" guard skips the
-			// comparison rather than using a potentially wrong fallback.
-			return ""
+			return "", fmt.Errorf("load disk group %d: %w", *diskGroupID, err)
 		}
-		return group.Mode
+		return group.Mode, nil
 	}
 	// Fallback for jobs without a disk group (shouldn't happen for engine jobs)
-	if prefs, err := s.settings.GetPreferences(); err == nil {
-		return prefs.DefaultDiskGroupMode
+	prefs, err := s.settings.GetPreferences()
+	if err != nil {
+		return "", fmt.Errorf("load default disk group mode: %w", err)
 	}
-	return ""
+	return prefs.DefaultDiskGroupMode, nil
 }
 
 // determineDryRunReason returns the structured reason for a dry-run.

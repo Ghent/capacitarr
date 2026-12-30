@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -137,12 +138,15 @@ func (s *AuditLogService) UpsertDryRun(entry db.AuditLogEntry) error {
 
 	// Try to find an existing dry-run entry for the same media
 	var existing db.AuditLogEntry
-	result := s.db.Where(
+	err := s.db.Where(
 		"disk_group_id IS ? AND integration_id IS ? AND external_id = ? AND action = ?",
 		entry.DiskGroupID, entry.IntegrationID, entry.ExternalID, db.ActionDryDelete,
-	).First(&existing)
+	).First(&existing).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("failed to look up dry-run audit entry: %w", err)
+	}
 
-	if result.Error == nil {
+	if err == nil {
 		// Update existing entry
 		return s.db.Model(&existing).Updates(map[string]any{
 			"media_name":     entry.MediaName,
@@ -316,7 +320,9 @@ func (s *AuditLogService) ListPaginated(params AuditListParams) (*AuditListResul
 	orderClause := sortBy + " " + sortDir
 
 	var total int64
-	query.Count(&total)
+	if err := query.Count(&total).Error; err != nil {
+		return nil, fmt.Errorf("failed to count audit logs: %w", err)
+	}
 
 	logs := make([]db.AuditLogEntry, 0)
 	if err := query.Order(orderClause).Limit(params.Limit).Offset(params.Offset).Find(&logs).Error; err != nil {

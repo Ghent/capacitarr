@@ -107,7 +107,10 @@ func RegisterSunsetRoutes(g *echo.Group, reg *services.Registry) {
 			Mapping:       reg.Mapping,
 		}); err != nil {
 			slog.Error("Failed to cancel sunset item", "component", "routes", "id", id, "error", err)
-			return apiError(c, http.StatusNotFound, "Sunset item not found")
+			if errors.Is(err, services.ErrSunsetNotFound) {
+				return apiError(c, http.StatusNotFound, "Sunset item not found")
+			}
+			return apiError(c, http.StatusInternalServerError, "Failed to cancel sunset item")
 		}
 
 		return c.JSON(http.StatusOK, map[string]string{"status": "cancelled"})

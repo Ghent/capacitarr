@@ -282,6 +282,11 @@ func (s *IntegrationService) TestConnection(intType, url, apiKey string, integra
 	var saved *db.IntegrationConfig
 	if integrationID != nil && *integrationID > 0 {
 		existing, err := s.GetByID(uint(*integrationID))
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			slog.Error("Failed to load the saved integration for a connection test",
+				"component", "services", "integrationID", *integrationID, "error", err)
+			return TestConnectionResult{Success: false, Error: "Failed to load the saved integration"}
+		}
 		if err == nil {
 			saved = existing
 			if apiKey == "" || db.IsMaskedKey(apiKey) {
@@ -563,9 +568,8 @@ func (s *IntegrationService) Create(config db.IntegrationConfig) (*db.Integratio
 // Update modifies an existing integration config (full-replace). Production
 // code uses PartialUpdate; this method exists for test convenience.
 func (s *IntegrationService) Update(id uint, config db.IntegrationConfig) (*db.IntegrationConfig, error) {
-	var existing db.IntegrationConfig
-	if err := s.db.First(&existing, id).Error; err != nil {
-		return nil, fmt.Errorf("integration not found: %w", err)
+	if _, err := s.GetByID(id); err != nil {
+		return nil, err
 	}
 
 	config.ID = id
@@ -655,12 +659,12 @@ func (s *IntegrationService) PartialUpdate(id uint, update IntegrationUpdate) (*
 // after deletion, all disk groups are removed immediately since they can
 // no longer be validated by any integration.
 func (s *IntegrationService) Delete(id uint) error {
-	var config db.IntegrationConfig
-	if err := s.db.First(&config, id).Error; err != nil {
-		return fmt.Errorf("integration not found: %w", err)
+	config, err := s.GetByID(id)
+	if err != nil {
+		return err
 	}
 
-	if err := s.db.Delete(&config).Error; err != nil {
+	if err := s.db.Delete(config).Error; err != nil {
 		return fmt.Errorf("failed to delete integration: %w", err)
 	}
 	if s.healthReporter != nil {
@@ -765,7 +769,12 @@ func (s *IntegrationService) GetWithOverrideState(id uint) (*IntegrationResponse
 	resp.APIKey = db.MaskAPIKey(resp.APIKey)
 	if cfg.Type == string(integrations.IntegrationTypeSonarr) && !cfg.ShowLevelOnly {
 		hasSunset, sunsetErr := s.diskGroups.HasSunsetModeForIntegration(id)
-		if sunsetErr == nil && hasSunset {
+		if sunsetErr != nil {
+			// Non-fatal: return the config without override info, as in the list.
+			slog.Error("Failed to check for a sunset disk group", "component", "services",
+				"integrationID", id, "error", sunsetErr)
+		}
+		if hasSunset {
 			resp.ShowLevelOnlyOverride = true
 			resp.ShowLevelOnlyOverrideReason = showLevelOverrideReason
 		}
@@ -785,6 +794,8 @@ func (s *IntegrationService) ListWithOverrideState() ([]IntegrationResponse, err
 	sunsetLinked, sunsetErr := s.diskGroups.SunsetLinkedIntegrationIDs()
 	if sunsetErr != nil {
 		// Non-fatal: return configs without override info rather than failing the list.
+		slog.Error("Failed to load integrations linked to sunset disk groups",
+			"component", "services", "error", sunsetErr)
 		sunsetLinked = nil
 	}
 
@@ -812,9 +823,12 @@ func (s *IntegrationService) ListEnabled() ([]db.IntegrationConfig, error) {
 // DetectEnrichment scans enabled integrations and returns which enrichment
 // services are available (Tautulli, Seerr, Plex/Jellyfin/Emby, Sonarr).
 // Used by RulesService.GetFieldDefinitions() and the rule context endpoint.
-func (s *IntegrationService) DetectEnrichment() EnrichmentPresence {
-	configs, _ := s.ListEnabled()
+func (s *IntegrationService) DetectEnrichment() (EnrichmentPresence, error) {
 	var p EnrichmentPresence
+	configs, err := s.ListEnabled()
+	if err != nil {
+		return p, err
+	}
 	for _, cfg := range configs {
 		switch cfg.Type {
 		case string(integrations.IntegrationTypeTautulli):
@@ -831,7 +845,7 @@ func (s *IntegrationService) DetectEnrichment() EnrichmentPresence {
 			p.HasTracearr = true
 		}
 	}
-	return p
+	return p, nil
 }
 
 // SetTestClient registers an in-memory client for BuildIntegrationRegistry.

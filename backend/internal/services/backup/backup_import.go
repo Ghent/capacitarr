@@ -264,7 +264,11 @@ func (s *BackupService) PreviewImport(envelope SettingsExportEnvelope, sections 
 
 	// --- Preferences preview ---
 	if sections.Preferences && envelope.Preferences != nil {
-		preview.Preferences = s.previewPreferences(envelope.Preferences)
+		prefs, err := s.previewPreferences(envelope.Preferences)
+		if err != nil {
+			return nil, err
+		}
+		preview.Preferences = prefs
 	}
 
 	// --- Integration preview ---
@@ -279,26 +283,40 @@ func (s *BackupService) PreviewImport(envelope SettingsExportEnvelope, sections 
 
 	// --- Notification preview ---
 	if sections.NotificationChannels && len(envelope.NotificationChannels) > 0 {
-		preview.Notifications = s.previewNotifications(envelope.NotificationChannels)
+		channels, err := s.previewNotifications(envelope.NotificationChannels)
+		if err != nil {
+			return nil, err
+		}
+		preview.Notifications = channels
 	}
 
 	// --- Disk group preview ---
 	if sections.DiskGroups && len(envelope.DiskGroups) > 0 && s.diskGroups != nil {
-		preview.DiskGroups = s.previewDiskGroups(envelope.DiskGroups)
+		groups, err := s.previewDiskGroups(envelope.DiskGroups)
+		if err != nil {
+			return nil, err
+		}
+		preview.DiskGroups = groups
 	}
 
 	// --- Sync-mode deletion preview ---
 	if syncMode {
-		preview.Deletions = s.previewDeletions(envelope, sections, allIntegrations)
+		deletions, err := s.previewDeletions(envelope, sections, allIntegrations)
+		if err != nil {
+			return nil, err
+		}
+		preview.Deletions = deletions
 	}
 
 	return preview, nil
 }
 
 // previewPreferences compares import preferences against current values.
-func (s *BackupService) previewPreferences(p *PreferencesExport) *PreferencesResolution {
+func (s *BackupService) previewPreferences(p *PreferencesExport) (*PreferencesResolution, error) {
 	var pref db.PreferenceSet
-	s.db.FirstOrCreate(&pref, db.PreferenceSet{ID: 1})
+	if err := s.db.FirstOrCreate(&pref, db.PreferenceSet{ID: 1}).Error; err != nil {
+		return nil, fmt.Errorf("failed to load preferences for preview: %w", err)
+	}
 
 	changes := make([]FieldChange, 0)
 	addChange := func(field, oldVal, newVal string) {
@@ -323,7 +341,7 @@ func (s *BackupService) previewPreferences(p *PreferencesExport) *PreferencesRes
 	if len(changes) > 0 {
 		action = previewActionUpdate
 	}
-	return &PreferencesResolution{Action: action, Changes: changes}
+	return &PreferencesResolution{Action: action, Changes: changes}, nil
 }
 
 // previewIntegrations checks each imported integration against the current DB.
@@ -434,9 +452,11 @@ func (s *BackupService) previewRules(rules []RuleExport, allIntegrations []db.In
 }
 
 // previewNotifications checks each imported notification channel against the current DB.
-func (s *BackupService) previewNotifications(imports []NotificationExport) []ItemResolution {
+func (s *BackupService) previewNotifications(imports []NotificationExport) ([]ItemResolution, error) {
 	var existing []db.NotificationConfig
-	s.db.Find(&existing)
+	if err := s.db.Find(&existing).Error; err != nil {
+		return nil, fmt.Errorf("failed to load notification channels for preview: %w", err)
+	}
 
 	existMap := make(map[string]*db.NotificationConfig, len(existing))
 	for i := range existing {
@@ -452,14 +472,14 @@ func (s *BackupService) previewNotifications(imports []NotificationExport) []Ite
 			results = append(results, ItemResolution{Name: ne.Name, Type: ne.Type, Action: previewActionCreate})
 		}
 	}
-	return results
+	return results, nil
 }
 
 // previewDiskGroups checks each imported disk group against the current DB.
-func (s *BackupService) previewDiskGroups(imports []DiskGroupExport) []ItemResolution {
+func (s *BackupService) previewDiskGroups(imports []DiskGroupExport) ([]ItemResolution, error) {
 	groups, err := s.diskGroups.List()
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("failed to load disk groups for preview: %w", err)
 	}
 	existMap := make(map[string]*db.DiskGroup, len(groups))
 	for i := range groups {
@@ -485,11 +505,11 @@ func (s *BackupService) previewDiskGroups(imports []DiskGroupExport) []ItemResol
 			results = append(results, ItemResolution{Name: dge.MountPath, Action: previewActionCreate})
 		}
 	}
-	return results
+	return results, nil
 }
 
 // previewDeletions computes what existing items would be deleted in sync mode.
-func (s *BackupService) previewDeletions(envelope SettingsExportEnvelope, sections ImportSections, allIntegrations []db.IntegrationConfig) *DeletionPreview {
+func (s *BackupService) previewDeletions(envelope SettingsExportEnvelope, sections ImportSections, allIntegrations []db.IntegrationConfig) (*DeletionPreview, error) {
 	del := &DeletionPreview{}
 
 	if sections.Integrations && len(envelope.Integrations) > 0 {
@@ -506,7 +526,9 @@ func (s *BackupService) previewDeletions(envelope SettingsExportEnvelope, sectio
 
 	if sections.Rules && len(envelope.Rules) > 0 {
 		var existingRules []db.CustomRule
-		s.db.Find(&existingRules)
+		if err := s.db.Find(&existingRules).Error; err != nil {
+			return nil, fmt.Errorf("failed to load rules for preview: %w", err)
+		}
 		// In sync mode all existing rules are replaced, so report them
 		for _, r := range existingRules {
 			del.Rules = append(del.Rules, r.Field+" "+r.Operator+" "+r.Value)
@@ -515,7 +537,9 @@ func (s *BackupService) previewDeletions(envelope SettingsExportEnvelope, sectio
 
 	if sections.NotificationChannels && len(envelope.NotificationChannels) > 0 {
 		var existingNC []db.NotificationConfig
-		s.db.Find(&existingNC)
+		if err := s.db.Find(&existingNC).Error; err != nil {
+			return nil, fmt.Errorf("failed to load notification channels for preview: %w", err)
+		}
 		importedKeys := make(map[string]bool, len(envelope.NotificationChannels))
 		for _, ne := range envelope.NotificationChannels {
 			importedKeys[ne.Type+":"+ne.Name] = true
@@ -529,24 +553,25 @@ func (s *BackupService) previewDeletions(envelope SettingsExportEnvelope, sectio
 
 	if sections.DiskGroups && len(envelope.DiskGroups) > 0 && s.diskGroups != nil {
 		groups, err := s.diskGroups.List()
-		if err == nil {
-			importedPaths := make(map[string]bool, len(envelope.DiskGroups))
-			for _, dge := range envelope.DiskGroups {
-				importedPaths[dge.MountPath] = true
-			}
-			for _, g := range groups {
-				if !importedPaths[g.MountPath] {
-					del.DiskGroups = append(del.DiskGroups, g.MountPath)
-				}
+		if err != nil {
+			return nil, fmt.Errorf("failed to load disk groups for preview: %w", err)
+		}
+		importedPaths := make(map[string]bool, len(envelope.DiskGroups))
+		for _, dge := range envelope.DiskGroups {
+			importedPaths[dge.MountPath] = true
+		}
+		for _, g := range groups {
+			if !importedPaths[g.MountPath] {
+				del.DiskGroups = append(del.DiskGroups, g.MountPath)
 			}
 		}
 	}
 
 	// Return nil if nothing would be deleted
 	if len(del.Rules) == 0 && len(del.Integrations) == 0 && len(del.Notifications) == 0 && len(del.DiskGroups) == 0 {
-		return nil
+		return nil, nil
 	}
-	return del
+	return del, nil
 }
 
 // CommitImport executes the import using user-provided overrides for rule
