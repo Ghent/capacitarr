@@ -108,6 +108,7 @@ func TestMetricsRoutes_RequireAuth(t *testing.T) {
 		"/api/worker/stats",
 		"/api/lifetime-stats",
 		"/api/dashboard-stats",
+		"/api/dashboard-history",
 	}
 
 	for _, endpoint := range endpoints {
@@ -120,5 +121,21 @@ func TestMetricsRoutes_RequireAuth(t *testing.T) {
 				t.Errorf("Expected 401 for unauthenticated request to %s, got %d", endpoint, rec.Code)
 			}
 		})
+	}
+}
+
+func TestGetDashboardHistory_Range(t *testing.T) {
+	e := testutil.SetupTestServer(t, testutil.SetupTestDB(t))
+
+	for query, want := range map[string]int{
+		"": http.StatusOK, "?range=90d": http.StatusOK,
+		"?range=91d": http.StatusBadRequest, "?range=-1d": http.StatusBadRequest, "?range=all": http.StatusBadRequest,
+	} {
+		req := testutil.AuthenticatedRequest(t, http.MethodGet, "/api/dashboard-history"+query, nil)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("range %q: expected %d, got %d: %s", query, want, rec.Code, rec.Body.String())
+		}
 	}
 }

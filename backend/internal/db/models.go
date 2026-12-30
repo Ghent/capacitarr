@@ -133,6 +133,15 @@ type LibraryHistory struct {
 	CreatedAt     time.Time `json:"createdAt"`
 }
 
+// DeletionRecord is one item deleted from a disk group, for the dashboard chart. It
+// is written together with the activity log's entry and never changed.
+type DeletionRecord struct {
+	ID          uint      `gorm:"primarykey"`
+	DiskGroupID uint      `gorm:"index;not null"` // FK to DiskGroup (ON DELETE CASCADE)
+	SizeBytes   int64     `gorm:"not null;default:0"`
+	DeletedAt   time.Time `gorm:"index;not null"`
+}
+
 // PreferenceSet stores global application settings (engine modes, thresholds,
 // analytics config). Scoring factor weights are stored separately in the
 // scoring_factor_weights table — see ScoringFactorWeight.

@@ -179,18 +179,10 @@ func (s *EngineService) GetHistory(since time.Duration) ([]EngineHistoryPoint, e
 	return points, nil
 }
 
-// PruneOldStats keeps only the most recent N engine run stats entries.
-func (s *EngineService) PruneOldStats(keep int) (int64, error) {
-	// Get the Nth newest run_at timestamp
-	var cutoffRows []db.EngineRunStats
-	if err := s.db.Order("run_at desc").Offset(keep).Limit(1).Find(&cutoffRows).Error; err != nil {
-		return 0, fmt.Errorf("failed to find engine run stats to prune: %w", err)
-	}
-	if len(cutoffRows) == 0 {
-		return 0, nil // fewer than `keep` entries exist
-	}
-
-	result := s.db.Where("run_at <= ?", cutoffRows[0].RunAt).Delete(&db.EngineRunStats{})
+// PruneOldStats deletes engine run stats older than the given number of days.
+func (s *EngineService) PruneOldStats(days int) (int64, error) {
+	cutoff := time.Now().UTC().AddDate(0, 0, -days)
+	result := s.db.Where("run_at < ?", cutoff).Delete(&db.EngineRunStats{})
 	if result.Error != nil {
 		return 0, fmt.Errorf("failed to prune engine run stats: %w", result.Error)
 	}

@@ -166,7 +166,7 @@ const props = defineProps<{
   group: DiskGroup;
   /** Whether another disk has the same mount path. */
   showDiskNumber?: boolean;
-  /** Date range from the dashboard dropdown (e.g. '1h', '6h', '24h', '7d', '30d', 'all') */
+  /** Date range from the dashboard dropdown (e.g. '1h', '6h', '24h', '7d', '30d', '90d') */
   dateRange?: string;
 }>();
 

@@ -448,6 +448,37 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /dashboard-history:
+    get:
+      operationId: getDashboardHistory
+      tags: [Dashboard]
+      summary: Get the data of the dashboard charts
+      description: |
+        Returns disk usage, cleanups, and engine run durations, reduced to a
+        number of points that is quick to draw. For ranges over 24 hours, a
+        duration point is the slowest run of its period.
+      parameters:
+        - name: range
+          in: query
+          description: Time range, such as `1h`, `24h`, or `7d`. At most `90d`.
+          schema:
+            type: string
+            default: "30d"
+            example: "7d"
+      responses:
+        "200":
+          description: Dashboard chart data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardHistory"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
   /lifetime-stats:
     get:
       operationId: getLifetimeStats
@@ -4114,6 +4145,86 @@ components:
         - failed
 
     # ---- Dashboard Stats ----
+    DashboardHistory:
+      type: object
+      properties:
+        disks:
+          type: array
+          items:
+            $ref: "#/components/schemas/DiskUsageHistory"
+        cleanups:
+          type: array
+          description: What was deleted from each disk group
+          items:
+            $ref: "#/components/schemas/CleanupPoint"
+        runs:
+          $ref: "#/components/schemas/RunDurationHistory"
+      required: [disks, cleanups, runs]
+
+    DiskUsageHistory:
+      type: object
+      properties:
+        diskGroupId:
+          type: integer
+        points:
+          type: array
+          description: Measurements, then hourly, daily, and weekly averages for older times
+          items:
+            type: object
+            properties:
+              timestamp:
+                type: string
+                format: date-time
+              usedBytes:
+                type: integer
+                format: int64
+              totalBytes:
+                type: integer
+                format: int64
+            required: [timestamp, usedBytes, totalBytes]
+      required: [diskGroupId, points]
+
+    CleanupPoint:
+      type: object
+      properties:
+        diskGroupId:
+          type: integer
+        timestamp:
+          type: string
+          format: date-time
+        deleted:
+          type: integer
+          description: Number of items deleted
+        freedBytes:
+          type: integer
+          format: int64
+      required: [diskGroupId, timestamp, deleted, freedBytes]
+
+    RunDurationHistory:
+      type: object
+      description: How long engine runs took to check the media, without the deletions
+      properties:
+        points:
+          type: array
+          items:
+            type: object
+            properties:
+              timestamp:
+                type: string
+                format: date-time
+              durationMs:
+                type: integer
+                format: int64
+            required: [timestamp, durationMs]
+        typicalMs:
+          type: integer
+          format: int64
+          description: The median duration
+        slowestMs:
+          type: integer
+          format: int64
+      required: [points, typicalMs, slowestMs]
+
     DashboardStats:
       type: object
       properties:
