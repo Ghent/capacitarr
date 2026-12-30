@@ -112,16 +112,16 @@ type processItem struct {
 // evaluationContext bundles all per-cycle state needed by the sub-functions
 // extracted from the original god function. Passed by pointer to avoid copying.
 type evaluationContext struct {
-	group        db.DiskGroup
-	groupAcc     *GroupAccumulator
-	activeMounts []string
-	allItems     []integrations.MediaItem
-	registry     *integrations.IntegrationRegistry
-	runStatsID   uint
-	prefs        db.PreferenceSet
-	weights      map[string]int
-	rules        []db.CustomRule
-	evalCtx      *engine.EvaluationContext
+	group      db.DiskGroup
+	groupAcc   *GroupAccumulator
+	layout     db.DiskLayout
+	allItems   []integrations.MediaItem
+	registry   *integrations.IntegrationRegistry
+	runStatsID uint
+	prefs      db.PreferenceSet
+	weights    map[string]int
+	rules      []db.CustomRule
+	evalCtx    *engine.EvaluationContext
 
 	// Lazy-initialized caches shared across sub-functions.
 	snoozedKeys            map[string]bool
@@ -146,9 +146,9 @@ type evaluationContext struct {
 // (score → filter → expand → dispatchByMode). Returns the number of items
 // handed to the executor this cycle (live / dry-run jobs, plus sunset
 // escalate releases). The acc accumulator collects per-run metrics across
-// multiple disk group evaluations. activeMounts lists the mounts of every disk
-// group in this run, so that an item counts toward one group only.
-func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup, activeMounts []string, allItems []integrations.MediaItem, registry *integrations.IntegrationRegistry, runStatsID uint, prefs db.PreferenceSet, weights map[string]int, rules []db.CustomRule, evalCtx *engine.EvaluationContext) int {
+// multiple disk group evaluations. layout holds every disk in this
+// run, so that an item counts toward one group only.
+func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup, layout db.DiskLayout, allItems []integrations.MediaItem, registry *integrations.IntegrationRegistry, runStatsID uint, prefs db.PreferenceSet, weights map[string]int, rules []db.CustomRule, evalCtx *engine.EvaluationContext) int {
 	effectiveTotal := group.EffectiveTotalBytes()
 	if effectiveTotal == 0 {
 		slog.Warn("Disk group effective total is 0, skipping evaluation",
@@ -212,7 +212,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 	ectx := &evaluationContext{
 		group:                  group,
 		groupAcc:               groupAcc,
-		activeMounts:           activeMounts,
+		layout:                 layout,
 		allItems:               withoutShowsThatHaveSeasons(allItems),
 		registry:               registry,
 		runStatsID:             runStatsID,
@@ -328,7 +328,7 @@ func (o *Orchestrator) scoreCandidates(ectx *evaluationContext, currentPct float
 	normalizedMount := normalizePath(ectx.group.MountPath)
 	var diskItems []integrations.MediaItem
 	for _, item := range ectx.allItems {
-		if mount, ok := db.BestMount(item.Path, ectx.activeMounts); ok && mount == ectx.group.MountPath {
+		if disk, ok := ectx.layout.DiskOf(item.IntegrationID, item.Path); ok && disk == ectx.group.DiskID() {
 			diskItems = append(diskItems, item)
 		}
 	}

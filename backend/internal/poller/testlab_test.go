@@ -8,6 +8,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"capacitarr/internal/db"
+	"capacitarr/internal/db/dbtest"
 	"capacitarr/internal/engine"
 	"capacitarr/internal/services"
 	"capacitarr/internal/testlab"
@@ -170,5 +171,116 @@ func TestLab_DisagreeingAppsAreNotCleanedUp(t *testing.T) {
 				t.Errorf("deleted from %s: %s %s %s", r.Service, r.Method, r.URI, r.Body)
 			}
 		})
+	}
+}
+
+// chooseDisks answers which disk each app uses at /media.
+func chooseDisks(t *testing.T, reg *services.Registry, disks map[string]int) {
+	t.Helper()
+	configs, err := reg.Integration.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range configs {
+		if number, ok := disks[c.Name]; ok {
+			if err := reg.DB.Create(&db.DiskChoice{MountPath: "/media", IntegrationID: c.ID, DiskNumber: number}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// Once the user chose the disks, each one is measured on its own, and only its own
+// apps lose media. Apps that share a disk free the space once, not once each.
+func TestLab_ChosenDisksAreCleanedUpSeparately(t *testing.T) {
+	for scenario, disks := range map[string]map[string]int{
+		"different-disks":  {"radarr": 1, "sonarr": 2},
+		"equal-size-disks": {"radarr": 1, "sonarr": 2},
+		"three-apps":       {"radarr": 1, "radarr-4k": 1, "sonarr": 2},
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			p, reg, lab := setupLab(t, scenario, db.ModeAuto)
+			chooseDisks(t, reg, disks)
+
+			p.poll()
+			groups, err := reg.DiskGroup.List()
+			if err != nil || len(groups) != 2 {
+				t.Fatalf("disk groups = %+v (error %v), want 2", groups, err)
+			}
+			used := map[int]int64{}
+			for _, g := range groups {
+				used[g.DiskNumber] = g.UsedBytes / testlab.GB
+				// Prove that disk 2 is spared for its usage, not for its mode.
+				if err := reg.DB.Model(&g).Update("mode", db.ModeAuto).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if used[1] != 900 || used[2] != 200 {
+				t.Errorf("used GB by disk = %v, want 900 and 200", used)
+			}
+
+			// Let the deletions finish, then check that later runs find nothing to do.
+			for range 3 {
+				time.Sleep(300 * time.Millisecond)
+				p.poll()
+			}
+			for _, r := range lab.Requests(testlab.Changes) {
+				if r.Service == "sonarr" {
+					t.Errorf("deleted from the disk with free space: %s %s", r.Method, r.URI)
+				}
+			}
+			groups, err = reg.DiskGroup.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, g := range groups {
+				// The target is 750 GB. The largest movie is 80 GB, so freeing twice
+				// the needed 150 GB would end up below this range.
+				if left := g.UsedBytes / testlab.GB; g.DiskNumber == 1 && (left > 750 || left <= 670) {
+					t.Errorf("disk 1 has %d GB left in use, want just under 750", left)
+				}
+			}
+		})
+	}
+}
+
+// A new app on a path with several disks could be on any of them.
+func TestLab_AppWithoutADiskIsLeftAlone(t *testing.T) {
+	p, reg, lab := setupLab(t, "three-apps", db.ModeAuto)
+	chooseDisks(t, reg, map[string]int{"radarr": 1, "sonarr": 2})
+
+	p.poll()
+	time.Sleep(300 * time.Millisecond)
+
+	changed := map[string]int{}
+	for _, r := range lab.Requests(testlab.Changes) {
+		changed[r.Service]++
+	}
+	if changed["radarr"] == 0 || len(changed) != 1 {
+		t.Errorf("deletions by app = %v, want only radarr", changed)
+	}
+}
+
+func TestLab_UnreadableDiskChoicesStopTheRun(t *testing.T) {
+	p, reg, lab := setupLab(t, "shared-disk", db.ModeAuto)
+	events := reg.Bus.Subscribe()
+	defer reg.Bus.Unsubscribe(events)
+	dbtest.Fail(t, reg.DB, dbtest.Read, "disk_choices", 0)
+
+	p.poll()
+	time.Sleep(200 * time.Millisecond)
+
+	if changes := lab.Requests(testlab.Changes); len(changes) != 0 {
+		t.Errorf("deleted without knowing the disks: %+v", changes)
+	}
+	for {
+		select {
+		case e := <-events:
+			if e.EventType() == "engine_error" {
+				return
+			}
+		default:
+			t.Fatal("the failure was not reported")
+		}
 	}
 }

@@ -69,16 +69,20 @@ func (s *WatchAnalyticsService) filterItemsByDiskGroup(items []integrations.Medi
 	if err != nil {
 		return items
 	}
+	choices, err := s.diskGroups.DiskChoices()
+	if err != nil {
+		return items
+	}
 	// A stale group's mount is gone, so only the requested one can still match.
-	mounts := []string{group.MountPath}
+	layout := db.DiskLayout{Disks: []db.DiskID{group.DiskID()}, Choices: choices}
 	for _, g := range groups {
 		if g.StaleSince == nil {
-			mounts = append(mounts, g.MountPath)
+			layout.Disks = append(layout.Disks, g.DiskID())
 		}
 	}
 	filtered := make([]integrations.MediaItem, 0, len(items)/2)
 	for _, item := range items {
-		if mount, ok := db.BestMount(item.Path, mounts); ok && mount == group.MountPath {
+		if disk, ok := layout.DiskOf(item.IntegrationID, item.Path); ok && disk == group.DiskID() {
 			filtered = append(filtered, item)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"capacitarr/internal/db"
+	"capacitarr/internal/integrations"
 )
 
 func TestDiskChoices(t *testing.T) {
@@ -34,6 +35,9 @@ func TestDiskChoices(t *testing.T) {
 	if err := saveDiskChoices(database, "/media", map[uint]int{2: 3}); err != nil {
 		t.Fatal(err)
 	}
+	if err := saveDiskChoices(database, "/backup", map[uint]int{1: 2}); err != nil {
+		t.Fatal(err)
+	}
 	want("changed answer", map[uint]int{1: 1, 2: 3, 3: 2})
 
 	for name, disks := range map[string]map[uint]int{"disk 0": {1: 0}, "unknown integration": {99: 1}} {
@@ -55,4 +59,79 @@ func TestDiskChoices(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("after an integration is deleted", map[uint]int{1: 1, 2: 3})
+}
+
+// Two apps on different disks at one path, and a third that has not been asked.
+func splitDisks(t *testing.T) (svc *DiskGroupService, radarr, sonarr, unknown uint) {
+	t.Helper()
+	database := setupTestDB(t)
+	svc = NewDiskGroupService(database, newTestBus(t))
+	radarr, sonarr, unknown = *seedTestIntegration(t, database), *seedTestIntegration(t, database), *seedTestIntegration(t, database)
+	if err := saveDiskChoices(database, "/media", map[uint]int{radarr: 1, sonarr: 2}); err != nil {
+		t.Fatal(err)
+	}
+	return svc, radarr, sonarr, unknown
+}
+
+func TestDiskGroupService_DisksAtOnePath(t *testing.T) {
+	svc, radarr, sonarr, unknown := splitDisks(t)
+	svc.SetSettingsReader(&mockSettingsReaderForDiskGroup{mode: db.ModeAuto})
+	svc.SetItemPathSource(itemPathsByID{"item": "/media/Firefly"})
+
+	first, err := svc.Upsert(integrations.DiskSpace{Path: "/media", TotalBytes: 1000, FreeBytes: 100}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.Upsert(integrations.DiskSpace{Path: "/media", TotalBytes: 800, FreeBytes: 700}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == second.ID || first.UsedBytes != 900 || second.UsedBytes != 100 {
+		t.Errorf("disks were mixed up: %+v and %+v", first, second)
+	}
+	if first.Mode != db.ModeAuto || second.Mode != db.ModeDryRun {
+		t.Errorf("modes = %s and %s, want the default and dry-run", first.Mode, second.Mode)
+	}
+	for id, groupID := range map[uint]uint{radarr: first.ID, sonarr: second.ID} {
+		if err := svc.SyncIntegrationLinks(groupID, []uint{id}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := svc.ResolveForItem(id, "item"); err != nil || got == nil || got.ID != groupID {
+			t.Errorf("item of integration %d is on %+v (error %v), want group %d", id, got, err, groupID)
+		}
+	}
+	// No group is linked, so nothing says which mode applies.
+	if got, err := svc.ResolveForItem(unknown, "item"); err != nil || got != nil {
+		t.Errorf("item of an unknown disk is on %+v (error %v), want none", got, err)
+	}
+
+	// One disk going offline must not hide behind the other.
+	if stale, err := svc.ReconcileActiveDisks(map[db.DiskID]bool{first.DiskID(): true}); err != nil || stale != 1 {
+		t.Errorf("stale = %d (error %v), want 1", stale, err)
+	}
+	if got, err := svc.GetByID(second.ID); err != nil || got.StaleSince == nil {
+		t.Errorf("disk 2 = %+v (error %v), want it stale", got, err)
+	}
+}
+
+func TestIntegrationService_SaveDisksUsesTheChosenDisk(t *testing.T) {
+	groups, radarr, sonarr, unknown := splitDisks(t)
+	svc := NewIntegrationService(groups.db, newTestBus(t))
+	svc.SetDiskGroupService(groups)
+	for id, used := range map[uint]int64{radarr: 900, sonarr: 100, unknown: 500} {
+		if err := svc.saveDisks(id, []integrations.DiskSpace{{Path: "/media", TotalBytes: 1000, FreeBytes: 1000 - used}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := groups.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int]int64{}
+	for _, g := range list {
+		got[g.DiskNumber] = g.UsedBytes
+	}
+	if want := map[int]int64{1: 900, 2: 100}; !maps.Equal(got, want) {
+		t.Errorf("used bytes by disk = %v, want %v", got, want)
+	}
 }

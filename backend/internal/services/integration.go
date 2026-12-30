@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -78,7 +79,8 @@ var genreSuggestions = []integrations.NameValue{
 // DiskGroupManager provides disk group operations needed by IntegrationService.
 // Defined here to avoid import cycles between IntegrationService and DiskGroupService.
 type DiskGroupManager interface {
-	Upsert(disk integrations.DiskSpace) (*db.DiskGroup, error)
+	Upsert(disk integrations.DiskSpace, number int) (*db.DiskGroup, error)
+	DiskChoices() (db.DiskChoices, error)
 	RemoveAll() (int64, error)    // Immediate hard delete — used by IntegrationService.Delete() (deliberate user action)
 	MarkAllStale() (int64, error) // Soft-delete — used by poller (involuntary, all integrations disabled)
 	HasSunsetModeForIntegration(integrationID uint) (bool, error)
@@ -969,6 +971,29 @@ type SyncResult struct {
 	MediaError string                   `json:"mediaError,omitempty"`
 }
 
+// saveDisks updates the disk groups of the disks that an integration reported. It
+// skips a disk if the user has not said yet which one the integration uses.
+func (s *IntegrationService) saveDisks(integrationID uint, disks []integrations.DiskSpace) error {
+	choices, err := s.diskGroups.DiskChoices()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, d := range disks {
+		d.Path = strings.ReplaceAll(d.Path, `\`, "/") // As the poller does
+		number, ok := choices.NumberFor(d.Path, integrationID)
+		if !ok {
+			slog.Warn("Skipping a disk until the user chooses which one the integration uses",
+				"component", "services", "integrationID", integrationID, "path", d.Path)
+			continue
+		}
+		if _, err := s.diskGroups.Upsert(d, number); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // SyncAll fetches data from all enabled integrations: tests connections,
 // retrieves disk space (upserting DiskGroups), and counts media items.
 // Uses the factory+capability pattern to discover what each integration supports.
@@ -1026,14 +1051,10 @@ func (s *IntegrationService) SyncAll() ([]SyncResult, error) {
 			} else {
 				result.DiskSpace = disks
 				if s.diskGroups != nil {
-					for _, d := range disks {
-						if _, upsertErr := s.diskGroups.Upsert(d); upsertErr != nil {
-							slog.Error("Failed to upsert disk group during sync",
-								"component", "services", "path", d.Path, "error", upsertErr)
-							if result.DiskError == "" {
-								result.DiskError = upsertErr.Error()
-							}
-						}
+					if saveErr := s.saveDisks(cfg.ID, disks); saveErr != nil {
+						slog.Error("Failed to save disks during sync",
+							"component", "services", "integrationID", cfg.ID, "error", saveErr)
+						result.DiskError = saveErr.Error()
 					}
 				}
 			}

@@ -31,7 +31,7 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - The sunset queue decides whether a hold may be deleted. The deletion worker checks that the hold is still claimed right before it deletes.
 - Turning deletions off or rescheduling an item must not consume its sunset hold. Both release the hold, unlike clearing the deletion queue.
 - Sunset keeps existing holds when usage falls below the sunset threshold. Escalation happens only at the critical threshold.
-- An item belongs to one disk group: the most specific mount that holds its path, matched by whole directory names. Use `db.BestMount`, never a string prefix.
+- An item belongs to one disk group: the most specific mount that holds its path, matched by whole directory names. If several disks have that path, the disk that the user chose for the item's integration decides. Use `db.DiskLayout.DiskOf`, never a string prefix or the path alone. An integration without a choice on such a path belongs to no group.
 - A show that has season items is never a candidate, even if its seasons are protected or snoozed. Remove such shows before scoring or selecting anything. To delete whole shows, the seasons are removed instead ("show level only", or a linked sunset group). Match seasons to shows by ID, because titles are not unique.
 - Approval and sunset stay in separate tables. Do not add a fifth mode pill.
 

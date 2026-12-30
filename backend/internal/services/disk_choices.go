@@ -9,18 +9,14 @@ import (
 	"capacitarr/internal/db"
 )
 
-// DiskChoices maps a mount path to the disk number that the user chose for each
-// integration. Integrations without a choice are missing.
-type DiskChoices map[string]map[uint]int
-
 // DiskChoices returns every stored choice, including those of integrations that
 // are offline or disabled.
-func (s *DiskGroupService) DiskChoices() (DiskChoices, error) {
+func (s *DiskGroupService) DiskChoices() (db.DiskChoices, error) {
 	var rows []db.DiskChoice
 	if err := s.db.Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("failed to load disk choices: %w", err)
 	}
-	choices := make(DiskChoices)
+	choices := make(db.DiskChoices)
 	for _, r := range rows {
 		if choices[r.MountPath] == nil {
 			choices[r.MountPath] = make(map[uint]int)

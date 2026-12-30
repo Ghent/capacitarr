@@ -37,6 +37,7 @@ type RulesProvider interface {
 type DiskGroupLister interface {
 	List() ([]db.DiskGroup, error)
 	GetByID(id uint) (*db.DiskGroup, error)
+	DiskChoices() (db.DiskChoices, error)
 }
 
 // ApprovalQueueReader provides read access to approval queue items.

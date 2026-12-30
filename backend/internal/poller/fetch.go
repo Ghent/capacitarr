@@ -6,19 +6,20 @@ import (
 	"sync"
 	"time"
 
+	"capacitarr/internal/db"
 	"capacitarr/internal/integrations"
 	"capacitarr/internal/services"
 )
 
 // fetchResult holds the aggregated results from fetching all integration data.
 type fetchResult struct {
-	allItems          []integrations.MediaItem
-	rootFolders       map[string]bool
-	diskMap           map[string]integrations.DiskSpace
-	mountIntegrations map[string][]uint // mount path → integration IDs that reported it
-	registry          *integrations.IntegrationRegistry
-	pipeline          *integrations.EnrichmentPipeline
-	anyDiskSuccess    bool // true if at least one disk reporter returned data without error
+	allItems         []integrations.MediaItem
+	rootFolders      map[string]bool
+	disks            map[db.DiskID]integrations.DiskSpace
+	diskIntegrations map[db.DiskID][]uint // disk → integration IDs that use it
+	registry         *integrations.IntegrationRegistry
+	pipeline         *integrations.EnrichmentPipeline
+	anyDiskSuccess   bool // true if at least one disk reporter returned data without error
 }
 
 // mediaFetchResult holds the outcome of a single media source fetch goroutine.
@@ -51,11 +52,13 @@ type diskFetchResult struct {
 // Media fetches and disk fetches are parallelized within each section using
 // goroutines. Results are merged sequentially after all goroutines complete
 // to preserve deterministic logging and avoid concurrent map writes.
-func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc *services.IntegrationHealthService) fetchResult {
+//
+// choices tells apart different disks that the integrations report at one path.
+func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc *services.IntegrationHealthService, choices db.DiskChoices) fetchResult {
 	result := fetchResult{
-		rootFolders:       make(map[string]bool),
-		diskMap:           make(map[string]integrations.DiskSpace),
-		mountIntegrations: make(map[string][]uint),
+		rootFolders:      make(map[string]bool),
+		disks:            make(map[db.DiskID]integrations.DiskSpace),
+		diskIntegrations: make(map[db.DiskID][]uint),
 	}
 
 	// Build the capability-based registry using factory pattern
@@ -280,14 +283,17 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 			slog.Debug("Disk space entry found", "component", "poller",
 				"integrationID", dr.id, "path", d.Path,
 				"totalBytes", d.TotalBytes, "freeBytes", d.FreeBytes)
-			if existing, ok := result.diskMap[d.Path]; ok {
-				if d.TotalBytes > existing.TotalBytes {
-					result.diskMap[d.Path] = d
-				}
-			} else {
-				result.diskMap[d.Path] = d
+			number, ok := choices.NumberFor(d.Path, dr.id)
+			if !ok {
+				slog.Warn("Skipping a disk until the user chooses which one the integration uses",
+					"component", "poller", "integrationID", dr.id, "path", d.Path)
+				continue
 			}
-			result.mountIntegrations[d.Path] = append(result.mountIntegrations[d.Path], dr.id)
+			disk := db.DiskID{MountPath: d.Path, Number: number}
+			if existing, ok := result.disks[disk]; !ok || d.TotalBytes > existing.TotalBytes {
+				result.disks[disk] = d
+			}
+			result.diskIntegrations[disk] = append(result.diskIntegrations[disk], dr.id)
 		}
 	}
 
