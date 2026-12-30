@@ -180,3 +180,8 @@ func (m *mockApprovalSnoozer) CreateSnoozedEntry(name, mediaType string, integra
 func (*mockDiskGroupModeReader) PauseForStuckDeletion(db.StuckDeletion) uint { return 0 }
 func (*mockDiskGroupModeReader) ListStuckDeletions() []db.StuckDeletion      { return nil }
 func (*mockDiskGroupModeReader) EndStuckDeletion(db.StuckDeletion)           {}
+
+// noProtection is a ProtectionChecker without rules.
+type noProtection struct{}
+
+func (noProtection) FindProtection(uint, string, string) (*Protection, error) { return nil, nil }

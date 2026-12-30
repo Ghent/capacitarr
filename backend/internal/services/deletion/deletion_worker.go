@@ -168,13 +168,16 @@ drainLoop:
 }
 
 // willCancel reports whether processJob will cancel a job instead of deleting it:
-// the user cancelled it, or its disk group was paused or changed its mode since it
-// was queued.
+// the user cancelled it, or since it was queued, a rule protects it or its disk group
+// was paused or changed its mode.
 func (s *DeletionService) willCancel(job deleteJob) bool {
 	if s.isJobCancelled(job) {
 		return true
 	}
 	if paused, err := s.isPaused(job); err == nil && paused {
+		return true
+	}
+	if protection, err := s.findProtection(job); err == nil && protection != nil {
 		return true
 	}
 	if job.EnqueuedMode == "" {
@@ -198,7 +201,7 @@ func (s *DeletionService) processJob(job deleteJob) {
 
 	// Check cancellation skip-list before doing any work.
 	if s.isJobCancelled(job) {
-		s.finishCancelled(job, factorsJSON, "job was cancelled")
+		s.finishCancelled(job, factorsJSON, reasonCancelled)
 		return
 	}
 
@@ -250,6 +253,22 @@ func (s *DeletionService) processJob(job deleteJob) {
 		}
 	}
 
+	// The rules may have changed since the job was queued. This also covers items that
+	// the user deleted or approved.
+	protection, err := s.findProtection(job)
+	if err != nil {
+		s.failUnchecked(job, "check protection rules", err)
+		s.returnApproval(job)
+		return
+	}
+	if protection != nil {
+		// Show the rule in the audit log instead of the old score.
+		job.Score, job.Factors = 0, protection.Factors
+		s.finishCancelled(job, marshalFactors(job), "protected by a rule: "+protection.Reason)
+		s.returnApproval(job)
+		return
+	}
+
 	// Re-read DeletionsEnabled at processing time (not enqueue time) as a safety net.
 	deletionsEnabled := false
 	if prefs, err := s.settings.GetPreferences(); err == nil {
@@ -262,7 +281,7 @@ func (s *DeletionService) processJob(job deleteJob) {
 	}
 
 	if !s.beginDeletion(job) {
-		s.finishCancelled(job, factorsJSON, "job was cancelled")
+		s.finishCancelled(job, factorsJSON, reasonCancelled)
 		return
 	}
 	s.executeDeletion(job, factorsJSON)
@@ -281,6 +300,11 @@ func (s *DeletionService) isPaused(job deleteJob) (bool, error) {
 	return group.Paused(), nil
 }
 
+// findProtection returns the rule that protects the item of a job, or nil.
+func (s *DeletionService) findProtection(job deleteJob) (*Protection, error) {
+	return s.protection.FindProtection(job.Item.IntegrationID, job.Item.ExternalID, job.CollectionGroup)
+}
+
 // failUnchecked fails a job without deleting anything, because a check that it
 // depends on could not be made.
 func (s *DeletionService) failUnchecked(job deleteJob, check string, err error) {
@@ -297,6 +321,9 @@ func (s *DeletionService) failUnchecked(job deleteJob, check string, err error) 
 	})
 	s.publishProgress()
 }
+
+// reasonCancelled is the reason of a job that the user cancelled.
+const reasonCancelled = "job was cancelled"
 
 // finishCancelled records a job that ends without deleting anything.
 func (s *DeletionService) finishCancelled(job deleteJob, factorsJSON []byte, reason string) {
@@ -338,11 +365,15 @@ func (s *DeletionService) recordCancelled(job deleteJob, factorsJSON []byte, rea
 		slog.Error("Failed to create audit log entry", "component", "services", "error", err)
 	}
 
-	s.bus.Publish(events.DeletionCancelledEvent{
+	event := events.DeletionCancelledEvent{
 		MediaName: job.Item.Title,
 		MediaType: string(job.Item.Type),
 		SizeBytes: job.Item.SizeBytes,
-	})
+	}
+	if reason != reasonCancelled {
+		event.Reason = reason
+	}
+	s.bus.Publish(event)
 
 	slog.Info("Deletion cancelled", "component", "services",
 		"media", job.Item.Title, "reason", reason)

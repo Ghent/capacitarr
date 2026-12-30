@@ -74,12 +74,13 @@ func (e DeletionQueuedEvent) EventMessage() string {
 	return fmt.Sprintf("Queued for deletion: %s", e.MediaName)
 }
 
-// DeletionCancelledEvent is published when a queued deletion is cancelled
-// by the user before it executes.
+// DeletionCancelledEvent is published when a queued deletion ends before it
+// executes. Reason is empty if the user cancelled it.
 type DeletionCancelledEvent struct {
 	MediaName string `json:"mediaName"`
 	MediaType string `json:"mediaType"`
 	SizeBytes int64  `json:"sizeBytes"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 // EventType implements Event.
@@ -87,6 +88,9 @@ func (e DeletionCancelledEvent) EventType() string { return "deletion_cancelled"
 
 // EventMessage implements Event.
 func (e DeletionCancelledEvent) EventMessage() string {
+	if e.Reason != "" {
+		return fmt.Sprintf("Deletion cancelled: %s (%s)", e.MediaName, e.Reason)
+	}
 	return fmt.Sprintf("Deletion cancelled: %s", e.MediaName)
 }
 

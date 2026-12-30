@@ -447,6 +447,7 @@ func TestReview_ConcurrentHandoffQueuesOnce(t *testing.T) {
 	database, bus, svc := setupSunsetTest(t)
 	deletionSvc := NewDeletionService(bus, NewAuditLogService(database))
 	deletionSvc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeSunset},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -505,6 +506,7 @@ func TestReview_DoesNotStripCommsBeforeHandoff(t *testing.T) {
 	database, bus, svc := setupSunsetTest(t)
 	deletionSvc := NewDeletionService(bus, NewAuditLogService(database))
 	deletionSvc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: false, executionMode: db.ModeSunset},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -556,6 +558,7 @@ func TestEscalate_SkipsHoldsToKeep(t *testing.T) {
 	database, bus, svc := setupSunsetTest(t)
 	deletionSvc := NewDeletionService(bus, NewAuditLogService(database))
 	deletionSvc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeSunset},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},

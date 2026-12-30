@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -104,6 +105,11 @@ type PreviewService struct {
 	previewMu    sync.RWMutex
 	previewCache *PreviewResult
 	previewSF    singleflight.Group
+
+	// Library data of the last run. Unlike the preview, it outlasts a change of the
+	// rules, because queued deletions are checked against the new rules with it.
+	libraryMu sync.RWMutex
+	library   []integrations.MediaItem
 
 	// Cache invalidation subscriber
 	invalidCh chan events.Event
@@ -241,6 +247,51 @@ func (s *PreviewService) SetPreviewCache(items []integrations.MediaItem, prefs d
 	})
 }
 
+// SetLibrary replaces the library that queued deletions are checked against. An engine
+// run calls it before it queues anything.
+func (s *PreviewService) SetLibrary(items []integrations.MediaItem) {
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
+	s.library = slices.Clone(items)
+}
+
+// addToLibrary adds the items that the library does not have yet.
+func (s *PreviewService) addToLibrary(items []integrations.MediaItem) {
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
+	known := make(map[string]bool, len(s.library))
+	for _, item := range s.library {
+		known[db.ItemKey(item.IntegrationID, item.ExternalID)] = true
+	}
+	// Library hands out the old slice, so do not append to it.
+	merged := slices.Clone(s.library)
+	for _, item := range items {
+		if !known[db.ItemKey(item.IntegrationID, item.ExternalID)] {
+			merged = append(merged, item)
+		}
+	}
+	s.library = merged
+}
+
+// Library returns the library data of the last run, and loads it if there is none. The
+// caller must not change it.
+func (s *PreviewService) Library() ([]integrations.MediaItem, error) {
+	if library := s.currentLibrary(); library != nil {
+		return library, nil
+	}
+	// A preview restored from the database lacks the shows of its seasons.
+	if _, err := s.GetPreview(true); err != nil {
+		return nil, err
+	}
+	return s.currentLibrary(), nil
+}
+
+func (s *PreviewService) currentLibrary() []integrations.MediaItem {
+	s.libraryMu.RLock()
+	defer s.libraryMu.RUnlock()
+	return s.library
+}
+
 // GetCachedItems returns the raw MediaItem slice from the preview cache.
 // Returns nil if the cache is empty. Implements PreviewDataSource for analytics.
 func (s *PreviewService) GetCachedItems() []integrations.MediaItem {
@@ -341,6 +392,7 @@ func (s *PreviewService) runInvalidationListener() {
 		case events.IntegrationAddedEvent:
 			s.InvalidatePreviewCache("integration_added")
 		case events.IntegrationUpdatedEvent:
+			s.SetLibrary(nil) // Its IDs may mean other items now
 			s.InvalidatePreviewCache("integration_updated")
 		case events.IntegrationRemovedEvent:
 			s.InvalidatePreviewCache("integration_removed")
@@ -381,9 +433,11 @@ func (s *PreviewService) buildPreviewFromScratch() (*PreviewResult, error) {
 
 	// Fetch media items from all MediaSources via the registry
 	var allItems []integrations.MediaItem
+	complete := true
 	for id, source := range registry.MediaSources() {
 		items, fetchErr := source.GetMediaItems()
 		if fetchErr != nil {
+			complete = false
 			continue
 		}
 		for i := range items {
@@ -453,6 +507,14 @@ func (s *PreviewService) buildPreviewFromScratch() (*PreviewResult, error) {
 			failedCaps[cap] = true
 		}
 		evalCtx.FailedEnrichmentCapabilities = failedCaps
+	}
+
+	// Without the data of every service, a rule may not match an item that it protects.
+	// The data from the last run is better then.
+	if complete && len(enrichStats.FailedCapabilities) == 0 {
+		s.SetLibrary(allItems)
+	} else {
+		s.addToLibrary(allItems)
 	}
 
 	return s.buildPreview(allItems, prefs, weights, rules, evalCtx), nil

@@ -24,6 +24,8 @@ type (
 	DiskGroupResolver   = deletion.DiskGroupResolver
 	ClientResolver      = deletion.ClientResolver
 	SunsetQueueCleaner  = deletion.SunsetQueueCleaner
+	ProtectionChecker   = deletion.ProtectionChecker
+	Protection          = deletion.Protection
 	DeleteJobSummary    = deletion.DeleteJobSummary
 	EngineDeleteRequest = deletion.EngineDeleteRequest
 

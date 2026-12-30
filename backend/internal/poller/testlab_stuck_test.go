@@ -159,7 +159,8 @@ func TestLab_RestartDuringADeletion(t *testing.T) {
 	stopped := services.NewDeletionService(reg.Bus, reg.AuditLog)
 	stopped.SetTestPace(rate.NewLimiter(rate.Inf, 1), 0)
 	stopped.SetDependencies(services.DeletionDeps{
-		Settings: reg.Settings, Engine: reg.Engine, Metrics: reg.Metrics, Approval: reg.Approval, Snoozer: reg.Approval,
+		Protection: services.NewProtectionChecker(reg.Rules, reg.Preview),
+		Settings:   reg.Settings, Engine: reg.Engine, Metrics: reg.Metrics, Approval: reg.Approval, Snoozer: reg.Approval,
 		DiskGroups: reg.DiskGroup, Clients: services.NewClientResolver(reg.Integration), SunsetCleaner: noHolds{},
 	})
 	stopped.Start()

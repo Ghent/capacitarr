@@ -81,6 +81,7 @@ An item stays in the sunset queue until its media is deleted. If that does not h
 |---------------|--------|
 | The deletion failed, for example because Radarr was offline | The next engine run tries again if the countdown has ended or usage is at the critical threshold. |
 | You cancelled or snoozed it in the deletion queue, or cleared that queue | The item leaves the sunset queue. Its original poster is restored and the sunset label is removed. |
+| You added a rule that protects it | The item stays in the sunset queue, and the next engine run saves it. |
 | You rescheduled it in the sunset queue | The item stays in the sunset queue until its new date. |
 | Deletions were turned off | The item stays in the sunset queue and is deleted after you turn deletions on again. |
 | Capacitarr stopped before deleting it | The deletion is not resumed. The next engine run checks the item again. If the deletion may already have started, the item gets a new full countdown instead. |
@@ -94,6 +95,8 @@ The engine run deletes items whose countdown has ended. Before it deletes any su
 - An item that a rule protects now is saved instead.
 - A snoozed item is not deleted.
 - If an enabled app or media server cannot be reached, expired items wait for the next run.
+
+Rules are checked once more right before each item is deleted, in every mode. An "always keep" rule that you add while items wait in the deletion queue therefore still protects them.
 
 ### Management Actions
 

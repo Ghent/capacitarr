@@ -28,6 +28,7 @@ func deletionForSunset(t *testing.T, svc *SunsetService) *DeletionService {
 	t.Helper()
 	deletionSvc := NewDeletionService(newTestBus(t), NewAuditLogService(svc.db))
 	deletionSvc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeSunset},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
