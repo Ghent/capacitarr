@@ -65,15 +65,9 @@ func (s *BackupService) Import(envelope SettingsExportEnvelope, sections ImportS
 
 	syncMode := isSyncMode(sections.Mode)
 
-	// Capture pre-import snapshot for safety (sync mode always, merge mode optional)
-	var snapshot *SettingsExportEnvelope
-	if syncMode {
-		snap, err := s.Export(sectionsToExportSections(sections), "pre-import-snapshot")
-		if err != nil {
-			slog.Error("Failed to create pre-import snapshot", "component", "services", "error", err)
-		} else {
-			snapshot = snap
-		}
+	snapshot, err := s.safetyBackup(sections)
+	if err != nil {
+		return nil, err
 	}
 
 	// Begin wrapping transaction for the entire import
@@ -161,11 +155,27 @@ func (s *BackupService) Import(envelope SettingsExportEnvelope, sections ImportS
 	return result, nil
 }
 
-// sectionsToExportSections converts ImportSections to ExportSections for pre-import snapshot.
-func sectionsToExportSections(s ImportSections) ExportSections {
+// safetyBackup exports the settings that a sync import may change or delete. If
+// it fails, the import must not start. Merge imports delete nothing and get no
+// backup.
+func (s *BackupService) safetyBackup(sections ImportSections) (*SettingsExportEnvelope, error) {
+	if !isSyncMode(sections.Mode) {
+		return nil, nil
+	}
+	snapshot, err := s.Export(safetyBackupSections(sections), "pre-import-snapshot")
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSafetyBackup, err)
+	}
+	return snapshot, nil
+}
+
+// safetyBackupSections returns the sections that a sync import may change.
+// Removing an integration deletes its rules, so integrations bring in the rules.
+// All rules are included, because restoring rules in sync mode replaces them all.
+func safetyBackupSections(s ImportSections) ExportSections {
 	return ExportSections{
 		Preferences:          s.Preferences,
-		Rules:                s.Rules,
+		Rules:                s.Rules || s.Integrations,
 		Integrations:         s.Integrations,
 		DiskGroups:           s.DiskGroups,
 		NotificationChannels: s.NotificationChannels,
@@ -511,6 +521,7 @@ func (s *BackupService) previewDiskGroups(imports []DiskGroupExport) ([]ItemReso
 // previewDeletions computes what existing items would be deleted in sync mode.
 func (s *BackupService) previewDeletions(envelope SettingsExportEnvelope, sections ImportSections, allIntegrations []db.IntegrationConfig) (*DeletionPreview, error) {
 	del := &DeletionPreview{}
+	removedIntegrationIDs := make([]uint, 0)
 
 	if sections.Integrations && len(envelope.Integrations) > 0 {
 		importedKeys := make(map[string]bool, len(envelope.Integrations))
@@ -520,16 +531,23 @@ func (s *BackupService) previewDeletions(envelope SettingsExportEnvelope, sectio
 		for _, ic := range allIntegrations {
 			if !importedKeys[ic.Type+":"+ic.Name] {
 				del.Integrations = append(del.Integrations, ic.Name+" ("+ic.Type+")")
+				removedIntegrationIDs = append(removedIntegrationIDs, ic.ID)
 			}
 		}
 	}
 
-	if sections.Rules && len(envelope.Rules) > 0 {
+	// Importing rules in sync mode replaces all existing rules. Otherwise only the
+	// rules of removed integrations are deleted.
+	replaceRules := sections.Rules && len(envelope.Rules) > 0
+	if replaceRules || len(removedIntegrationIDs) > 0 {
+		query := s.db.Order("sort_order ASC, id ASC")
+		if !replaceRules {
+			query = query.Where("integration_id IN ?", removedIntegrationIDs)
+		}
 		var existingRules []db.CustomRule
-		if err := s.db.Find(&existingRules).Error; err != nil {
+		if err := query.Find(&existingRules).Error; err != nil {
 			return nil, fmt.Errorf("failed to load rules for preview: %w", err)
 		}
-		// In sync mode all existing rules are replaced, so report them
 		for _, r := range existingRules {
 			del.Rules = append(del.Rules, r.Field+" "+r.Operator+" "+r.Value)
 		}
@@ -584,15 +602,9 @@ func (s *BackupService) CommitImport(envelope SettingsExportEnvelope, sections I
 
 	syncMode := isSyncMode(sections.Mode)
 
-	// Capture pre-import snapshot for safety
-	var snapshot *SettingsExportEnvelope
-	if syncMode {
-		snap, err := s.Export(sectionsToExportSections(sections), "pre-import-snapshot")
-		if err != nil {
-			slog.Error("Failed to create pre-import snapshot", "component", "services", "error", err)
-		} else {
-			snapshot = snap
-		}
+	snapshot, err := s.safetyBackup(sections)
+	if err != nil {
+		return nil, err
 	}
 
 	tx := s.db.Begin()

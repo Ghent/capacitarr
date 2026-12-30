@@ -16,6 +16,10 @@ var ErrUnsupportedVersion = errors.New("unsupported export version")
 // ErrInvalidImport is returned when an import payload holds a missing or invalid value.
 var ErrInvalidImport = errors.New("invalid import")
 
+// ErrSafetyBackup is returned when a sync import stops because the current
+// settings could not be backed up. Nothing has been changed.
+var ErrSafetyBackup = errors.New("safety backup failed")
+
 // =============================================================================
 // Export envelope types
 // =============================================================================

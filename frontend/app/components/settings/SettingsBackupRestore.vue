@@ -419,6 +419,7 @@ import type {
   ImportPreview,
   RuleOverride,
 } from '~/types/api';
+import type { ApiError } from '~/types/api-extra';
 import { toast } from 'vue-sonner';
 
 const { cardEntrance } = useMotionPresets();
@@ -639,8 +640,8 @@ async function doConfirmImport() {
     }
 
     toast.success(t('settings.importSuccess'));
-  } catch {
-    toast.error(t('settings.importError'));
+  } catch (e: unknown) {
+    toast.error((e as ApiError)?.data?.error || t('settings.importError'));
   } finally {
     importing.value = false;
   }

@@ -307,15 +307,17 @@ func (s *BackupService) importIntegrations(tx *gorm.DB, integrations []Integrati
 		for _, existing := range allExisting {
 			if !importedKeys[existing.Type+":"+existing.Name] {
 				// Cascade: delete rules referencing this integration
-				if err := tx.Where("integration_id = ?", existing.ID).Delete(&db.CustomRule{}).Error; err != nil {
-					return count, deleted, fmt.Errorf("failed to delete rules for orphaned integration %q: %w", existing.Name, err)
+				rules := tx.Where("integration_id = ?", existing.ID).Delete(&db.CustomRule{})
+				if rules.Error != nil {
+					return count, deleted, fmt.Errorf("failed to delete rules for orphaned integration %q: %w", existing.Name, rules.Error)
 				}
+				deleted += int(rules.RowsAffected)
 				if err := tx.Delete(&existing).Error; err != nil {
 					return count, deleted, fmt.Errorf("failed to delete orphaned integration %q: %w", existing.Name, err)
 				}
 				deleted++
 				slog.Info("Sync mode: deleted orphaned integration",
-					"component", "services", "name", existing.Name, "type", existing.Type)
+					"component", "services", "name", existing.Name, "type", existing.Type, "rulesDeleted", rules.RowsAffected)
 			}
 		}
 	}

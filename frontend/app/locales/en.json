@@ -450,7 +450,7 @@
   "settings.importModeMergeDesc": "Imported items are added alongside existing data. Matching items (by type+name) are updated. Existing items not in the file are left untouched.",
   "settings.importModeSync": "Sync to match file",
   "settings.importModeSyncDesc": "Makes your settings match the file exactly. Items in the file are upserted; existing items NOT in the file are deleted. A safety backup is auto-downloaded.",
-  "settings.importModeSyncConfirm": "This will delete existing items that are not in the import file for the selected sections. A backup of your current settings will be automatically downloaded before changes are applied.",
+  "settings.importModeSyncConfirm": "This will delete existing items that are not in the import file for the selected sections. Removing an integration also deletes its rules. A backup of your current settings is made first, and downloaded when the import finishes. If the backup fails, nothing is changed.",
   "settings.importResultItemsDeleted": "{count} existing item removed during sync | {count} existing items removed during sync",
   "settings.importSnapshotDownloaded": "A backup of your previous settings was automatically downloaded",
   "settings.importDownloadBackup": "Download pre-import backup",

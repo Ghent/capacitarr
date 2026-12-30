@@ -26,6 +26,9 @@ type commitImportRequest struct {
 	Overrides []services.RuleOverride         `json:"overrides"`
 }
 
+// safetyBackupFailedMessage tells the user why a sync import did not start.
+const safetyBackupFailedMessage = "The safety backup failed, so nothing was imported or changed"
+
 // RegisterBackupRoutes sets up the settings export/import endpoints.
 func RegisterBackupRoutes(protected *echo.Group, reg *services.Registry, appVersion string) {
 	protected.GET("/settings/export", func(c echo.Context) error {
@@ -59,6 +62,9 @@ func RegisterBackupRoutes(protected *echo.Group, reg *services.Registry, appVers
 				return apiError(c, http.StatusBadRequest, err.Error())
 			}
 			slog.Error("Failed to import settings", "component", "api", "error", err)
+			if errors.Is(err, services.ErrSafetyBackup) {
+				return apiError(c, http.StatusInternalServerError, safetyBackupFailedMessage)
+			}
 			return apiError(c, http.StatusInternalServerError, "Failed to import settings")
 		}
 
@@ -103,6 +109,9 @@ func RegisterBackupRoutes(protected *echo.Group, reg *services.Registry, appVers
 				return apiError(c, http.StatusBadRequest, err.Error())
 			}
 			slog.Error("Failed to commit import", "component", "api", "error", err)
+			if errors.Is(err, services.ErrSafetyBackup) {
+				return apiError(c, http.StatusInternalServerError, safetyBackupFailedMessage)
+			}
 			return apiError(c, http.StatusInternalServerError, "Failed to commit import")
 		}
 
