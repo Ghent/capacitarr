@@ -1707,6 +1707,11 @@ export interface components {
             /** @example /media */
             mountPath: string;
             /**
+             * @description Tells apart different disks that have the same mount path
+             * @example 1
+             */
+            diskNumber: number;
+            /**
              * Format: int64
              * @example 1099511627776
              */

@@ -51,6 +51,7 @@ var allModels = []any{
 	&db.DiskGroup{},
 	&db.IntegrationConfig{},
 	&db.DiskGroupIntegration{},
+	&db.DiskChoice{},
 	&db.LibraryHistory{},
 	&db.PreferenceSet{},
 	&db.ScoringFactorWeight{},

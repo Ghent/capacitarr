@@ -2895,6 +2895,11 @@ components:
         mountPath:
           type: string
           example: "/media"
+        diskNumber:
+          type: integer
+          minimum: 1
+          description: Tells apart different disks that have the same mount path
+          example: 1
         totalBytes:
           type: integer
           format: int64
@@ -2939,7 +2944,7 @@ components:
         updatedAt:
           type: string
           format: date-time
-      required: [id, mountPath, totalBytes, usedBytes, thresholdPct, targetPct, mode]
+      required: [id, mountPath, diskNumber, totalBytes, usedBytes, thresholdPct, targetPct, mode]
 
     DiskGroupThresholdUpdate:
       type: object
