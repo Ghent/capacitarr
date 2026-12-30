@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"capacitarr/internal/db"
+	"capacitarr/internal/db/dbtest"
 	"capacitarr/internal/services"
 	"capacitarr/internal/testutil"
 )
@@ -360,5 +361,25 @@ func TestImportSettings_Unauthenticated(t *testing.T) {
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("Expected 401, got %d", rec.Code)
+	}
+}
+
+func TestImportSettings_SafetyBackupFailure(t *testing.T) {
+	for _, path := range []string{"/api/settings/import", "/api/settings/import/commit"} {
+		t.Run(path, func(t *testing.T) {
+			database := testutil.SetupTestDB(t)
+			e := testutil.SetupTestServer(t, database)
+			body := `{"payload": {"version": 1, "integrations": [
+				{"name": "Firefly Sonarr", "type": "sonarr", "url": "http://sonarr:8989"}
+			]}, "sections": {"integrations": true, "mode": "sync"}}`
+
+			dbtest.Fail(t, database, dbtest.Read, "custom_rules", 0)
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, testutil.AuthenticatedRequest(t, http.MethodPost, path, strings.NewReader(body)))
+
+			if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "safety backup failed") {
+				t.Errorf("got %d: %s; want 500 naming the safety backup", rec.Code, rec.Body.String())
+			}
+		})
 	}
 }

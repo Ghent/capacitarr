@@ -267,7 +267,11 @@
         </template>
         <template v-if="preview.deletions.rules?.length">
           <p class="font-medium text-xs">{{ $t('settings.sectionRules') }}:</p>
-          <p v-for="desc in preview.deletions.rules" :key="desc" class="text-xs ml-2 font-mono">
+          <p
+            v-for="(desc, index) in preview.deletions.rules"
+            :key="index"
+            class="text-xs ml-2 font-mono"
+          >
             • {{ desc }}
           </p>
         </template>

@@ -76,6 +76,7 @@ var (
 	NewBackupService      = backup.NewBackupService
 	ErrUnsupportedVersion = backup.ErrUnsupportedVersion
 	ErrInvalidImport      = backup.ErrInvalidImport
+	ErrSafetyBackup       = backup.ErrSafetyBackup
 
 	NewSettingsService     = settings.NewSettingsService
 	ErrInvalidOverlayStyle = settings.ErrInvalidOverlayStyle

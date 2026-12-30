@@ -639,8 +639,11 @@ export interface paths {
          *       leaves existing unmatched items untouched.
          *     - **sync**: Upserts matching items, creates new ones, and deletes
          *       existing items NOT in the import file — making the database
-         *       match the file exactly for the selected sections. A pre-import
-         *       snapshot is included in the response for safety.
+         *       match the file exactly for the selected sections. Removing an
+         *       integration also deletes its rules, even if rules are not
+         *       selected. A pre-import snapshot is included in the response for
+         *       safety. If it cannot be made, the import returns 500 and changes
+         *       nothing.
          *
          *     Sensitive credentials (API keys, webhook URLs) are not included
          *     in exports and must be re-entered manually after import.
@@ -2178,12 +2181,13 @@ export interface components {
              */
             notificationChannelsImported: number;
             /**
-             * @description Number of existing items deleted during sync mode
+             * @description Number of existing items deleted during sync mode, including the rules of removed integrations
              * @example 0
              */
             itemsDeleted: number;
             /**
              * @description Snapshot of the affected sections before the import was applied.
+             *     Includes all rules if integrations were imported.
              *     Only included in sync mode. Can be used to restore previous state.
              */
             preImportSnapshot?: components["schemas"]["SettingsExportEnvelope"];
