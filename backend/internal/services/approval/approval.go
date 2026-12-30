@@ -506,60 +506,33 @@ func (s *ApprovalService) ListQueue(status string, limit int, diskGroupID *uint)
 	return items, nil
 }
 
-// ExecuteApproval encapsulates the full approval workflow:
-// load pending → queue for deletion → CAS pending→approved.
-// Enqueue happens first so a full deletion queue cannot leave an approved
-// ghost that never deletes. The caller must provide pre-validated
-// DeletionService and IntegrationService references via ExecuteApprovalDeps.
+// ExecuteApproval approves a pending item and queues it for deletion.
+//
+// The approval is saved first, so an item that is not approved is never queued.
+// If queueing fails, for example because the queue is full, the item goes back
+// to pending. If that fails too, the item stays approved but is not deleted, and
+// RecoverOrphans makes it pending again at the next start.
 func (s *ApprovalService) ExecuteApproval(entryID uint, deps ExecuteApprovalDeps) (*db.ApprovalQueueItem, error) {
-	entry, err := loadEntry(s.db, entryID)
+	entry, err := s.transition(entryID, db.StatusPending, map[string]any{"status": db.StatusApproved})
 	if err != nil {
 		return nil, err
 	}
-	if entry.Status != db.StatusPending {
-		return nil, fmt.Errorf("%w (current: %s)", ErrApprovalNotPending, entry.Status)
+
+	if queueErr := deps.Deletion.QueueFromApproval(entry); queueErr != nil {
+		err := fmt.Errorf("failed to queue deletion: %w", queueErr)
+		if _, undoErr := s.transition(entryID, db.StatusApproved, map[string]any{"status": db.StatusPending}); undoErr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to return entry %d to pending: %w", entryID, undoErr))
+		}
+		return nil, err
 	}
 
-	// Queue while still pending. On failure the row stays pending for retry.
-	if queueErr := deps.Deletion.QueueFromApproval(&entry); queueErr != nil {
-		return &entry, fmt.Errorf("failed to queue deletion: %w", queueErr)
-	}
-
-	approved := false
-	err = s.db.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&db.ApprovalQueueItem{}).
-			Where("id = ? AND status = ?", entryID, db.StatusPending).
-			Updates(map[string]any{
-				"status":     db.StatusApproved,
-				"updated_at": time.Now().UTC(),
-			})
-		if result.Error != nil {
-			return result.Error
-		}
-		approved = result.RowsAffected > 0
-		stored, err := loadEntry(tx, entryID)
-		if err != nil {
-			return err
-		}
-		entry = stored
-		return nil
+	s.bus.Publish(events.ApprovalApprovedEvent{
+		EntryID:   entry.ID,
+		MediaName: entry.MediaName,
+		MediaType: entry.MediaType,
+		SizeBytes: entry.SizeBytes,
 	})
-	if errors.Is(err, ErrApprovalNotFound) {
-		return nil, err
-	}
-	if err != nil {
-		return &entry, fmt.Errorf("failed to approve entry: %w", err)
-	}
-
-	if approved {
-		s.bus.Publish(events.ApprovalApprovedEvent{
-			EntryID:   entry.ID,
-			MediaName: entry.MediaName,
-			MediaType: entry.MediaType,
-			SizeBytes: entry.SizeBytes,
-		})
-	}
-	return &entry, nil
+	return entry, nil
 }
 
 // ExecuteGroupApproval approves all pending items sharing a CollectionGroup.

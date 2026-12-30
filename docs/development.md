@@ -19,6 +19,7 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - SSE events (`engine_start`, `engine_complete`) carry `diskGroupModes` for real-time UI updates.
 - Dry-run and the other presets must be able to select the same candidates for the same library, weights, and rules. Preview is not dry-run: preview scores the library for the UI, while dry-run admits only after the group is at its evaluate threshold.
 - Hold identity is `(disk_group_id, integration_id, external_id)`, never title plus type. This covers approval and sunset holds, snoozes, queued deletions, and dry-run audit upserts. Use `db.ItemKey` within one disk group and `db.HoldKey` across groups.
+- Save an approval before queueing its deletion, so nothing is deleted without a saved approval. If queueing fails, set the item back to pending. `RecoverOrphans` resets approved items at startup.
 - Approval reconcile and below-threshold clearing must keep `user_initiated` holds and active snoozes. Engine-queued pending/rejected items may be dismissed.
 - An integration can be on several disk groups. Resolve an item's group with `DiskGroupService.ResolveForItem`, which looks up its path in the library, never from the integration alone.
 - Manual delete follows the group's authorization: approval creates a `user_initiated` hold, sunset creates a sunset hold, auto deletes live, dry-run simulates.
