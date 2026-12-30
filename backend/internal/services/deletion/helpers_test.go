@@ -8,7 +8,6 @@ import (
 	_ "github.com/ncruces/go-sqlite3/embed"
 	"github.com/ncruces/go-sqlite3/gormlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 	gormlogger "gorm.io/gorm/logger"
 
 	"capacitarr/internal/db"
@@ -102,7 +101,7 @@ func (s *AuditLogService) Create(entry db.AuditLogEntry) error {
 	return nil
 }
 
-func (s *AuditLogService) CreateIntent(entry db.AuditLogEntry) (uint, error) {
+func (s *AuditLogService) LogSent(entry db.AuditLogEntry) (uint, error) {
 	entry.Action = db.ActionPendingDelete
 	var err error
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -116,120 +115,15 @@ func (s *AuditLogService) CreateIntent(entry db.AuditLogEntry) (uint, error) {
 	return 0, fmt.Errorf("failed to create pending delete audit after 3 attempts: %w", err)
 }
 
-func (s *AuditLogService) MarkDeleted(id uint) error {
-	result := s.db.Model(&db.AuditLogEntry{}).
-		Where("id = ? AND action = ?", id, db.ActionPendingDelete).
-		Update("action", db.ActionDeleted)
-	if result.Error != nil {
-		return fmt.Errorf("failed to mark audit entry deleted: %w", result.Error)
+func (s *AuditLogService) LogDeleted(id uint) error { return s.logResult(id, db.ActionDeleted) }
+
+func (s *AuditLogService) LogFailed(id uint) error { return s.logResult(id, db.ActionFailed) }
+
+func (s *AuditLogService) logResult(id uint, action string) error {
+	var entry db.AuditLogEntry
+	if err := s.db.First(&entry, id).Error; err != nil {
+		return err
 	}
-	if result.RowsAffected == 0 {
-		return fmt.Errorf("pending delete audit entry %d not found", id)
-	}
-	return nil
-}
-
-func (s *AuditLogService) FailIntent(id uint) error {
-	result := s.db.Model(&db.AuditLogEntry{}).
-		Where("id = ? AND action = ?", id, db.ActionPendingDelete).
-		Update("action", db.ActionCancelled)
-	if result.Error != nil {
-		return fmt.Errorf("failed to fail pending delete audit: %w", result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return fmt.Errorf("pending delete audit entry %d not found", id)
-	}
-	return nil
-}
-
-// auditKey is the hold identity of a dry-run audit entry.
-func auditKey(e db.AuditLogEntry) string {
-	var integrationID uint
-	if e.IntegrationID != nil {
-		integrationID = *e.IntegrationID
-	}
-	return db.HoldKey(e.DiskGroupID, integrationID, e.ExternalID)
-}
-
-func (s *AuditLogService) UpsertDryRun(entry db.AuditLogEntry) error {
-	entry.CreatedAt = time.Now().UTC()
-	entry.Action = db.ActionDryDelete
-
-	var existing db.AuditLogEntry
-	result := s.db.Where(
-		"disk_group_id IS ? AND integration_id IS ? AND external_id = ? AND action = ?",
-		entry.DiskGroupID, entry.IntegrationID, entry.ExternalID, db.ActionDryDelete,
-	).First(&existing)
-
-	if result.Error == nil {
-		return s.db.Model(&existing).Updates(map[string]any{
-			"media_name":     entry.MediaName,
-			"media_type":     entry.MediaType,
-			"score_details":  entry.ScoreDetails,
-			"size_bytes":     entry.SizeBytes,
-			"score":          entry.Score,
-			"trigger":        entry.Trigger,
-			"dry_run_reason": entry.DryRunReason,
-			"created_at":     entry.CreatedAt,
-		}).Error
-	}
-
-	return s.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&entry).Error
-}
-
-func (s *AuditLogService) BulkUpsertDryRun(entries []db.AuditLogEntry) error {
-	if len(entries) == 0 {
-		return nil
-	}
-
-	now := time.Now().UTC()
-
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		orConditions := tx.Where("1 = 0")
-		for _, e := range entries {
-			orConditions = orConditions.Or("disk_group_id IS ? AND integration_id IS ? AND external_id = ?", e.DiskGroupID, e.IntegrationID, e.ExternalID)
-		}
-
-		var existing []db.AuditLogEntry
-		if err := tx.Where("action = ?", db.ActionDryDelete).Where(orConditions).Find(&existing).Error; err != nil {
-			return fmt.Errorf("failed to load existing dry-run entries: %w", err)
-		}
-
-		existingMap := make(map[string]uint, len(existing))
-		for _, e := range existing {
-			existingMap[auditKey(e)] = e.ID
-		}
-
-		var toCreate []db.AuditLogEntry
-		for _, entry := range entries {
-			entry.Action = db.ActionDryDelete
-			entry.CreatedAt = now
-			key := auditKey(entry)
-
-			if id, exists := existingMap[key]; exists {
-				if err := tx.Model(&db.AuditLogEntry{}).Where("id = ?", id).Updates(map[string]any{
-					"media_name":     entry.MediaName,
-					"media_type":     entry.MediaType,
-					"score_details":  entry.ScoreDetails,
-					"size_bytes":     entry.SizeBytes,
-					"score":          entry.Score,
-					"trigger":        entry.Trigger,
-					"dry_run_reason": entry.DryRunReason,
-					"created_at":     now,
-				}).Error; err != nil {
-					return fmt.Errorf("failed to update dry-run entry %q: %w", entry.MediaName, err)
-				}
-			} else {
-				toCreate = append(toCreate, entry)
-			}
-		}
-
-		if len(toCreate) > 0 {
-			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(toCreate, 100).Error; err != nil {
-				return fmt.Errorf("failed to batch create dry-run entries: %w", err)
-			}
-		}
-
-		return nil
-	})
+	entry.ID, entry.Action = 0, action
+	return s.Create(entry)
 }

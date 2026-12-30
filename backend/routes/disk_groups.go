@@ -101,6 +101,22 @@ func RegisterDiskGroupRoutes(g *echo.Group, reg *services.Registry) {
 		return c.JSON(http.StatusOK, updated)
 	})
 
+	g.POST("/disk-groups/:id/resume", func(c echo.Context) error {
+		id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+		if err != nil {
+			return apiError(c, http.StatusBadRequest, "Invalid ID")
+		}
+		err = reg.DiskGroup.ResumeCleanup(uint(id))
+		if errors.Is(err, services.ErrNotFound) {
+			return apiError(c, http.StatusNotFound, "Disk group not found")
+		}
+		if err != nil {
+			slog.Error("Failed to resume cleanup", "component", "api", "groupID", id, "error", err)
+			return apiError(c, http.StatusInternalServerError, "Failed to resume cleanup")
+		}
+		return c.NoContent(http.StatusNoContent)
+	})
+
 	g.GET("/disk-groups/:id/disks", func(c echo.Context) error {
 		id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 		if err != nil {

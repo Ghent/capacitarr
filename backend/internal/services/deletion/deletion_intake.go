@@ -30,7 +30,6 @@ type EngineDeleteRequest struct {
 	DiskGroupID        uint
 	CollectionGroup    string
 	AddImportExclusion bool
-	UpsertAudit        bool
 	ForceDryRun        bool   // When true, item is from a dry-run disk group (Client may be nil)
 	EnqueuedMode       string // When set, overrides the auto/dry-run default (sunset escalate step 3)
 }
@@ -66,7 +65,6 @@ func (s *DeletionService) QueueFromEngine(req EngineDeleteRequest) error {
 		EnqueuedMode:       mode,
 		ForceDryRun:        req.ForceDryRun,
 		AddImportExclusion: req.AddImportExclusion,
-		UpsertAudit:        req.UpsertAudit,
 	})
 }
 
@@ -151,8 +149,8 @@ func (s *DeletionService) QueueFromApproval(item *db.ApprovalQueueItem) error {
 
 // QueueFromSunset enqueues a sunset-expired item for deletion.
 // Performs full resolution: looks up integration → creates client → retrieves
-// import exclusion config.
-func (s *DeletionService) QueueFromSunset(item *db.SunsetQueueItem) error {
+// import exclusion config. runStatsID is the run that the deletion belongs to.
+func (s *DeletionService) QueueFromSunset(item *db.SunsetQueueItem, runStatsID uint) error {
 	if s.clients == nil {
 		return fmt.Errorf("deletion service not fully wired (clients resolver unavailable)")
 	}
@@ -196,6 +194,7 @@ func (s *DeletionService) QueueFromSunset(item *db.SunsetQueueItem) error {
 		Score:              item.Score,
 		Factors:            factors,
 		Trigger:            db.TriggerEngine,
+		RunStatsID:         runStatsID,
 		DiskGroupID:        &diskGroupID,
 		CollectionGroup:    item.CollectionGroup,
 		EnqueuedMode:       db.ModeSunset,

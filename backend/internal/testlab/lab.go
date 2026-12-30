@@ -90,6 +90,24 @@ func (l *Lab) Observe(fn func(Request)) {
 	l.observer = fn
 }
 
+// BeforeDelete calls fn before any service deletes a file from now on, with the folder
+// of the movie or show. While fn runs, the file is still on the disk and the service
+// keeps answering. If fn returns an error, the file stays.
+//
+// This makes deletions slow, stuck, or fail, like a real disk does. The difference
+// between the endpoints then shows, as seen on Radarr 7.1.2 and Sonarr 4.0.20: one
+// that deletes files answers when they are gone, and reports an error. One that
+// deletes a whole movie or show answers at once, and never reports an error.
+func (l *Lab) BeforeDelete(fn func(path string) error) {
+	for _, e := range l.entries {
+		if s, ok := e.Service.(interface {
+			setBeforeDelete(fn func(path string) error)
+		}); ok {
+			s.setBeforeDelete(fn)
+		}
+	}
+}
+
 // Requests returns the requests so far that satisfy every filter, oldest first.
 func (l *Lab) Requests(filters ...func(Request) bool) []Request {
 	l.mu.Lock()

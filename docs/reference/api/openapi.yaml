@@ -528,6 +528,32 @@ paths:
         "500":
           $ref: "#/components/responses/InternalServerError"
 
+  /disk-groups/{id}/resume:
+    post:
+      operationId: resumeCleanup
+      tags: [Disk Groups]
+      summary: Resume cleanup after unconfirmed deletions
+      description: |
+        Ends the pause of a disk group although an app has not confirmed that it
+        deleted some files. Does not start a run.
+      parameters:
+        - $ref: "#/components/parameters/PathId"
+      responses:
+        "204":
+          description: Cleanup continues with the next run
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Disk group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
   /disk-groups/{id}/disks:
     get:
       operationId: listDiskUsers
@@ -612,21 +638,23 @@ paths:
       tags: [Engine]
       summary: Trigger an engine evaluation
       description: |
-        Triggers an immediate evaluation cycle. If a run is already pending
-        (queued but not started), returns `"already_pending"` instead.
+        Triggers an immediate evaluation cycle. Only one run can be active. It
+        lasts until everything it queued is deleted. Until then, nothing is
+        started and the status is `already_running`.
       responses:
         "200":
-          description: Engine run triggered or already pending
+          description: Engine run started, or one is already in progress
           content:
             application/json:
               schema:
                 type: object
+                required: [status]
                 properties:
                   status:
                     type: string
-                    enum: [triggered, already_pending]
+                    enum: [started, already_running]
                 example:
-                  status: triggered
+                  status: started
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -1345,7 +1373,7 @@ paths:
           description: Filter by action type
           schema:
             type: string
-            enum: [deleted, dry_delete, cancelled, pending_delete]
+            enum: [deleted, dry_delete, cancelled, failed, pending_delete]
         - name: sort_by
           in: query
           description: Column to sort by
@@ -3042,6 +3070,13 @@ components:
           description: >-
             True while automatic cleanup is paused, because the integrations
             report different numbers and may be on different disks
+        stuckDeletions:
+          type: array
+          description: >-
+            Deletions that an app has not confirmed. Automatic cleanup is paused
+            while there are any. They are forgotten when Capacitarr restarts
+          items:
+            $ref: "#/components/schemas/StuckDeletion"
         integrations:
           type: array
           items:
@@ -3060,6 +3095,24 @@ components:
           type: string
           format: date-time
       required: [id, mountPath, diskNumber, totalBytes, usedBytes, thresholdPct, targetPct, mode, awaitingDiskChoice]
+
+    StuckDeletion:
+      type: object
+      properties:
+        id:
+          type: integer
+        diskGroupId:
+          type: integer
+        integrationId:
+          type: integer
+        externalId:
+          type: string
+        mediaType:
+          type: string
+        mediaName:
+          type: string
+          example: Serenity
+      required: [id, diskGroupId, integrationId, externalId, mediaType, mediaName]
 
     DiskGroupThresholdUpdate:
       type: object
@@ -4126,7 +4179,11 @@ components:
     # ---- Audit ----
     AuditLogEntry:
       type: object
-      description: A permanent record of a deletion or dry-run action (append-only)
+      description: |
+        A permanent record of a deletion or dry-run action. Entries are never
+        changed. A deletion has a `pending_delete` entry from when it was sent to
+        the app, and a `deleted` or `failed` entry from when the result was known.
+        Every dry run adds its own entries.
       properties:
         id:
           type: integer
@@ -4143,7 +4200,7 @@ components:
           example: '[{"name":"Watch History","rawScore":1.0,"weight":10,"contribution":0.4,"type":"weight"}]'
         action:
           type: string
-          enum: [deleted, dry_delete, cancelled, pending_delete]
+          enum: [deleted, dry_delete, cancelled, failed, pending_delete]
           example: deleted
         sizeBytes:
           type: integer
@@ -4424,7 +4481,7 @@ components:
         totalSize:
           type: integer
           format: int64
-          description: Combined size of all children
+          description: Combined size of the children with the action `deleted`
         action:
           type: string
           description: Action of the first child (representative)

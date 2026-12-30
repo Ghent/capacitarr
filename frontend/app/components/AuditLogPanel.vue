@@ -223,8 +223,8 @@
                         :class="{ 'rotate-90': expandedGroups.has(vRow.entry.group.key) }"
                       />
                       <span class="text-xs text-muted-foreground font-normal whitespace-nowrap"
-                        >({{ vRow.entry.group.seasons.length }} season{{
-                          vRow.entry.group.seasons.length !== 1 ? 's' : ''
+                        >({{ vRow.entry.group.seasonCount }} season{{
+                          vRow.entry.group.seasonCount !== 1 ? 's' : ''
                         }})</span
                       >
                     </UiButton>
@@ -329,7 +329,7 @@
       :score="selectedItem._score ?? 0"
       :score-details="selectedItem.scoreDetails || ''"
       :size-bytes="selectedItem.sizeBytes"
-      :action="selectedItem.action"
+      :action="actionLabel(selectedItem.action)"
       :created-at="selectedItem.createdAt"
       :collection-group="selectedItem.collectionGroup"
       @close="selectedItem = null"
@@ -378,15 +378,13 @@ const selectedItem = ref<SelectedDetailItem | null>(null);
 
 // Audit filters
 const auditSearch = ref('');
-const auditActionFilter = ref<'deleted' | 'dry_delete' | 'cancelled' | 'pending_delete' | null>(
-  null,
-);
+const auditActionFilter = ref<'deleted' | 'dry_delete' | 'cancelled' | 'failed' | null>(null);
 // Action values must match the backend db.Action* constants exactly
-// (deleted, dry_delete, cancelled, pending_delete) — sent as ?action= query param.
+// (deleted, dry_delete, cancelled, failed, pending_delete) — sent as ?action= query param.
 const auditActionTypes = [
   { value: 'deleted', label: 'Deleted' },
   { value: 'dry_delete', label: 'Dry-Delete' },
-  { value: 'pending_delete', label: 'Pending' },
+  { value: 'failed', label: 'Failed' },
 ] as const;
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -466,7 +464,7 @@ function onSearchInput(value: string | number) {
   }, 400);
 }
 
-function toggleActionFilter(action: 'deleted' | 'dry_delete' | 'cancelled' | 'pending_delete') {
+function toggleActionFilter(action: 'deleted' | 'dry_delete' | 'cancelled' | 'failed') {
   auditActionFilter.value = auditActionFilter.value === action ? null : action;
   resetAndFetch();
 }
@@ -478,6 +476,8 @@ interface AuditGroupItem {
   key: string;
   entry: AuditLogEntry;
   seasons: AuditLogEntry[];
+  /** A season has several entries: one for each thing that happened to it */
+  seasonCount: number;
 }
 
 const groupedLogs = computed<AuditGroupItem[]>(() => {
@@ -491,6 +491,9 @@ const groupedLogs = computed<AuditGroupItem[]>(() => {
       const groupIdx = showMap.get(showName);
       const existingGroup = groupIdx !== undefined ? groups[groupIdx] : undefined;
       if (existingGroup) {
+        if (!existingGroup.seasons.some((s) => s.mediaName === log.mediaName)) {
+          existingGroup.seasonCount++;
+        }
         existingGroup.seasons.push(log);
         continue;
       }
@@ -500,6 +503,7 @@ const groupedLogs = computed<AuditGroupItem[]>(() => {
         key: `show-${showName}`,
         entry: { ...log, mediaName: showName, mediaType: 'show' },
         seasons: [log],
+        seasonCount: 1,
       });
       continue;
     }
@@ -508,7 +512,7 @@ const groupedLogs = computed<AuditGroupItem[]>(() => {
     if (log.mediaType === 'show') {
       showMap.set(log.mediaName, groups.length);
     }
-    groups.push({ key, entry: log, seasons: [] });
+    groups.push({ key, entry: log, seasons: [], seasonCount: 0 });
   }
 
   return groups;
@@ -605,7 +609,9 @@ function actionLabel(action: string): string {
     case 'cancelled':
       return 'Cancelled';
     case 'pending_delete':
-      return 'Pending';
+      return 'Sent for deletion';
+    case 'failed':
+      return 'Failed';
     default:
       return action;
   }

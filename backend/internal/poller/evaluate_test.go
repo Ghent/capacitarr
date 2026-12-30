@@ -859,6 +859,7 @@ func TestEvaluateSunsetMode_BelowSunsetThreshold_NoQueue(t *testing.T) {
 // actions (spec §5). The sunset path used to return 0 from the private
 // evaluator, so SignalBatchSize(0) fired an empty batch-complete on escalate.
 func TestEvaluateSunsetMode_EscalateCountsTowardSignalBatchSize(t *testing.T) {
+	integrations.RegisterAllFactories()
 	database, reg := setupEvaluateTestDB(t)
 	p := New(reg)
 
@@ -877,7 +878,7 @@ func TestEvaluateSunsetMode_EscalateCountsTowardSignalBatchSize(t *testing.T) {
 	}
 
 	if err := database.Create(&db.SunsetQueueItem{
-		MediaName: "Firefly", MediaType: "show", IntegrationID: 1,
+		MediaName: "Firefly", MediaType: "show", IntegrationID: 1, ExternalID: "1",
 		SizeBytes: 10_000_000_000, DiskGroupID: group.ID, Trigger: db.TriggerEngine,
 		DeletionDate: time.Now().UTC().AddDate(0, 0, 10),
 	}).Error; err != nil {
@@ -888,7 +889,10 @@ func TestEvaluateSunsetMode_EscalateCountsTowardSignalBatchSize(t *testing.T) {
 		DefaultDiskGroupMode: db.ModeSunset,
 		SunsetDays:           30,
 	}
-	result := p.evaluateDiskGroup(NewRunAccumulator(), group, layoutOf(group), nil, nil, 0, prefs, map[string]int{}, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
+	items := []integrations.MediaItem{{
+		ExternalID: "1", IntegrationID: 1, Type: integrations.MediaTypeShow, Title: "Firefly", SizeBytes: 10_000_000_000, Path: "/data/Firefly",
+	}}
+	result := p.evaluateDiskGroup(NewRunAccumulator(), group, layoutOf(group), items, nil, 0, prefs, map[string]int{}, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
 	if result < 1 {
 		t.Fatalf("expected escalate to count as at least 1 executor action, got %d", result)
 	}

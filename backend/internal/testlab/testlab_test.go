@@ -2,10 +2,12 @@ package testlab
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // send makes an authenticated request and decodes the response into out, if given.
@@ -62,6 +64,11 @@ func TestStatuses(t *testing.T) {
 	}{
 		{"unknown movie", newRadarr(), "DELETE", "/api/v3/movie/99", "", 404},
 		{"invalid boolean", newRadarr(), "DELETE", "/api/v3/movie/1?deleteFiles=maybe", "", 400},
+		{"get an unknown movie", newRadarr(), "GET", "/api/v3/movie/99", "", 404},
+		{"files without a movie", newRadarr(), "GET", "/api/v3/moviefile", "", 400},
+		{"files of an unknown movie", newRadarr(), "GET", "/api/v3/moviefile?movieId=99", "", 200},
+		{"bulk delete of no movie files", newRadarr(), "DELETE", "/api/v3/moviefile/bulk", `{"movieFileIds":[]}`, 400},
+		{"get an unknown series", newSonarr(), "GET", "/api/v3/series/99", "", 404},
 		{"unknown series", newSonarr(), "DELETE", "/api/v3/series/99", "", 500},
 		{"files without a series", newSonarr(), "GET", "/api/v3/episodefile", "", 400},
 		{"files of an unknown series", newSonarr(), "GET", "/api/v3/episodefile?seriesId=99", "", 404},
@@ -121,6 +128,91 @@ func TestSonarr_BulkDeleteIsAllOrNothing(t *testing.T) {
 	send(t, sonarr, "GET", "/api/v3/series", "", &series)
 	if got := series[0].Seasons[0].Statistics; got.EpisodeFileCount != 1 || got.SizeOnDisk != 10*GB || got.TotalEpisodeCount != 3 {
 		t.Errorf("season statistics = %+v, want 1 file of 10 GB out of 3 episodes", got)
+	}
+}
+
+// The two ways to delete behave as on the real apps while the disk is slow or refuses:
+// only the one that deletes files waits for them and reports an error.
+func TestLab_BeforeDelete(t *testing.T) {
+	for _, tt := range []struct {
+		name, item, files, bulkBody string
+		service                     func(Storage) Service
+	}{
+		{"radarr", "/api/v3/movie/1", "/api/v3/moviefile?movieId=1", `{"movieFileIds":[1]}`, func(s Storage) Service {
+			return NewRadarr(s, Movie{Title: "Serenity", Size: 10 * GB})
+		}},
+		{"sonarr", "/api/v3/series/1", "/api/v3/episodefile?seriesId=1", `{"episodeFileIds":[1]}`, func(s Storage) Service {
+			return NewSonarr(s, Show{Title: "Firefly", Seasons: []Season{{1, 1, 10 * GB}}})
+		}},
+	} {
+		bulk, _, _ := strings.Cut(tt.files, "?")
+		start := func(fn func(string) error) (*Lab, *Disk) {
+			disk := NewDisk(100*GB, 0)
+			lab := New(Entry{tt.name, tt.service(oneDisk(disk))})
+			lab.BeforeDelete(fn)
+			return lab, disk
+		}
+		uri := "/" + tt.name
+
+		t.Run(tt.name+" whole item", func(t *testing.T) {
+			release := make(chan struct{})
+			lab, disk := start(func(string) error { <-release; return nil })
+			if got := send(t, lab, "DELETE", uri+tt.item+"?deleteFiles=true", "", nil); got != 200 {
+				t.Errorf("status = %d, want 200", got)
+			}
+			if got := send(t, lab, "GET", uri+tt.item, "", nil); got != 404 {
+				t.Errorf("the item is still in the library (status %d)", got)
+			}
+			wantFree(t, disk, 90*GB)
+			close(release)
+			for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				if _, free := disk.Space(); free == 100*GB {
+					return
+				}
+			}
+			t.Error("the files were never deleted")
+		})
+
+		t.Run(tt.name+" files", func(t *testing.T) {
+			release, waiting, answer := make(chan struct{}), make(chan struct{}), make(chan int)
+			lab, disk := start(func(string) error { close(waiting); <-release; return nil })
+			go func() { answer <- send(t, lab, "DELETE", uri+bulk+"/bulk", tt.bulkBody, nil) }()
+			<-waiting
+			var files []struct{ ID int }
+			send(t, lab, "GET", uri+tt.files, "", &files)
+			if len(files) != 1 {
+				t.Errorf("%d files listed during the deletion, want 1", len(files))
+			}
+			wantFree(t, disk, 90*GB)
+			close(release)
+			if got := <-answer; got != 200 {
+				t.Errorf("status = %d, want 200", got)
+			}
+			wantFree(t, disk, 100*GB)
+			send(t, lab, "GET", uri+tt.files, "", &files)
+			if got := send(t, lab, "GET", uri+tt.item, "", nil); len(files) != 0 || got != 200 {
+				t.Errorf("%d files listed and item status %d, want 0 and 200", len(files), got)
+			}
+		})
+
+		t.Run(tt.name+" refused", func(t *testing.T) {
+			refused := make(chan struct{}, 2)
+			lab, disk := start(func(string) error { refused <- struct{}{}; return errors.New("permission denied") })
+			if got := send(t, lab, "DELETE", uri+bulk+"/bulk", tt.bulkBody, nil); got != 500 {
+				t.Errorf("status of deleting the files = %d, want 500", got)
+			}
+			var files []struct{ ID int }
+			send(t, lab, "GET", uri+tt.files, "", &files)
+			if len(files) != 1 {
+				t.Errorf("%d files listed after the error, want 1", len(files))
+			}
+			if got := send(t, lab, "DELETE", uri+tt.item+"?deleteFiles=true", "", nil); got != 200 {
+				t.Errorf("status of deleting the item = %d, want 200", got)
+			}
+			<-refused
+			<-refused
+			wantFree(t, disk, 90*GB)
+		})
 	}
 }
 

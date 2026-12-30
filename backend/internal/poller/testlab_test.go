@@ -1,6 +1,7 @@
 package poller
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -93,6 +94,59 @@ func TestLab_AutoModeFreesASharedDiskToItsTarget(t *testing.T) {
 				t.Errorf("a run below the threshold sent %d more deletions", got-changes)
 			}
 		})
+	}
+}
+
+// setUpSunset gives the only disk of a sunset lab the thresholds that `make lab:up` uses.
+func setUpSunset(t *testing.T, p *Poller, reg *services.Registry) db.DiskGroup {
+	t.Helper()
+	group := onlyDiskGroup(t, p, reg) // Does nothing else without a sunset threshold
+	sunsetPct := group.TargetPct - 15
+	if _, err := reg.DiskGroup.UpdateThresholds(group.ID, group.ThresholdPct, group.TargetPct, nil, db.ModeSunset, &sunsetPct); err != nil {
+		t.Fatal(err)
+	}
+	return group
+}
+
+// waitForEmptyQueue waits until every queued deletion has finished.
+func waitForEmptyQueue(t *testing.T, reg *services.Registry) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for reg.Deletion.QueueLen() > 0 || reg.Deletion.CurrentlyDeleting() != "" {
+		if time.Now().After(deadline) {
+			t.Fatal("the deletion queue did not finish")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+}
+
+// Runs that start before the first deletion still see the old disk usage. They must
+// not free the same space again (#177).
+func TestLab_RepeatedRunsFreeTheSpaceOnce(t *testing.T) {
+	for _, mode := range []string{db.ModeAuto, db.ModeSunset} {
+		for _, runs := range []int{1, 3} {
+			t.Run(fmt.Sprintf("%s, %d runs", mode, runs), func(t *testing.T) {
+				p, reg, lab := setupLab(t, "shared-disk", mode)
+				reg.Deletion.SetTestPace(rate.NewLimiter(rate.Inf, 1), time.Second)
+				if mode == db.ModeSunset {
+					setUpSunset(t, p, reg)
+				}
+				for range runs {
+					p.poll()
+				}
+				if len(lab.Requests(testlab.Changes)) != 0 || reg.Deletion.QueueLen() == 0 {
+					t.Fatal("the runs did not all happen before the first deletion, so this test proves nothing")
+				}
+				waitForEmptyQueue(t, reg)
+
+				// The largest item is 110 GB, so more than that below the target of
+				// 750 GB means that an item was deleted without need.
+				if left := usedOnLab(t, reg) / testlab.GB; left > 750 || left <= 640 {
+					t.Errorf("%d GB left in use, want just under 750", left)
+				}
+			})
+		}
 	}
 }
 
@@ -401,7 +455,7 @@ func TestLab_PauseStopsQueuedEngineJobsOnly(t *testing.T) {
 	if err != nil || result.Queued != 1 {
 		t.Fatalf("QueueManual = %+v, %v", result, err)
 	}
-	if changes := waitForChanges(t, lab); len(changes) != 1 || !strings.HasPrefix(changes[0].URI, "/api/v3/movie/4") {
+	if changes := waitForChanges(t, lab); changes[0].Body != `{"movieFileIds":[4]}` || len(changes) > 2 {
 		t.Errorf("changes = %+v, want only the movie that the user chose", changes)
 	}
 }

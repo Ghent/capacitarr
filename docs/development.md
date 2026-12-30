@@ -18,7 +18,7 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - The worker stats API returns `diskGroupModes` (a JSON map of group ID → mode) rather than a single global mode string.
 - SSE events (`engine_start`, `engine_complete`) carry `diskGroupModes` for real-time UI updates.
 - Dry-run and the other presets must be able to select the same candidates for the same library, weights, and rules. Preview is not dry-run: preview scores the library for the UI, while dry-run admits only after the group is at its evaluate threshold.
-- Hold identity is `(disk_group_id, integration_id, external_id)`, never title plus type. This covers approval and sunset holds, snoozes, queued deletions, and dry-run audit upserts. Use `db.ItemKey` within one disk group and `db.HoldKey` across groups.
+- Hold identity is `(disk_group_id, integration_id, external_id)`, never title plus type. This covers approval and sunset holds, snoozes, and queued deletions. Use `db.ItemKey` within one disk group and `db.HoldKey` across groups.
 - Save an approval before queueing its deletion, so nothing is deleted without a saved approval. If queueing fails, set the item back to pending. `RecoverOrphans` resets approved items at startup.
 - Approval reconcile and below-threshold clearing must keep `user_initiated` holds and active snoozes. Engine-queued pending/rejected items may be dismissed.
 - An integration can be on several disk groups. Resolve an item's group with `DiskGroupService.ResolveForItem`, which looks up its path in the library, never from the integration alone.
@@ -26,6 +26,13 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - Reaping a disk group dismisses all of its approval holds.
 - A mode change runs exit compensation, then the next engine run admits under the new preset. Exit never converts holds into live deletes.
 - Leaving sunset cancels that group's sunset holds and restores labels and posters. Leaving approval dismisses engine-queued pending/rejected items and keeps `user_initiated` holds and snoozes.
+- Only one engine run at a time, and it lasts until the deletion queue is empty (`EngineService.BeginRun`, `DeletionService.Busy`). Otherwise the next run sees the old disk usage and frees the same space again. This includes deletions that the user started.
+- Runs start at startup, on schedule, or from **Run Now**. Saving settings never starts one.
+- All deletions go through `DeletionService`. Integrations delete the files first and remove the item only after the app confirmed that. The apps answer a request to delete a whole item before its files are gone, and do not report failures. Do not resend a request to delete files, because the app may still be working on the first one.
+- If an app makes no progress for 5 minutes, the group gets a `StuckDeletion`, which pauses it like `AwaitingDiskChoice` does. Check `DiskGroup.Paused()`, which covers both. Each run checks whether the files are gone by now. The user can also resume. The pause is only kept in memory.
+- The audit log is append-only. Never update an entry, not even for dry runs, because that loses what happened when. A live deletion appends a second entry with its result.
+- Never resume deletions after a restart. The first run decides from current data.
+- Engine runs handle expired sunset holds. `SunsetService.Review` checks holds against current rules, snoozes, and scores before any of them is deleted, including early releases. If data for an expired hold is missing, it waits.
 - A sunset hold handed to the deletion queue is claimed (`expired_at` is set), and scans skip claimed holds. Every way a job can end must settle the claim: remove the hold if the media was deleted or the user cancelled, release it otherwise. `SunsetService.RecoverClaims` covers crashes.
 - A cancelled deletion stays in the queue until the worker finishes it. A new job for the same item replaces it, or gets `ErrDeletionBusy`; never drop it without an error. If the user cancelled or snoozed that very item, an engine run may not queue it again until the cancelled job is finished.
 - The sunset queue decides whether a hold may be deleted. The deletion worker checks that the hold is still claimed right before it deletes.

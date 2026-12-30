@@ -12,6 +12,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"capacitarr/internal/db"
+	"capacitarr/internal/engine"
 	"capacitarr/internal/integrations"
 	"capacitarr/internal/services"
 	"capacitarr/internal/testutil"
@@ -217,8 +218,11 @@ func TestRescheduleSunsetItem_Errors(t *testing.T) {
 	// Reschedule while Radarr is deleting the movie.
 	var item db.SunsetQueueItem
 	during := make(chan int, 1)
-	radarr := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodDelete {
+	radarr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v3/moviefile" {
+			_, _ = w.Write([]byte(`[{"id":1,"movieId":7}]`))
+		}
+		if r.URL.Path == "/api/v3/moviefile/bulk" {
 			during <- reschedule(item.ID)
 		}
 	}))
@@ -245,8 +249,9 @@ func TestRescheduleSunsetItem_Errors(t *testing.T) {
 	reg.Deletion.SetTestPace(rate.NewLimiter(rate.Inf, 1), time.Millisecond)
 	reg.Deletion.Start()
 	defer reg.Deletion.Stop()
-	if n, err := reg.Sunset.ProcessExpired(services.SunsetDeps{Deletion: reg.Deletion}); err != nil || n != 1 {
-		t.Fatalf("ProcessExpired = %d, %v", n, err)
+	check := services.SunsetCheck{Complete: true, Items: []engine.EvaluatedItem{{Item: integrations.MediaItem{IntegrationID: ic.ID, ExternalID: "7"}}}}
+	if r, err := reg.Sunset.Review(dg.ID, check, services.SunsetDeps{Deletion: reg.Deletion, Settings: reg.Settings}); err != nil || r.Queued != 1 {
+		t.Fatalf("Review = %+v, %v", r, err)
 	}
 	select {
 	case got := <-during:

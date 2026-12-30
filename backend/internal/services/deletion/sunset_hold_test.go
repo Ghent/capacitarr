@@ -133,7 +133,7 @@ func TestSunsetHold_AfterProcessing(t *testing.T) {
 				t.Fatalf("enqueue: %v", err)
 			}
 			job, _ = svc.dequeueJob()
-			svc.processJob(job, nil)
+			svc.processJob(job)
 
 			for what, got := range map[string]struct {
 				ids  []uint
@@ -159,7 +159,7 @@ func TestSunsetHold_RemovedHoldIsNotDeleted(t *testing.T) {
 	svc, cleaner := newSunsetHoldService(t)
 	cleaner.holdGone = true
 	client := &mockIntegration{}
-	svc.processJob(sunsetJob(client), nil)
+	svc.processJob(sunsetJob(client))
 	if client.deleteCalls != 0 {
 		t.Error("deleted media whose sunset hold was removed")
 	}
@@ -266,7 +266,7 @@ func TestProcessJob_UnknownModeIsNotDeleted(t *testing.T) {
 	groupID := uint(1)
 	job.DiskGroupID = &groupID
 
-	svc.processJob(job, nil)
+	svc.processJob(job)
 
 	if client.deleteCalls != 0 {
 		t.Error("deleted media although its disk group could not be loaded")
@@ -282,7 +282,7 @@ func TestProcessJob_UnknownModeIsNotDeleted(t *testing.T) {
 func TestQueueFromSunset_UnknownSettingsAreAnError(t *testing.T) {
 	svc, _ := newSunsetHoldService(t)
 	svc.clients = &configlessResolver{}
-	if err := svc.QueueFromSunset(&db.SunsetQueueItem{ID: testHoldID, IntegrationID: 1, ExternalID: "7"}); err == nil {
+	if err := svc.QueueFromSunset(&db.SunsetQueueItem{ID: testHoldID, IntegrationID: 1, ExternalID: "7"}, 0); err == nil {
 		t.Error("queued a deletion without knowing the import exclusion setting")
 	}
 }

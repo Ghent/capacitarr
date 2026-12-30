@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -39,7 +40,7 @@ type radarrMovie struct {
 	Tags             []int             `json:"tags"`
 	QualityProfileID int               `json:"qualityProfileId"`
 	Added            string            `json:"added"`
-	MovieFile        radarrMovieFile   `json:"movieFile"`
+	MovieFile        *radarrMovieFile  `json:"movieFile,omitempty"`
 	Images           []any             `json:"images"`
 	Collection       *radarrCollection `json:"collection,omitempty"`
 }
@@ -62,7 +63,10 @@ type radarrCollection struct {
 func NewRadarr(storage Storage, movies ...Movie) *Radarr {
 	r := &Radarr{arr: newArr("radarr", "/api/v3", "6.0.0.0", storage)}
 	r.handle("GET", "/movie", r.list)
+	r.handle("GET", "/movie/{id}", r.get)
 	r.handle("DELETE", "/movie/{id}", r.delete)
+	r.handle("GET", "/moviefile", r.listFiles)
+	r.handle("DELETE", "/moviefile/bulk", r.deleteFiles)
 
 	collections := map[string]*radarrCollection{"": nil}
 	for i, m := range movies {
@@ -82,7 +86,7 @@ func NewRadarr(storage Storage, movies ...Movie) *Radarr {
 			Tags:             []int{},
 			QualityProfileID: qualityProfileID,
 			Added:            added,
-			MovieFile:        radarrMovieFile{ID: id, MovieID: id, Size: m.Size, DateAdded: added},
+			MovieFile:        &radarrMovieFile{ID: id, MovieID: id, Size: m.Size, DateAdded: added},
 			Images:           []any{},
 			Collection:       collections[m.Collection],
 		}
@@ -94,8 +98,85 @@ func NewRadarr(storage Storage, movies ...Movie) *Radarr {
 
 func (r *Radarr) list(*http.Request) (any, error) { return slices.Clone(r.movies), nil }
 
-// delete removes the movie, and its file only if asked. The real Radarr answers
-// before the file is gone; here it is gone at once.
+func (r *Radarr) get(req *http.Request) (any, error) {
+	id, err := pathID(req)
+	if err != nil {
+		return nil, err
+	}
+	i, err := r.find(id)
+	if err != nil {
+		return nil, err
+	}
+	return r.movies[i], nil
+}
+
+// find returns the index of a movie.
+func (r *Radarr) find(id int) (int, error) {
+	i := slices.IndexFunc(r.movies, func(m radarrMovie) bool { return m.ID == id })
+	if i < 0 {
+		return 0, apiError{http.StatusNotFound, fmt.Sprintf("Movie with ID %d does not exist", id)}
+	}
+	return i, nil
+}
+
+// listFiles lists the files of a movie. As in Radarr, the list is also empty if the
+// movie does not exist.
+func (r *Radarr) listFiles(req *http.Request) (any, error) {
+	query := req.URL.Query()
+	if query.Has("movieFileIds") {
+		return nil, apiError{http.StatusNotImplemented, "testlab: movieFileIds is not implemented"}
+	}
+	if !query.Has("movieId") {
+		return nil, apiError{http.StatusBadRequest, "movieId or movieFileIds must be provided"}
+	}
+	id, err := strconv.Atoi(query.Get("movieId"))
+	if err != nil {
+		return nil, apiError{http.StatusBadRequest, "The value is not valid for movieId."}
+	}
+	files := []radarrMovieFile{}
+	if i, err := r.find(id); err == nil && r.movies[i].MovieFile != nil {
+		files = append(files, *r.movies[i].MovieFile)
+	}
+	return files, nil
+}
+
+// deleteFiles deletes the given files and keeps the movies. It answers when they are
+// gone. A file that cannot be deleted stays listed.
+func (r *Radarr) deleteFiles(req *http.Request) (any, error) {
+	ids, err := fileIDs(req, "movieFileIds")
+	if err != nil {
+		return nil, err
+	}
+	withFile := func(id int) *radarrMovie {
+		for i := range r.movies {
+			if f := r.movies[i].MovieFile; f != nil && f.ID == id {
+				return &r.movies[i]
+			}
+		}
+		return nil
+	}
+	for _, id := range ids {
+		if withFile(id) == nil {
+			return nil, fmt.Errorf("Expected query to return %d rows but returned fewer", len(ids)) //nolint:staticcheck,revive // Radarr's message
+		}
+	}
+	for _, id := range ids {
+		movie := withFile(id)
+		if movie == nil {
+			continue // Deleted by another request in the meantime
+		}
+		if err := r.waitForDisk(movie.Path); err != nil {
+			return nil, apiError{http.StatusInternalServerError, "Unable to delete movie file"}
+		}
+		if movie = withFile(id); movie != nil {
+			r.disk(movie.Path).remove(movie.SizeOnDisk)
+			movie.MovieFile, movie.HasFile, movie.SizeOnDisk = nil, false, 0
+		}
+	}
+	return struct{}{}, nil
+}
+
+// delete removes the movie, and its file only if asked.
 func (r *Radarr) delete(req *http.Request) (any, error) {
 	id, err := pathID(req)
 	if err != nil {
@@ -108,12 +189,12 @@ func (r *Radarr) delete(req *http.Request) (any, error) {
 	if _, err := queryBool(req, "addImportExclusion"); err != nil {
 		return nil, err
 	}
-	i := slices.IndexFunc(r.movies, func(m radarrMovie) bool { return m.ID == id })
-	if i < 0 {
-		return nil, apiError{http.StatusNotFound, fmt.Sprintf("Movie with ID %d does not exist", id)}
+	i, err := r.find(id)
+	if err != nil {
+		return nil, err
 	}
-	if deleteFiles {
-		r.disk(r.movies[i].Path).remove(r.movies[i].SizeOnDisk)
+	if deleteFiles && r.movies[i].HasFile {
+		r.deleteFolder(r.movies[i].Path, []int64{r.movies[i].SizeOnDisk})
 	}
 	r.movies = slices.Delete(r.movies, i, i+1)
 	return nil, nil

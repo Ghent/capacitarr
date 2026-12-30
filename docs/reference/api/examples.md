@@ -1089,7 +1089,7 @@ curl -s -H "X-Api-Key: $CAPACITARR_API_KEY" \
 |-----------|---------|-------------|
 | `limit` | `20` | Number of entries to return |
 | `offset` | `0` | Number of entries to skip |
-| `action` | — | Filter by action: `deleted`, `dry_run`, `dry_delete` |
+| `action` | — | Filter by action: `pending_delete`, `deleted`, `failed`, `cancelled`, `dry_delete` |
 
 ### Get recent audit log entries
 

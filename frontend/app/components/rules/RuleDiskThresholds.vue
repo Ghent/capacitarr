@@ -182,6 +182,26 @@
               </UiButton>
             </UiAlertDescription>
           </UiAlert>
+          <UiAlert
+            v-else-if="dg.stuckDeletions?.length"
+            variant="destructive"
+            data-slot="disk-stuck"
+          >
+            <TriangleAlertIcon class="w-4 h-4" />
+            <UiAlertTitle>{{ $t('rules.diskPausedTitle') }}</UiAlertTitle>
+            <UiAlertDescription class="space-y-2">
+              <p>
+                {{
+                  $t('rules.diskStuckDesc', {
+                    items: dg.stuckDeletions.map((s) => s.mediaName).join(', '),
+                  })
+                }}
+              </p>
+              <UiButton size="sm" variant="outline" @click="resumeCleanup(dg)">
+                {{ $t('rules.resumeCleanup') }}
+              </UiButton>
+            </UiAlertDescription>
+          </UiAlert>
           <UiAlert v-else-if="showsUndecided(dg)" variant="destructive" data-slot="disk-undecided">
             <TriangleAlertIcon class="w-4 h-4" />
             <UiAlertTitle>
@@ -798,6 +818,16 @@ function thresholdValidation(dgId: number, dg: DiskGroup): string {
   return '';
 }
 
+/** Ends the pause although an app has not confirmed its deletions. */
+async function resumeCleanup(dg: DiskGroup) {
+  try {
+    await api.POST('/disk-groups/{id}/resume', { path: { id: dg.id } });
+    emit('update:diskGroup', { ...dg, stuckDeletions: undefined });
+  } catch {
+    toast.error(t('rules.resumeCleanupFailed'));
+  }
+}
+
 function findDgIndex(dg: DiskGroup): number {
   return props.diskGroups.findIndex((g) => g.id === dg.id);
 }
@@ -863,7 +893,7 @@ async function saveThresholds(dg: DiskGroup) {
       };
     }
 
-    toast.success(`Settings saved for ${dg.mountPath}`);
+    toast.success(t('rules.diskSettingsSaved', { path: dg.mountPath }));
   } catch (err: unknown) {
     const apiErr = err as ApiError;
     console.error('[DiskGroup PUT] error=%o data=%o', err, apiErr?.data);

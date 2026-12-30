@@ -1,10 +1,8 @@
 package integrations
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -249,83 +247,53 @@ func (s *SonarrClient) GetMediaItems() ([]MediaItem, error) {
 
 // GetQualityProfiles, GetTags, GetLanguages are provided by arrBaseClient.
 
-// DeleteMediaItem removes a series or season and its files from disk via the Sonarr API.
-// When opts.AddImportExclusion is true and the item is a show (not a season),
-// the series is added to Sonarr's import list exclusion to prevent automatic
-// re-addition by import lists. Season-level deletes use the bulk episode file
-// endpoint which does not support import exclusion.
+// DeleteMediaItem deletes the files of a show and then removes it from Sonarr. For a
+// season it only deletes the files, because Sonarr cannot remove one.
 func (s *SonarrClient) DeleteMediaItem(item MediaItem, opts DeleteOptions) error {
-	var endpoint string
+	d, err := s.deletion(item)
+	if err != nil {
+		return err
+	}
+	d.itemArgs = fmt.Sprintf("deleteFiles=true&addImportListExclusion=%t", opts.AddImportExclusion)
+	return d.run(opts)
+}
+
+// FilesLeft implements DeletionChecker.
+func (s *SonarrClient) FilesLeft(item MediaItem) (int, error) {
+	d, err := s.deletion(item)
+	if err != nil {
+		return 0, err
+	}
+	return d.filesLeft()
+}
+
+func (s *SonarrClient) deletion(item MediaItem) (arrDeletion, error) {
+	d := arrDeletion{arrBaseClient: &s.arrBaseClient, bulk: "/episodefile/bulk", bulkIDs: "episodeFileIds"}
 	switch item.Type { //nolint:exhaustive // Sonarr only handles shows and seasons
 	case MediaTypeShow:
-		// Delete the entire series and its files
-		endpoint = fmt.Sprintf("/api/v3/series/%s?deleteFiles=true&addImportListExclusion=%t", item.ExternalID, opts.AddImportExclusion)
+		id, err := strconv.Atoi(item.ExternalID)
+		if err != nil {
+			return d, fmt.Errorf("invalid show ID %q", item.ExternalID)
+		}
+		d.files = fmt.Sprintf("/episodefile?seriesId=%d", id)
+		d.belongs = func(f arrFile) bool { return f.SeriesID == id }
+		d.item = fmt.Sprintf("/series/%d", id)
+		return d, nil
 	case MediaTypeSeason:
 		// ExternalID for season is formatted as "seriesId-seasonNum" (e.g., "12-s1")
-		parts := strings.Split(item.ExternalID, "-s")
-		if len(parts) != 2 {
-			return fmt.Errorf("invalid season external ID format: %s", item.ExternalID)
+		seriesPart, seasonPart, ok := strings.Cut(item.ExternalID, "-s")
+		id, idErr := strconv.Atoi(seriesPart)
+		season, seasonErr := strconv.Atoi(seasonPart)
+		if !ok || idErr != nil || seasonErr != nil {
+			return d, fmt.Errorf("invalid season external ID format: %s", item.ExternalID)
 		}
-
-		seriesIDStr := parts[0]
-		seasonNumber, err := strconv.Atoi(parts[1])
-		if err != nil {
-			return fmt.Errorf("invalid season external ID format: %s", item.ExternalID)
-		}
-
 		// Sonarr can only list files for a whole series: it has no seasonNumber
 		// filter and silently ignores one. Select the season's files here, or
-		// the bulk delete below would remove every season.
-		filesBody, err := s.doRequest(fmt.Sprintf("/api/v3/episodefile?seriesId=%s", seriesIDStr))
-		if err != nil {
-			return fmt.Errorf("failed to fetch episode files for series: %w", err)
-		}
-
-		files, err := sonarrParseEpisodeFiles(filesBody)
-		if err != nil {
-			return fmt.Errorf("failed to parse episode files: %w", err)
-		}
-
-		fileIDs := make([]int, 0, len(files))
-		for _, f := range files {
-			if f.SeasonNumber == seasonNumber {
-				fileIDs = append(fileIDs, f.ID)
-			}
-		}
-
-		if len(fileIDs) == 0 {
-			return nil // Nothing to delete
-		}
-
-		payload, _ := json.Marshal(map[string]any{
-			"episodeFileIds": fileIDs,
-		})
-
-		req, err := http.NewRequestWithContext(context.Background(), "DELETE", s.URL+"/api/v3/episodefile/bulk", strings.NewReader(string(payload)))
-		if err != nil {
-			return err
-		}
-		req.Header.Set("X-Api-Key", s.APIKey)
-		req.Header.Set("Content-Type", "application/json")
-
-		resp, err := sharedHTTPClient.Do(req) //nolint:gosec // G704: URL is from admin-configured integration settings
-		if err != nil {
-			return fmt.Errorf("connection failed: %w", err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-
-		if resp.StatusCode == 401 {
-			return fmt.Errorf("unauthorized: invalid API key")
-		}
-		if resp.StatusCode != 200 {
-			return fmt.Errorf("unexpected status: %d", resp.StatusCode)
-		}
-
-		return nil
+		// the bulk delete would remove every season.
+		d.files = fmt.Sprintf("/episodefile?seriesId=%d", id)
+		d.belongs = func(f arrFile) bool { return f.SeriesID == id && f.SeasonNumber == season }
+		return d, nil
 	default:
-		return fmt.Errorf("unsupported media type for sonarr deletion: %s", item.Type)
+		return d, fmt.Errorf("unsupported media type for sonarr deletion: %s", item.Type)
 	}
-
-	// Show-level deletion uses arrSimpleDelete
-	return arrSimpleDelete(s.URL, s.APIKey, endpoint)
 }

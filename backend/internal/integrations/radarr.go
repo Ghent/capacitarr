@@ -183,12 +183,38 @@ func (r *RadarrClient) GetMediaItems() ([]MediaItem, error) {
 
 // GetQualityProfiles, GetTags, GetLanguages are provided by arrBaseClient.
 
-// DeleteMediaItem removes a movie and its files from disk via the Radarr API.
-// When opts.AddImportExclusion is true, the movie is added to Radarr's import
-// exclusion list to prevent automatic re-addition by import lists.
+// DeleteMediaItem deletes the files of a movie and then removes it from Radarr.
 func (r *RadarrClient) DeleteMediaItem(item MediaItem, opts DeleteOptions) error {
-	endpoint := fmt.Sprintf("/api/v3/movie/%s?deleteFiles=true&addImportExclusion=%t", item.ExternalID, opts.AddImportExclusion)
-	return arrSimpleDelete(r.URL, r.APIKey, endpoint)
+	d, err := r.deletion(item)
+	if err != nil {
+		return err
+	}
+	d.itemArgs = fmt.Sprintf("deleteFiles=true&addImportExclusion=%t", opts.AddImportExclusion)
+	return d.run(opts)
+}
+
+// FilesLeft implements DeletionChecker.
+func (r *RadarrClient) FilesLeft(item MediaItem) (int, error) {
+	d, err := r.deletion(item)
+	if err != nil {
+		return 0, err
+	}
+	return d.filesLeft()
+}
+
+func (r *RadarrClient) deletion(item MediaItem) (arrDeletion, error) {
+	id, err := strconv.Atoi(item.ExternalID)
+	if err != nil {
+		return arrDeletion{}, fmt.Errorf("invalid movie ID %q", item.ExternalID)
+	}
+	return arrDeletion{
+		arrBaseClient: &r.arrBaseClient,
+		files:         fmt.Sprintf("/moviefile?movieId=%d", id),
+		belongs:       func(f arrFile) bool { return f.MovieID == id },
+		bulk:          "/moviefile/bulk",
+		bulkIDs:       "movieFileIds",
+		item:          fmt.Sprintf("/movie/%d", id),
+	}, nil
 }
 
 // --- CollectionResolver implementation ---

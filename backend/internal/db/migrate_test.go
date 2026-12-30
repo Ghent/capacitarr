@@ -1,6 +1,7 @@
 package db
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -271,5 +272,54 @@ func TestMigration_DiskNumbers(t *testing.T) {
 	var ids []uint
 	if err := gormDB.Raw("SELECT id FROM disk_groups").Scan(&ids).Error; err != nil || len(ids) != 1 || ids[0] != 7 {
 		t.Errorf("disk groups after going back = %v (error %v), want only 7", ids, err)
+	}
+}
+
+// The audit log must keep every entry when a new action is allowed.
+func TestMigration_AllowsFailedAuditEntries(t *testing.T) {
+	gormDB := openTestDB(t)
+	sqlDB, err := gormDB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	goose.SetBaseFS(embedMigrations)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpTo(sqlDB, "migrations", 27); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{ActionDeleted, ActionDryDelete, ActionCancelled, ActionPendingDelete} {
+		if err := gormDB.Create(&AuditLogEntry{
+			MediaName: "Serenity", MediaType: "movie", ScoreDetails: "[]", Action: action, SizeBytes: 1000, Score: 0.5,
+			Trigger: TriggerUser, DryRunReason: DryRunReasonExecutionMode, ExternalID: "4", CollectionGroup: "Serenity Collection", CreatedAt: time.Now().UTC(),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	load := func() (entries []AuditLogEntry) {
+		t.Helper()
+		if err := gormDB.Order("id").Find(&entries).Error; err != nil {
+			t.Fatal(err)
+		}
+		return entries
+	}
+	before := load()
+
+	if err := goose.UpTo(sqlDB, "migrations", 28); err != nil {
+		t.Fatal(err)
+	}
+	if after := load(); !reflect.DeepEqual(after, before) {
+		t.Errorf("entries changed from %+v to %+v", before, after)
+	}
+	if err := gormDB.Create(&AuditLogEntry{MediaName: "Firefly", MediaType: "show", Action: ActionFailed}).Error; err != nil {
+		t.Errorf("a failed entry is rejected: %v", err)
+	}
+
+	if err := goose.DownTo(sqlDB, "migrations", 27); err != nil {
+		t.Fatal(err)
+	}
+	if after := load(); len(after) != 5 || after[4].Action != ActionCancelled {
+		t.Errorf("entries after the downgrade = %+v", after)
 	}
 }

@@ -23,7 +23,17 @@ type EngineService struct {
 	lastCandidates atomic.Int64
 	lastProtected  atomic.Int64
 	pollRunning    atomic.Bool
+
+	deletions DeletionActivity // Wired via SetDeletions; nil means that there are none
 }
+
+// DeletionActivity reports whether deletions are waiting or running.
+type DeletionActivity interface {
+	Busy() bool
+}
+
+// SetDeletions wires the DeletionService, whose deletions are part of a run.
+func (s *EngineService) SetDeletions(deletions DeletionActivity) { s.deletions = deletions }
 
 // EngineStatusStarted is returned by TriggerRun when a new run is initiated.
 const EngineStatusStarted = "started"
@@ -43,7 +53,7 @@ func NewEngineService(database *gorm.DB, bus *events.EventBus) *EngineService {
 // poller to run immediately. Returns EngineStatusStarted if the event was
 // published, EngineStatusAlreadyRunning if a run is already in progress.
 func (s *EngineService) TriggerRun() string {
-	if s.pollRunning.Load() {
+	if s.IsRunning() {
 		return EngineStatusAlreadyRunning
 	}
 
@@ -51,14 +61,23 @@ func (s *EngineService) TriggerRun() string {
 	return EngineStatusStarted
 }
 
-// SetRunning marks the engine as running or not running.
+// BeginRun marks the engine as running, unless it already is. The caller must end the
+// evaluation with SetRunning(false).
+func (s *EngineService) BeginRun() bool {
+	return !s.IsRunning() && s.pollRunning.CompareAndSwap(false, true)
+}
+
+// SetRunning marks the evaluation as running or not running.
 func (s *EngineService) SetRunning(running bool) {
 	s.pollRunning.Store(running)
 }
 
-// IsRunning returns whether the engine is currently running.
+// IsRunning reports whether a run is active. A run lasts until everything it queued is
+// deleted, because the disk looks too full before that and another run would pick more
+// items to free the same space. Deletions that the user asked for count for the same
+// reason.
 func (s *EngineService) IsRunning() bool {
-	return s.pollRunning.Load()
+	return s.pollRunning.Load() || (s.deletions != nil && s.deletions.Busy())
 }
 
 // SetLastRunStats updates the last run statistics.
@@ -238,7 +257,7 @@ func (s *EngineService) RestoreLastRunStats() {
 // Keys match the frontend TypeScript WorkerStats interface.
 func (s *EngineService) GetStats() map[string]any {
 	stats := map[string]any{
-		"isRunning":         s.pollRunning.Load(),
+		"isRunning":         s.IsRunning(),
 		"lastRunEvaluated":  s.lastEvaluated.Load(),
 		"lastRunCandidates": s.lastCandidates.Load(),
 		"protectedCount":    s.lastProtected.Load(),

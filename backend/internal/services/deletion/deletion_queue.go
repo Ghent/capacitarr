@@ -210,6 +210,22 @@ func (s *DeletionService) queueLen() int {
 	return len(s.queuedItems)
 }
 
+// Busy reports whether media is waiting to be deleted or being deleted. Cancelled jobs
+// do not count, unless it was too late to stop them.
+func (s *DeletionService) Busy() bool {
+	s.queuedMu.Lock()
+	defer s.queuedMu.Unlock()
+	if s.started != "" || slices.ContainsFunc(s.queuedItems, func(job deleteJob) bool { return !s.isJobCancelled(job) }) {
+		return true
+	}
+	for _, job := range s.inFlight {
+		if !s.isJobCancelled(job) {
+			return true
+		}
+	}
+	return false
+}
+
 // QueueLen returns the number of items currently waiting in the deletion queue.
 // Exported for use by MetricsService to report accurate queue depth in the REST API.
 func (s *DeletionService) QueueLen() int {
@@ -369,7 +385,7 @@ func (s *DeletionService) beginDeletion(job deleteJob) bool {
 	if s.isJobCancelled(job) {
 		return false
 	}
-	s.startedHold = job.SunsetQueueItemID
+	s.started, s.startedHold = job.key(), job.SunsetQueueItemID
 	return true
 }
 
@@ -434,7 +450,7 @@ func (s *DeletionService) clearInFlight(job deleteJob) {
 	s.queuedMu.Lock()
 	delete(s.inFlight, job.key())
 	s.cancelled.Delete(job.key())
-	s.startedHold = 0
+	s.started, s.startedHold = "", 0
 	s.queuedMu.Unlock()
 }
 

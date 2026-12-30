@@ -259,6 +259,16 @@ describe('useEngineControl', () => {
       expect(ctrl.runNowLoading.value).toBe(true);
     });
 
+    it('says so if a run is already in progress', async () => {
+      mockApiFetch.mockResolvedValueOnce({ status: 'already_running' });
+
+      const ctrl = useEngineControl();
+      await ctrl.triggerRunNow();
+
+      expect(toastInfoSpy).toHaveBeenCalledExactlyOnceWith('engine.alreadyRunningToast');
+      expect(ctrl.runNowLoading.value).toBe(false);
+    });
+
     it('shows error toast on failure and resets runNowLoading', async () => {
       mockApiFetch.mockRejectedValueOnce(new Error('Server error'));
 

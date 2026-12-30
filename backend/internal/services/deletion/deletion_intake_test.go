@@ -58,7 +58,6 @@ func TestQueueFromEngine_ConvertsRequest(t *testing.T) {
 		DiskGroupID:        7,
 		CollectionGroup:    "SciFi Collection",
 		AddImportExclusion: true,
-		UpsertAudit:        true,
 	})
 	if err != nil {
 		t.Fatalf("QueueFromEngine returned error: %v", err)
@@ -290,7 +289,7 @@ func TestQueueFromSunset_FullResolution(t *testing.T) {
 		CollectionGroup: "Action",
 	}
 
-	err := svc.QueueFromSunset(item)
+	err := svc.QueueFromSunset(item, 0)
 	if err != nil {
 		t.Fatalf("QueueFromSunset returned error: %v", err)
 	}
@@ -344,7 +343,7 @@ func TestQueueFromSunset_ClientResolutionFailure(t *testing.T) {
 	})
 
 	item := &db.SunsetQueueItem{ID: 30, IntegrationID: 99}
-	err := svc.QueueFromSunset(item)
+	err := svc.QueueFromSunset(item, 0)
 	if err == nil {
 		t.Fatal("expected error when client resolution fails")
 	}

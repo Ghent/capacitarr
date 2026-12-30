@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -36,6 +37,13 @@ func newSunsetClaimsFixture(t *testing.T) *sunsetClaimsFixture {
 	f := &sunsetClaimsFixture{db: database}
 	f.status.Store(http.StatusOK)
 	radarr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v3/moviefile" {
+			_, _ = w.Write([]byte(`[{"id":1,"movieId":7}]`))
+			return
+		}
+		if r.Method == http.MethodDelete && r.URL.Path == "/api/v3/movie/7" {
+			return
+		}
 		if r.Method == http.MethodDelete {
 			f.deletes.Add(1)
 			if f.onDelete != nil {
@@ -73,14 +81,10 @@ func (f *sunsetClaimsFixture) deps() SunsetDeps {
 	return SunsetDeps{Deletion: f.reg.Deletion, Settings: f.reg.Settings}
 }
 
-// handOff runs the daily scan and returns how many items it queued.
+// handOff reviews the holds, as a run does, and returns how many it queued.
 func (f *sunsetClaimsFixture) handOff(t *testing.T) int {
 	t.Helper()
-	n, err := f.reg.Sunset.ProcessExpired(f.deps())
-	if err != nil {
-		t.Fatalf("ProcessExpired: %v", err)
-	}
-	return n
+	return reviewUnchanged(t, f.reg.Sunset, f.hold.DiskGroupID, f.deps()).Queued
 }
 
 // run starts the worker with the given grace period and waits for one job.
@@ -203,7 +207,7 @@ func TestSunsetClaims_RecoverAfterCrash(t *testing.T) {
 		{name: "still queued"},
 		{name: "deletion had started", action: db.ActionPendingDelete, attemptedAt: claimed.Add(time.Minute), wantFresh: true},
 		{name: "deletion had finished", action: db.ActionDeleted, attemptedAt: claimed.Add(time.Minute), wantRemoved: true},
-		{name: "deletion had failed", action: db.ActionCancelled, attemptedAt: claimed.Add(time.Minute)},
+		{name: "deletion had failed", action: db.ActionFailed, attemptedAt: claimed.Add(time.Minute)},
 		{name: "attempt belongs to an earlier claim", action: db.ActionPendingDelete, attemptedAt: claimed.Add(-time.Minute)},
 	}
 	for _, tt := range tests {
@@ -212,9 +216,12 @@ func TestSunsetClaims_RecoverAfterCrash(t *testing.T) {
 			if err := f.db.Model(&f.hold).Updates(map[string]any{"expired_at": claimed, "status": db.SunsetStatusExpired}).Error; err != nil {
 				t.Fatalf("claim: %v", err)
 			}
-			if tt.action != "" {
+			for _, action := range slices.Compact([]string{db.ActionPendingDelete, tt.action}) {
+				if tt.action == "" {
+					break
+				}
 				if err := f.db.Create(&db.AuditLogEntry{
-					MediaName: "Serenity", MediaType: "movie", Action: tt.action, CreatedAt: tt.attemptedAt,
+					MediaName: "Serenity", MediaType: "movie", Action: action, CreatedAt: tt.attemptedAt,
 					DiskGroupID: &f.hold.DiskGroupID, IntegrationID: &f.hold.IntegrationID, ExternalID: f.hold.ExternalID,
 				}).Error; err != nil {
 					t.Fatalf("seed audit entry: %v", err)

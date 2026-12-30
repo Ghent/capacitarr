@@ -19,8 +19,10 @@ flowchart TD
     SCORE["Score and rank media items"]
     QUEUE["Add candidates to sunset queue<br/>with countdown timer"]
     LABEL["Apply labels and poster overlays"]
-    COUNTDOWN["Countdown runs daily"]
+    COUNTDOWN["Countdown"]
     EXPIRED{"Countdown expired?"}
+    CHECK_ITEM{"Still a candidate?"}
+    SAVED["Saved"]
     DELETE["Hand to DeletionService"]
     ESCALATE["Escalate: force-expire items<br/>highest score first"]
     SAFE["No action needed"]
@@ -34,9 +36,11 @@ flowchart TD
     LABEL --> COUNTDOWN
     COUNTDOWN --> EXPIRED
     EXPIRED -->|"No"| COUNTDOWN
-    EXPIRED -->|"Yes"| DELETE
+    EXPIRED -->|"Yes"| CHECK_ITEM
+    CHECK_ITEM -->|"No"| SAVED
+    CHECK_ITEM -->|"Yes"| DELETE
     CHECK_CRITICAL -->|"Yes"| ESCALATE
-    ESCALATE --> DELETE
+    ESCALATE --> CHECK_ITEM
 ```
 
 ## Enabling Sunset Mode
@@ -66,7 +70,7 @@ The sunset queue holds all items that are scheduled for future deletion. Each it
 | Status | Description |
 |--------|-------------|
 | `pending` | Item is in the countdown period. Labels and poster overlays are active. |
-| `saved` | Item was rescued by the daily rescore -- its score dropped significantly due to recent activity. |
+| `saved` | Item was rescued by an engine run, because its score dropped significantly or it is protected now. |
 | `expired` | The item was handed to the deletion queue, because its countdown reached zero or usage reached the critical threshold. |
 
 ### When an Item Is Not Deleted
@@ -75,13 +79,21 @@ An item stays in the sunset queue until its media is deleted. If that does not h
 
 | What happened | Result |
 |---------------|--------|
-| The deletion failed, for example because Radarr was offline | The item is retried by the daily scan, or by the next engine run if usage is at the critical threshold. |
+| The deletion failed, for example because Radarr was offline | The next engine run tries again if the countdown has ended or usage is at the critical threshold. |
 | You cancelled or snoozed it in the deletion queue, or cleared that queue | The item leaves the sunset queue. Its original poster is restored and the sunset label is removed. |
 | You rescheduled it in the sunset queue | The item stays in the sunset queue until its new date. |
 | Deletions were turned off | The item stays in the sunset queue and is deleted after you turn deletions on again. |
-| Capacitarr stopped before deleting it | The item is retried by the daily scan. If the deletion may already have started, the item gets a new full countdown instead. |
+| Capacitarr stopped before deleting it | The deletion is not resumed. The next engine run checks the item again. If the deletion may already have started, the item gets a new full countdown instead. |
 
 Cancelling does not protect an item forever. A later engine run can pick it again, with a new full countdown. A snoozed item is not picked until the snooze ends. To protect an item permanently, use a rule. Rescheduling does not stop an escalation either: if usage is at the critical threshold, the item can be deleted before its new date.
+
+### Checks Before Deletion
+
+The engine run deletes items whose countdown has ended. Before it deletes any sunset item, also when usage is at the critical threshold, it checks the item against current data:
+
+- An item that a rule protects now is saved instead.
+- A snoozed item is not deleted.
+- If an enabled app or media server cannot be reached, expired items wait for the next run.
 
 ### Management Actions
 
@@ -98,7 +110,7 @@ Labels are automatically applied to items in the sunset queue so they are visibl
 | Label | Default Value | When Applied |
 |-------|---------------|-------------|
 | **Sunset label** | `capacitarr-sunset` | When an item enters the sunset queue |
-| **Saved label** | `capacitarr-saved` | When an item is saved by the daily rescore |
+| **Saved label** | `capacitarr-saved` | When an item is saved |
 
 Labels are removed when items are cancelled or when the saved marker duration elapses. They stay on an item that is waiting to be deleted.
 
@@ -127,9 +139,9 @@ Original posters are cached in `/config/posters/originals/` before any overlay i
 
 ## Saved by Popular Demand
 
-The daily rescore feature protects items that have gained new activity since entering the sunset queue.
+Items that have gained new activity since entering the sunset queue are saved instead of deleted.
 
-When `sunsetRescoreEnabled` is true (the default), a daily cron job re-evaluates each pending sunset item against the current preview cache scores. If an item's current score drops below 50% of its original score at queue time -- indicating significant new activity such as someone watching the content -- the item is transitioned to `saved` status instead of continuing the countdown.
+When `sunsetRescoreEnabled` is true (the default), every engine run scores the items in the sunset queue again. If an item's current score drops below 50% of its original score at queue time -- indicating significant new activity such as someone watching the content -- the item is transitioned to `saved` status instead of continuing the countdown.
 
 Saved items receive the following treatment:
 
@@ -147,9 +159,9 @@ All sunset-related settings are configured in **Settings** on the General page u
 |---------|---------|-------------|
 | `sunsetDays` | 30 | Countdown duration in days. Selectable values: 7, 14, 21, 30, 45, 60, 90. |
 | `sunsetLabel` | `capacitarr-sunset` | Label/tag applied to items in the sunset queue on connected media servers. |
-| `savedLabel` | `capacitarr-saved` | Label/tag applied to items saved by the daily rescore. |
+| `savedLabel` | `capacitarr-saved` | Label/tag applied to saved items. |
 | `posterOverlayStyle` | `countdown` | Poster overlay style: `off`, `countdown`, or `simple`. |
-| `sunsetRescoreEnabled` | `true` | Enable daily re-scoring of sunset queue items. When an item's score drops significantly, it is saved instead of deleted. |
+| `sunsetRescoreEnabled` | `true` | Score the items in the sunset queue again on every engine run. When an item's score drops significantly, it is saved instead of deleted. |
 | `savedDurationDays` | 7 | Days the "Saved" marker persists before auto-cleanup. Selectable values: 3, 5, 7, 14, 30. |
 | `sunsetPct` | *(per disk group)* | Usage percentage that triggers the sunset countdown. Must be less than `targetPct`. Configured on each disk group, not globally. |
 

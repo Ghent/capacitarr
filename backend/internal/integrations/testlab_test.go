@@ -54,10 +54,10 @@ func wantSizes(t *testing.T, source MediaSource, want map[string]int64) {
 	}
 }
 
-func wantOneChange(t *testing.T, lab *testlab.Lab) {
+func wantChanges(t *testing.T, lab *testlab.Lab, want int) {
 	t.Helper()
-	if changes := lab.Requests(testlab.Changes); len(changes) != 1 {
-		t.Errorf("sent %d requests that change something, want 1: %+v", len(changes), changes)
+	if changes := lab.Requests(testlab.Changes); len(changes) != want {
+		t.Errorf("sent %d requests that change something, want %d: %+v", len(changes), want, changes)
 	}
 }
 
@@ -73,7 +73,7 @@ func TestLab_SonarrDeletesOnlyTheSeason(t *testing.T) {
 	if _, free := disk.Space(); free != 93*labGB {
 		t.Errorf("free space = %d GB, want 93", free/labGB)
 	}
-	wantOneChange(t, lab)
+	wantChanges(t, lab, 1)
 }
 
 func TestLab_SonarrDeletesOnlyTheShow(t *testing.T) {
@@ -87,7 +87,7 @@ func TestLab_SonarrDeletesOnlyTheShow(t *testing.T) {
 	if _, free := disk.Space(); free != 98*labGB {
 		t.Errorf("free space = %d GB, want 98", free/labGB)
 	}
-	wantOneChange(t, lab)
+	wantChanges(t, lab, 2) // The files, then the show
 }
 
 func TestLab_RadarrDeletesOnlyTheMovie(t *testing.T) {
@@ -119,7 +119,7 @@ func TestLab_RadarrDeletesOnlyTheMovie(t *testing.T) {
 	if _, free := disk.Space(); free != 50*labGB {
 		t.Errorf("free space = %d GB, want 50", free/labGB)
 	}
-	wantOneChange(t, lab)
+	wantChanges(t, lab, 2) // The file, then the movie
 }
 
 // Every read that a connected *arr app gets must work against the fakes.

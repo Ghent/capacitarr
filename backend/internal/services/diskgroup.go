@@ -15,14 +15,6 @@ import (
 	"capacitarr/internal/integrations"
 )
 
-// EngineRunTrigger is the subset of EngineService needed by DiskGroupService
-// to trigger an immediate engine run after threshold changes. Defined as an
-// interface to avoid a direct dependency on EngineService and to simplify
-// testing.
-type EngineRunTrigger interface {
-	TriggerRun() string
-}
-
 // DeletionQueueGroupClearer allows DiskGroupService to clear deletion queue
 // entries for a specific disk group when its mode changes. Defined as an
 // interface to avoid a direct dependency on DeletionService.
@@ -57,7 +49,7 @@ type ItemPathSource interface {
 type DiskGroupService struct {
 	db              *gorm.DB
 	bus             *events.EventBus
-	engine          EngineRunTrigger          // optional; wired via SetEngineService()
+	stuck           stuckDeletions
 	settings        SettingsReader            // optional; wired via SetSettingsReader()
 	deletionClearer DeletionQueueGroupClearer // optional; wired via SetDeletionClearer()
 	sunsetExiter    SunsetGroupExiter         // optional; wired via SetSunsetExiter()
@@ -73,13 +65,7 @@ func NewDiskGroupService(database *gorm.DB, bus *events.EventBus) *DiskGroupServ
 // Wired returns true when all lazily-injected dependencies are non-nil.
 // Used by Registry.Validate() to catch missing wiring at startup.
 func (s *DiskGroupService) Wired() bool {
-	return s.engine != nil && s.settings != nil && s.deletionClearer != nil && s.sunsetExiter != nil && s.approvalExiter != nil && s.itemPaths != nil
-}
-
-// SetEngineService wires the EngineService dependency so that threshold changes
-// can trigger an immediate engine run for queue reconciliation.
-func (s *DiskGroupService) SetEngineService(engine EngineRunTrigger) {
-	s.engine = engine
+	return s.settings != nil && s.deletionClearer != nil && s.sunsetExiter != nil && s.approvalExiter != nil && s.itemPaths != nil
 }
 
 // SetSettingsReader wires the SettingsReader dependency so that newly
@@ -119,6 +105,9 @@ func (s *DiskGroupService) List() ([]db.DiskGroup, error) {
 	if err := s.db.Order("(SELECT MIN(o.id) FROM disk_groups AS o WHERE o.mount_path = disk_groups.mount_path), disk_number").
 		Find(&groups).Error; err != nil {
 		return nil, fmt.Errorf("failed to fetch disk groups: %w", err)
+	}
+	for i := range groups {
+		groups[i].StuckDeletions = s.stuck.of(groups[i].ID)
 	}
 	return groups, nil
 }
@@ -176,7 +165,12 @@ func (s *DiskGroupService) GetForecastTarget(diskGroupID *uint) (*DiskGroupForFo
 // GetByID returns a single disk group by ID.
 // Returns ErrNotFound if the record does not exist.
 func (s *DiskGroupService) GetByID(id uint) (*db.DiskGroup, error) {
-	return loadDiskGroup(s.db, id)
+	group, err := loadDiskGroup(s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	group.StuckDeletions = s.stuck.of(id)
+	return group, nil
 }
 
 func loadDiskGroup(tx *gorm.DB, id uint) (*db.DiskGroup, error) {
@@ -318,11 +312,13 @@ func (s *DiskGroupService) Upsert(disk integrations.DiskSpace, number int) (*db.
 		}
 	}
 
+	group.StuckDeletions = s.stuck.of(group.ID)
 	return &group, nil
 }
 
 // UpdateThresholds updates the threshold and target percentages for a disk group,
-// along with an optional total-bytes override, and returns the updated group.
+// along with an optional total-bytes override, and returns the updated group. They
+// apply from the next run: a saved setting never starts one.
 func (s *DiskGroupService) UpdateThresholds(groupID uint, threshold, target float64, totalOverride *int64, mode string, sunsetPct *float64) (*db.DiskGroup, error) {
 	var group *db.DiskGroup
 	var oldMode string
@@ -381,15 +377,7 @@ func (s *DiskGroupService) UpdateThresholds(groupID uint, threshold, target floa
 		TargetPct:    target,
 	})
 
-	// Trigger an immediate engine run so the approval queue is reconciled
-	// against the new thresholds. The engine cycle's per-group reconciliation
-	// will dismiss stale pending items that no longer qualify.
-	if s.engine != nil {
-		status := s.engine.TriggerRun()
-		slog.Info("Threshold change triggered engine run for queue reconciliation",
-			"component", "diskgroup_service", "mount", group.MountPath, "status", status)
-	}
-
+	group.StuckDeletions = s.stuck.of(group.ID)
 	return group, nil
 }
 

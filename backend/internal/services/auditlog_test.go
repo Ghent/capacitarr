@@ -42,81 +42,6 @@ func TestAuditLogService_Create(t *testing.T) {
 	}
 }
 
-func TestAuditLogService_UpsertDryRun_Create(t *testing.T) {
-	database := setupTestDB(t)
-	svc := NewAuditLogService(database)
-
-	entry := db.AuditLogEntry{
-		MediaName: "Firefly",
-		MediaType: "show",
-		Action:    db.ActionDryDelete,
-		SizeBytes: 3000000000,
-		Score:     0.70,
-	}
-
-	if err := svc.UpsertDryRun(entry); err != nil {
-		t.Fatalf("UpsertDryRun returned error: %v", err)
-	}
-
-	var count int64
-	database.Model(&db.AuditLogEntry{}).Count(&count)
-	if count != 1 {
-		t.Errorf("expected 1 entry, got %d", count)
-	}
-
-	// Verify score is stored
-	var saved db.AuditLogEntry
-	database.First(&saved)
-	if saved.Score != 0.70 {
-		t.Errorf("expected score 0.70, got %f", saved.Score)
-	}
-}
-
-func TestAuditLogService_UpsertDryRun_Update(t *testing.T) {
-	database := setupTestDB(t)
-	svc := NewAuditLogService(database)
-
-	// Create initial dry-run entry
-	entry := db.AuditLogEntry{
-		MediaName: "Firefly",
-		MediaType: "show",
-		Action:    db.ActionDryDelete,
-		SizeBytes: 3000000000,
-		Score:     0.70,
-	}
-	if err := svc.UpsertDryRun(entry); err != nil {
-		t.Fatalf("First UpsertDryRun failed: %v", err)
-	}
-
-	// Upsert same media with updated score
-	entry.Score = 0.85
-	entry.SizeBytes = 3500000000
-	entry.Score = 0.85
-	if err := svc.UpsertDryRun(entry); err != nil {
-		t.Fatalf("Second UpsertDryRun failed: %v", err)
-	}
-
-	// Should still have only 1 entry
-	var count int64
-	database.Model(&db.AuditLogEntry{}).Count(&count)
-	if count != 1 {
-		t.Errorf("expected 1 entry after upsert, got %d", count)
-	}
-
-	// Verify updated values
-	var saved db.AuditLogEntry
-	database.First(&saved)
-	if saved.Score != 0.85 {
-		t.Errorf("expected updated score 0.85, got %f", saved.Score)
-	}
-	if saved.SizeBytes != 3500000000 {
-		t.Errorf("expected updated size, got %d", saved.SizeBytes)
-	}
-	if saved.Score != 0.85 {
-		t.Errorf("expected updated score 0.85, got %f", saved.Score)
-	}
-}
-
 func TestAuditLogService_PruneOlderThan(t *testing.T) {
 	database := setupTestDB(t)
 	svc := NewAuditLogService(database)
@@ -283,182 +208,67 @@ func TestAuditLogService_PruneOlderThan_ZeroKeepsForever(t *testing.T) {
 	}
 }
 
-func TestAuditLogService_BulkUpsertDryRun(t *testing.T) {
+// The log keeps the time of both steps, so an entry is never changed.
+func TestAuditLogService_ResultIsASecondEntry(t *testing.T) {
 	database := setupTestDB(t)
 	svc := NewAuditLogService(database)
+	for _, tt := range []struct {
+		log  func(uint) error
+		want string
+	}{{svc.LogDeleted, db.ActionDeleted}, {svc.LogFailed, db.ActionFailed}} {
+		t.Run(tt.want, func(t *testing.T) {
+			integration := seedTestIntegration(t, database)
+			sentID, err := svc.LogSent(db.AuditLogEntry{
+				MediaName: "Serenity", MediaType: "movie", SizeBytes: 1000, Score: 0.9, Trigger: db.TriggerUser, IntegrationID: integration, ExternalID: "4",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var before db.AuditLogEntry
+			if err := database.First(&before, sentID).Error; err != nil || before.Action != db.ActionPendingDelete {
+				t.Fatalf("sent entry = %+v, %v", before, err)
+			}
+			// An integration can be removed while its app is still deleting.
+			if err := database.Delete(&db.IntegrationConfig{}, *integration).Error; err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(2 * time.Millisecond)
+			if err := tt.log(sentID); err != nil {
+				t.Fatal(err)
+			}
 
-	t.Run("empty slice is a no-op", func(t *testing.T) {
-		if err := svc.BulkUpsertDryRun(nil); err != nil {
-			t.Fatalf("BulkUpsertDryRun returned error: %v", err)
-		}
-	})
-
-	t.Run("creates new dry-run entries", func(t *testing.T) {
-		entries := []db.AuditLogEntry{
-			{MediaName: "Firefly", ExternalID: "1", MediaType: "show", SizeBytes: 5000, Score: 0.9, Trigger: db.TriggerEngine, DryRunReason: "mode"},
-			{MediaName: "Serenity", ExternalID: "2", MediaType: "movie", SizeBytes: 3000, Score: 0.7, Trigger: db.TriggerEngine, DryRunReason: "mode"},
-		}
-		if err := svc.BulkUpsertDryRun(entries); err != nil {
-			t.Fatalf("BulkUpsertDryRun returned error: %v", err)
-		}
-
-		var count int64
-		database.Model(&db.AuditLogEntry{}).Where("action = ?", db.ActionDryDelete).Count(&count)
-		if count != 2 {
-			t.Errorf("expected 2 dry-run entries in DB, got %d", count)
-		}
-	})
-
-	t.Run("updates existing dry-run entries on second call", func(t *testing.T) {
-		entries := []db.AuditLogEntry{
-			{MediaName: "Firefly", ExternalID: "1", MediaType: "show", SizeBytes: 6000, Score: 0.95, Trigger: db.TriggerEngine, DryRunReason: "mode"},
-		}
-		if err := svc.BulkUpsertDryRun(entries); err != nil {
-			t.Fatalf("BulkUpsertDryRun returned error: %v", err)
-		}
-
-		// Verify updated values
-		var entry db.AuditLogEntry
-		database.Where("media_name = ? AND action = ?", "Firefly", db.ActionDryDelete).First(&entry)
-		if entry.SizeBytes != 6000 {
-			t.Errorf("expected SizeBytes=6000 after update, got %d", entry.SizeBytes)
-		}
-		if entry.Score != 0.95 {
-			t.Errorf("expected Score=0.95 after update, got %f", entry.Score)
-		}
-
-		// Total count should still be 2 (not 3)
-		var count int64
-		database.Model(&db.AuditLogEntry{}).Where("action = ?", db.ActionDryDelete).Count(&count)
-		if count != 2 {
-			t.Errorf("expected 2 dry-run entries (upsert, not insert), got %d", count)
-		}
-	})
-
-	t.Run("handles mixed creates and updates", func(t *testing.T) {
-		entries := []db.AuditLogEntry{
-			{MediaName: "Serenity", ExternalID: "2", MediaType: "movie", SizeBytes: 4000, Score: 0.8, Trigger: db.TriggerEngine, DryRunReason: "mode"},       // update
-			{MediaName: "Serenity 2", ExternalID: "3", MediaType: "movie", SizeBytes: 2000, Score: 0.5, Trigger: db.TriggerEngine, DryRunReason: "disabled"}, // create
-		}
-		if err := svc.BulkUpsertDryRun(entries); err != nil {
-			t.Fatalf("BulkUpsertDryRun returned error: %v", err)
-		}
-
-		var count int64
-		database.Model(&db.AuditLogEntry{}).Where("action = ?", db.ActionDryDelete).Count(&count)
-		if count != 3 {
-			t.Errorf("expected 3 dry-run entries, got %d", count)
-		}
-	})
-}
-
-func TestAuditLogService_DryRunIdentityIsNotTitle(t *testing.T) {
-	database := setupTestDB(t)
-	svc := NewAuditLogService(database)
-	int1, int2 := seedTestIntegration(t, database), seedTestIntegration(t, database)
-	group := db.DiskGroup{MountPath: "/mnt/media"}
-	if err := database.Create(&group).Error; err != nil {
-		t.Fatalf("create disk group: %v", err)
+			var entries []db.AuditLogEntry
+			if err := database.Where("id >= ?", sentID).Order("id").Find(&entries).Error; err != nil || len(entries) != 2 {
+				t.Fatalf("got %d entries, %v; want 2", len(entries), err)
+			}
+			sent, result := entries[0], entries[1]
+			if sent.Action != db.ActionPendingDelete || !sent.CreatedAt.Equal(before.CreatedAt) {
+				t.Errorf("the sent entry changed to %+v", sent)
+			}
+			if result.Action != tt.want || !result.CreatedAt.After(sent.CreatedAt) || result.MediaName != "Serenity" || result.SizeBytes != 1000 || result.Trigger != db.TriggerUser {
+				t.Errorf("result = %+v", result)
+			}
+		})
 	}
-
-	entries := []db.AuditLogEntry{
-		{IntegrationID: int1, ExternalID: "1"},
-		{IntegrationID: int1, ExternalID: "2"},
-		{IntegrationID: int2, ExternalID: "1"},
-		{IntegrationID: int1, ExternalID: "1", DiskGroupID: &group.ID},
-	}
-	for i := range entries {
-		entries[i].MediaName, entries[i].MediaType = "Serenity", "movie"
-	}
-	if err := svc.BulkUpsertDryRun(entries); err != nil {
-		t.Fatalf("BulkUpsertDryRun: %v", err)
-	}
-	for i, entry := range entries { // both upserts must agree on identity
-		entry.MediaName, entry.Score = "Serenity (2005)", float64(i)
-		if err := svc.UpsertDryRun(entry); err != nil {
-			t.Fatalf("UpsertDryRun: %v", err)
-		}
-	}
-
-	var saved []db.AuditLogEntry
-	database.Order("id").Find(&saved)
-	if len(saved) != len(entries) {
-		t.Fatalf("got %d rows, want %d", len(saved), len(entries))
-	}
-	for i, row := range saved {
-		if row.MediaName != "Serenity (2005)" || row.Score != float64(i) {
-			t.Errorf("row %d = %q score %v, want its own update", i, row.MediaName, row.Score)
-		}
+	if err := svc.LogDeleted(999); err == nil {
+		t.Error("logged a result without a sent entry")
 	}
 }
 
-func TestAuditLogService_CreateIntentAndMarkDeleted(t *testing.T) {
-	database := setupTestDB(t)
-	svc := NewAuditLogService(database)
-
-	id, err := svc.CreateIntent(db.AuditLogEntry{
-		MediaName: "Firefly",
-		MediaType: "show",
-		SizeBytes: 1000,
-		Score:     0.9,
-		Trigger:   db.TriggerEngine,
-	})
+func TestAuditLogService_GroupedSizeCountsADeletionOnce(t *testing.T) {
+	svc := NewAuditLogService(setupTestDB(t))
+	id, err := svc.LogSent(db.AuditLogEntry{MediaName: "Firefly - Season 1", MediaType: "season", SizeBytes: 1000})
 	if err != nil {
-		t.Fatalf("CreateIntent returned error: %v", err)
+		t.Fatal(err)
 	}
-	if id == 0 {
-		t.Fatal("expected non-zero intent id")
+	if err := svc.LogDeleted(id); err != nil {
+		t.Fatal(err)
 	}
-
-	var pending db.AuditLogEntry
-	if err := database.First(&pending, id).Error; err != nil {
-		t.Fatalf("failed to load intent row: %v", err)
+	groups, err := svc.ListGrouped(10)
+	if err != nil || len(groups) != 1 || groups[0].Group == nil {
+		t.Fatalf("groups = %+v, %v", groups, err)
 	}
-	if pending.Action != db.ActionPendingDelete {
-		t.Errorf("expected action %q, got %q", db.ActionPendingDelete, pending.Action)
-	}
-
-	if err := svc.MarkDeleted(id); err != nil {
-		t.Fatalf("MarkDeleted returned error: %v", err)
-	}
-
-	var completed db.AuditLogEntry
-	if err := database.First(&completed, id).Error; err != nil {
-		t.Fatalf("failed to load completed row: %v", err)
-	}
-	if completed.Action != db.ActionDeleted {
-		t.Errorf("expected action %q, got %q", db.ActionDeleted, completed.Action)
-	}
-}
-
-func TestAuditLogService_FailIntent(t *testing.T) {
-	database := setupTestDB(t)
-	svc := NewAuditLogService(database)
-
-	id, err := svc.CreateIntent(db.AuditLogEntry{
-		MediaName: "Serenity",
-		MediaType: "movie",
-		SizeBytes: 2000,
-		Score:     0.4,
-		Trigger:   db.TriggerEngine,
-	})
-	if err != nil {
-		t.Fatalf("CreateIntent returned error: %v", err)
-	}
-
-	if err := svc.FailIntent(id); err != nil {
-		t.Fatalf("FailIntent returned error: %v", err)
-	}
-
-	var cancelled db.AuditLogEntry
-	if err := database.First(&cancelled, id).Error; err != nil {
-		t.Fatalf("failed to load cancelled row: %v", err)
-	}
-	if cancelled.Action != db.ActionCancelled {
-		t.Errorf("expected action %q, got %q", db.ActionCancelled, cancelled.Action)
-	}
-
-	if err := svc.FailIntent(id); err == nil {
-		t.Error("expected FailIntent on a non-pending row to fail")
+	if g := groups[0].Group; g.TotalSize != 1000 || len(g.Children) != 2 {
+		t.Errorf("total size = %d with %d entries, want 1000 with 2", g.TotalSize, len(g.Children))
 	}
 }

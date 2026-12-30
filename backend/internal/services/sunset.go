@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"capacitarr/internal/db"
-	"capacitarr/internal/engine"
 	"capacitarr/internal/events"
 	"capacitarr/internal/integrations"
 
@@ -26,12 +25,6 @@ type SunsetService struct {
 	bus *events.EventBus
 }
 
-// PreviewLibrary supplies the last fetched library for sunset rescore.
-// Satisfied by PreviewService. Empty/nil cache skips the cycle.
-type PreviewLibrary interface {
-	GetCachedItems() []integrations.MediaItem
-}
-
 // SunsetDeps holds service dependencies for label management and deletion handoff.
 // Follows the same pattern as ExecuteApprovalDeps in approval.go.
 // SettingsReader is the existing interface defined in deletion.go — reuse it.
@@ -40,12 +33,10 @@ type SunsetDeps struct {
 	Deletion      *DeletionService
 	Engine        *EngineService
 	Settings      SettingsReader
-	Preview       PreviewLibrary        // Optional: last fetched library for engine rescore
 	PosterOverlay *PosterOverlayService // Optional: if set, posters are applied on create and restored on cancel
 	Mapping       *MappingService       // Persistent TMDb→NativeID mapping; replaces ephemeral BuildMappingMaps()
-	SnoozedKeys   map[string]bool       // ItemKey set; escalate skips these (spec §4.3 / §6.4)
-	Rules         []db.CustomRule       // Same enabled rules as Admit (slice I)
-	EvalCtx       *engine.EvaluationContext
+	RunStatsID    uint                  // The engine run that queues deletions
+	Keep          map[uint]bool         // Holds that Escalate must not release, see Review
 }
 
 // NewSunsetService creates a new sunset queue service.
@@ -317,18 +308,6 @@ func (s *SunsetService) ListAll() ([]db.SunsetQueueItem, error) {
 	return items, err
 }
 
-// GetExpired returns items where deletion_date <= now that have not already
-// been handed to DeletionService (expired_at IS NULL). Ordered by score DESC
-// so highest-priority items are processed first by ProcessExpired(). Items on a disk
-// that waits for a disk choice are left out.
-func (s *SunsetService) GetExpired() ([]db.SunsetQueueItem, error) {
-	var items []db.SunsetQueueItem
-	err := s.db.Where("deletion_date <= ? AND expired_at IS NULL", time.Now().UTC()).
-		Where("disk_group_id NOT IN (SELECT id FROM disk_groups WHERE awaiting_disk_choice)").
-		Order("score DESC").Find(&items).Error
-	return items, err
-}
-
 // DaysRemaining calculates the countdown for a given sunset item.
 // Returns 0 if the deletion date is in the past.
 func (s *SunsetService) DaysRemaining(item db.SunsetQueueItem) int {
@@ -337,132 +316,6 @@ func (s *SunsetService) DaysRemaining(item db.SunsetQueueItem) int {
 		return 0
 	}
 	return remaining
-}
-
-// ProcessExpired transitions all expired items to DeletionService.
-// Removes labels from media servers. Called by the daily cron job.
-func (s *SunsetService) ProcessExpired(deps SunsetDeps) (int, error) {
-	expired, err := s.GetExpired()
-	if err != nil {
-		return 0, fmt.Errorf("get expired items: %w", err)
-	}
-	if len(expired) == 0 {
-		return 0, nil
-	}
-
-	var prefs db.PreferenceSet
-	if deps.Settings != nil {
-		var prefsErr error
-		prefs, prefsErr = deps.Settings.GetPreferences()
-		if prefsErr != nil {
-			slog.Error("Failed to load preferences for sunset expiry — label removal may be skipped",
-				"component", "services", "error", prefsErr)
-		}
-	}
-
-	processed := 0
-	for _, item := range expired {
-		if s.processExpiredItem(item, prefs, deps) {
-			processed++
-		}
-	}
-
-	return processed, nil
-}
-
-// RescoreAndSave re-scores pending sunset holds through the engine using the
-// same weights and rules as Admit. If the current score is ≤ 50% of the
-// score at admit, the hold becomes "saved". Cache miss (no library) skips
-// the cycle. A hold whose identity is not in the scored set is skipped.
-// Called by the daily cron when SunsetRescoreEnabled is true.
-func (s *SunsetService) RescoreAndSave(deps SunsetDeps, prefs db.PreferenceSet, weights map[string]int) (int, error) {
-	var items []db.SunsetQueueItem
-	if err := s.db.Where("status = ? AND expired_at IS NULL", db.SunsetStatusPending).Find(&items).Error; err != nil {
-		return 0, fmt.Errorf("list pending sunset items for rescore: %w", err)
-	}
-	if len(items) == 0 {
-		return 0, nil
-	}
-
-	library := s.previewLibrary(deps)
-	if len(library) == 0 {
-		slog.Info("Sunset rescore skipped — preview library cache is empty",
-			"component", "services")
-		return 0, nil
-	}
-
-	evalCtx := deps.EvalCtx
-	if evalCtx == nil {
-		evalCtx = engine.NewEvaluationContext(nil, nil)
-	}
-	result := engine.NewEvaluator().Evaluate(library, weights, deps.Rules, prefs.TiebreakerMethod, evalCtx)
-
-	currentScores := make(map[string]float64, len(result.Items))
-	for _, ev := range result.Items {
-		currentScores[db.ItemKey(ev.Item.IntegrationID, ev.Item.ExternalID)] = ev.Score
-	}
-
-	saved := 0
-	for _, item := range items {
-		newScore, found := currentScores[db.ItemKey(item.IntegrationID, item.ExternalID)]
-		if !found {
-			continue
-		}
-
-		if newScore <= item.Score*0.5 {
-			now := time.Now().UTC()
-			reason := fmt.Sprintf("Score dropped from %.1f to %.1f due to recent activity", item.Score, newScore)
-
-			// Without this write the hold still leads to a deletion, so it must
-			// not be shown as saved. The next rescore tries again.
-			if err := s.db.Model(&item).Updates(map[string]any{
-				"status":       db.SunsetStatusSaved,
-				"saved_at":     now,
-				"saved_score":  newScore,
-				"saved_reason": reason,
-			}).Error; err != nil {
-				slog.Error("Failed to save sunset item",
-					"component", "services", "mediaName", item.MediaName, "error", err)
-				continue
-			}
-
-			if item.LabelApplied && deps.Registry != nil {
-				s.removeLabel(item, prefs.SunsetLabel, deps.Registry, deps.Mapping)
-				s.applyLabel(item, prefs.SavedLabel, deps.Registry, deps.Mapping)
-			}
-
-			if item.PosterOverlayActive && deps.PosterOverlay != nil && deps.Registry != nil {
-				if overlayErr := deps.PosterOverlay.UpdateSavedOverlay(item, PosterDeps{
-					Registry: deps.Registry, Mapping: deps.Mapping,
-				}); overlayErr != nil {
-					slog.Error("Failed to update poster with saved overlay",
-						"component", "services", "mediaName", item.MediaName, "error", overlayErr)
-				}
-			}
-
-			s.bus.Publish(events.SunsetSavedEvent{
-				MediaName:     item.MediaName,
-				MediaType:     item.MediaType,
-				DiskGroupID:   item.DiskGroupID,
-				OriginalScore: item.Score,
-				NewScore:      newScore,
-			})
-			saved++
-			slog.Info("Sunset item saved by popular demand",
-				"component", "services", "mediaName", item.MediaName,
-				"originalScore", fmt.Sprintf("%.1f", item.Score),
-				"newScore", fmt.Sprintf("%.1f", newScore))
-		}
-	}
-
-	return saved, nil
-}
-
-func (s *SunsetService) previewLibrary(deps SunsetDeps) []integrations.MediaItem {
-	if deps.Preview == nil {
-		return nil
-	}
-	return deps.Preview.GetCachedItems()
 }
 
 // CleanupSaved removes saved items whose saved marker duration has expired.
@@ -518,22 +371,13 @@ func (s *SunsetService) CleanupSaved(deps SunsetDeps) (int, error) {
 	return cleaned, nil
 }
 
-// Escalate force-expires sunset items for a disk group during threshold breach.
+// Escalate force-expires sunset items for a disk group during threshold breach, except
+// for those in deps.Keep.
 // Processes expired first, then highest score, freeing only enough to reach
 // targetBytes. Returns bytes freed and the number of items handed to the executor.
 func (s *SunsetService) Escalate(diskGroupID uint, targetBytes int64, deps SunsetDeps) (int64, int, error) {
 	var freedBytes int64
 	itemsExpired := 0
-
-	var prefs db.PreferenceSet
-	if deps.Settings != nil {
-		var prefsErr error
-		prefs, prefsErr = deps.Settings.GetPreferences()
-		if prefsErr != nil {
-			slog.Error("Failed to load preferences for sunset escalation — label removal may be skipped",
-				"component", "services", "error", prefsErr)
-		}
-	}
 
 	// Already-expired items go first, then the rest, each by score. One query
 	// loads both, so a failure cannot hide the expired items and release holds
@@ -549,10 +393,10 @@ func (s *SunsetService) Escalate(diskGroupID uint, targetBytes int64, deps Sunse
 		if freedBytes >= targetBytes {
 			break
 		}
-		if deps.SnoozedKeys[db.ItemKey(item.IntegrationID, item.ExternalID)] {
+		if deps.Keep[item.ID] {
 			continue
 		}
-		if s.processExpiredItem(item, prefs, deps) {
+		if s.processExpiredItem(item, deps) {
 			freedBytes += item.SizeBytes
 			itemsExpired++
 		}
@@ -773,12 +617,10 @@ func (s *SunsetService) removeLabel(item db.SunsetQueueItem, label string, regis
 // live delete.
 //
 // expired_at is claimed with a compare-and-swap (WHERE expired_at IS NULL)
-// so concurrent ProcessExpired and Escalate cannot both hand off the same item.
+// so that an item cannot be handed off twice.
 // If deletion handoff fails after the claim, expired_at is cleared so the
 // next cycle retries.
-func (s *SunsetService) processExpiredItem(item db.SunsetQueueItem, prefs db.PreferenceSet, deps SunsetDeps) bool {
-	_ = prefs // reserved: comms compensate after live delete, not here
-
+func (s *SunsetService) processExpiredItem(item db.SunsetQueueItem, deps SunsetDeps) bool {
 	// Skip if already expired or saved
 	if item.ExpiredAt != nil || item.Status == db.SunsetStatusSaved {
 		return false
@@ -807,7 +649,7 @@ func (s *SunsetService) processExpiredItem(item db.SunsetQueueItem, prefs db.Pre
 		return false
 	}
 
-	if queueErr := deps.Deletion.QueueFromSunset(&item); queueErr != nil {
+	if queueErr := deps.Deletion.QueueFromSunset(&item, deps.RunStatsID); queueErr != nil {
 		if errors.Is(queueErr, ErrDeletionBusy) {
 			slog.Info("Sunset item is still finishing an earlier deletion (will retry next cycle)",
 				"component", "services", "mediaName", item.MediaName)
@@ -890,7 +732,7 @@ func (s *SunsetService) RecoverClaims(sunsetDays int) (int, error) {
 		if err := s.db.
 			Where("disk_group_id = ? AND integration_id = ? AND external_id = ? AND action IN ?",
 				item.DiskGroupID, item.IntegrationID, item.ExternalID,
-				[]string{db.ActionDeleted, db.ActionPendingDelete}).
+				[]string{db.ActionDeleted, db.ActionPendingDelete, db.ActionFailed}).
 			Order("id DESC").Limit(1).Find(&attempts).Error; err != nil {
 			return i, fmt.Errorf("find deletion of sunset item %d: %w", item.ID, err)
 		}
@@ -900,7 +742,7 @@ func (s *SunsetService) RecoverClaims(sunsetDays int) (int, error) {
 		switch {
 		case attempted && attempts[0].Action == db.ActionDeleted:
 			err = s.RemoveCompleted(item.ID)
-		case attempted:
+		case attempted && attempts[0].Action == db.ActionPendingDelete:
 			err = s.db.Model(&db.SunsetQueueItem{}).Where("id = ?", item.ID).
 				Updates(map[string]any{
 					"expired_at":    gorm.Expr("NULL"),

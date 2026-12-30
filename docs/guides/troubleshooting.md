@@ -168,7 +168,7 @@ docker exec capacitarr wget -qO- --post-data='{"title":"Test","body":"Hello","ty
 
 - **No integrations:** The engine needs at least one enabled \*arr integration to run. Without integrations, there's nothing to evaluate.
 - **Poll interval:** The engine runs on a schedule (default: every 5 minutes). If you just started Capacitarr, wait for the first poll cycle.
-- **Previous run still active:** Only one engine run can execute at a time. If a previous run is still in progress, the next scheduled run will be skipped.
+- **Previous run still active:** Only one engine run can execute at a time. A run lasts until everything it queued is deleted, which can take a while. Until then, scheduled runs are skipped and **Run Now** says that a run is already in progress. Deletions that you start or approve yourself also hold back the next run.
 
 ### Resolution
 
@@ -186,7 +186,7 @@ docker logs capacitarr | grep -i "engine\|poller"
 ### Symptoms
 
 - Engine runs show flagged items but nothing is deleted
-- Audit log shows `dry_run` or `dry_delete` actions instead of `deleted`
+- The history shows **Dry-Delete** or **Failed** instead of **Deleted**
 - Freed bytes are always zero
 
 ### Common Causes
@@ -196,13 +196,15 @@ docker logs capacitarr | grep -i "engine\|poller"
 - **Approval mode:** In approval mode, flagged items are queued for manual review instead of being auto-deleted. Check the Approval Queue for pending items.
 - **Cleanup is paused:** Apps at the same path report different disk sizes or free space. The disk's card on the **Rules** page shows a warning until you [choose the disk of each app](../getting-started/configuration.md#apps-with-the-same-mount-path).
 
+- **A deletion was not confirmed:** An app has not finished deleting files after 5 minutes without progress. Cleanup of that disk is paused, because its usage may be about to change. It continues once the files are gone, or after a restart of Capacitarr. Check the app's own log, for example for missing file permissions. If you are sure that nothing is being deleted anymore, use **Resume anyway** on the disk's card on the **Rules** page.
+
 ### Resolution
 
 1. Check the per-disk-group execution mode on the **Rules** page. Each disk group has its own **Mode** column — new installations default all groups to `dry-run`
 2. To enable deletions, change the disk group mode to `auto` (or `approval` / `sunset` depending on your workflow)
 3. If switching to auto mode, verify the "Deletions Enabled" safety guard is toggled on in **Settings → Preferences**
 4. If in approval mode, navigate to the dashboard Approval Queue and approve/reject pending items
-5. After changing modes, trigger a **Run Now** to see the effect immediately
+5. After changing modes, use **Run Now** to see the effect immediately. Saving settings does not start a run
 
 > **Note:** Since v3.0, execution mode is configured **per disk group** on the Rules page — not in Settings → Preferences. The global `defaultDiskGroupMode` preference only sets the default mode assigned to newly auto-discovered disk groups.
 

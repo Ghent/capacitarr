@@ -202,8 +202,16 @@
             {{ $t('help.auditLog.queuedDesc') }}
           </li>
           <li>
+            <strong class="text-foreground">{{ $t('help.auditLog.sent') }}</strong> —
+            {{ $t('help.auditLog.sentDesc') }}
+          </li>
+          <li>
             <strong class="text-foreground">{{ $t('help.auditLog.deleted') }}</strong> —
             {{ $t('help.auditLog.deletedDesc') }}
+          </li>
+          <li>
+            <strong class="text-foreground">{{ $t('help.auditLog.failed') }}</strong> —
+            {{ $t('help.auditLog.failedDesc') }}
           </li>
         </ul>
       </HelpSection>
