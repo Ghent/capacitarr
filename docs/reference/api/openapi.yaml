@@ -2934,6 +2934,11 @@ components:
           type: ["string", "null"]
           format: date-time
           description: Non-null when no integration currently reports this mount
+        awaitingDiskChoice:
+          type: boolean
+          description: >-
+            True while automatic cleanup is paused, because the integrations
+            report different numbers and may be on different disks
         integrations:
           type: array
           items:
@@ -2944,7 +2949,7 @@ components:
         updatedAt:
           type: string
           format: date-time
-      required: [id, mountPath, diskNumber, totalBytes, usedBytes, thresholdPct, targetPct, mode]
+      required: [id, mountPath, diskNumber, totalBytes, usedBytes, thresholdPct, targetPct, mode, awaitingDiskChoice]
 
     DiskGroupThresholdUpdate:
       type: object

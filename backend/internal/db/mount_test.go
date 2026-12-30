@@ -68,3 +68,16 @@ func TestDiskLayout_DiskOf(t *testing.T) {
 		})
 	}
 }
+
+// If an app's disk cannot be read, nothing shows whether it shares the disk.
+func TestDiskLayout_UnmeasuredIntegration(t *testing.T) {
+	media := db.DiskID{MountPath: "/media", Number: 1}
+	layout := db.DiskLayout{Disks: []db.DiskID{media}, Unmeasured: map[uint]bool{3: true}}
+	if disk, ok := layout.DiskOf(3, "/media/Firefly"); ok {
+		t.Errorf("unconfirmed integration: DiskOf = %v, want none", disk)
+	}
+	layout.Choices = db.DiskChoices{"/media": {3: 1}}
+	if disk, ok := layout.DiskOf(3, "/media/Firefly"); !ok || disk != media {
+		t.Errorf("confirmed integration: DiskOf = %v, %v, want %v", disk, ok, media)
+	}
+}

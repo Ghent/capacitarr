@@ -43,6 +43,11 @@ type DiskGroup struct {
 	StaleSince         *time.Time `json:"staleSince,omitempty"`                    // Non-nil = stale (not reported by any integration); nil = active
 	CreatedAt          time.Time  `json:"createdAt"`
 	UpdatedAt          time.Time  `json:"updatedAt"`
+
+	// AwaitingDiskChoice pauses everything that Capacitarr does by itself on the
+	// group. Its apps report different numbers, so they may be on different disks.
+	// It stays set until the user answers, even if an app goes offline.
+	AwaitingDiskChoice bool `gorm:"not null;default:false" json:"awaitingDiskChoice"`
 }
 
 // EffectiveTotalBytes returns the user override if set, otherwise the API-detected total.

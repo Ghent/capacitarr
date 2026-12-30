@@ -353,7 +353,7 @@ func (p *Poller) processDisks(pctx *pollContext) int {
 
 	var totalDeletionsQueued int
 	anyThresholdBreached := false
-	layout := db.DiskLayout{Disks: slices.Collect(maps.Keys(mediaDisks)), Choices: pctx.choices}
+	layout := db.DiskLayout{Disks: slices.Collect(maps.Keys(mediaDisks)), Choices: pctx.choices, Unmeasured: pctx.fetched.unmeasured}
 	for diskID := range mediaDisks {
 		mountPath := diskID.MountPath
 		disk := pctx.fetched.disks[diskID]
@@ -382,6 +382,14 @@ func (p *Poller) processDisks(pctx *pollContext) int {
 		group.TotalBytes = disk.TotalBytes
 		group.UsedBytes = usedBytes
 
+		// Pause this run even if that cannot be saved.
+		if !group.AwaitingDiskChoice && services.NeedsDiskChoice(diskID, pctx.fetched.diskReadings[diskID], pctx.choices) {
+			group.AwaitingDiskChoice = true
+			if err := p.reg.DiskGroup.RequestDiskChoice(group); err != nil {
+				slog.Error("Failed to save the pause of a disk group", "component", "poller", "mount", mountPath, "error", err)
+			}
+		}
+
 		// Record per-group mode for events and stats
 		if pctx.diskGroupModes == nil {
 			pctx.diskGroupModes = make(map[uint]string)
@@ -398,8 +406,8 @@ func (p *Poller) processDisks(pctx *pollContext) int {
 		}
 
 		// Sync integration links for this disk group
-		if intIDs, ok := pctx.fetched.diskIntegrations[diskID]; ok {
-			if linkErr := p.reg.DiskGroup.SyncIntegrationLinks(group.ID, intIDs); linkErr != nil {
+		if readings, ok := pctx.fetched.diskReadings[diskID]; ok {
+			if linkErr := p.reg.DiskGroup.SyncIntegrationLinks(group.ID, slices.Collect(maps.Keys(readings))); linkErr != nil {
 				slog.Error("Failed to sync integration links", "component", "poller",
 					"mount", mountPath, "error", linkErr)
 			}

@@ -247,14 +247,14 @@ func TestMigration_DiskNumbers(t *testing.T) {
 		t.Fatalf("seed disk group: %v", err)
 	}
 
-	if err := goose.UpTo(sqlDB, "migrations", 26); err != nil {
-		t.Fatalf("migrate to 26: %v", err)
+	if err := RunMigrations(sqlDB); err != nil {
+		t.Fatalf("migrate up: %v", err)
 	}
 	var groups []DiskGroup
 	if err := gormDB.Find(&groups).Error; err != nil || len(groups) != 1 {
 		t.Fatalf("got %d disk groups, err %v", len(groups), err)
 	}
-	if g := groups[0]; g.ID != 7 || g.DiskNumber != 1 || g.Mode != ModeAuto || g.ThresholdPct != 80 || g.TargetPct != 70 {
+	if g := groups[0]; g.ID != 7 || g.DiskNumber != 1 || g.Mode != ModeAuto || g.ThresholdPct != 80 || g.TargetPct != 70 || g.AwaitingDiskChoice {
 		t.Errorf("disk group changed: %+v", g)
 	}
 

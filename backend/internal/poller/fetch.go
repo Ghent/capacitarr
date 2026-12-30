@@ -13,13 +13,14 @@ import (
 
 // fetchResult holds the aggregated results from fetching all integration data.
 type fetchResult struct {
-	allItems         []integrations.MediaItem
-	rootFolders      map[string]bool
-	disks            map[db.DiskID]integrations.DiskSpace
-	diskIntegrations map[db.DiskID][]uint // disk → integration IDs that use it
-	registry         *integrations.IntegrationRegistry
-	pipeline         *integrations.EnrichmentPipeline
-	anyDiskSuccess   bool // true if at least one disk reporter returned data without error
+	allItems       []integrations.MediaItem
+	rootFolders    map[string]bool
+	disks          map[db.DiskID]integrations.DiskSpace
+	diskReadings   map[db.DiskID]map[uint]integrations.DiskSpace // disk → what each integration on it reported
+	unmeasured     map[uint]bool                                 // integrations whose disks could not be read
+	registry       *integrations.IntegrationRegistry
+	pipeline       *integrations.EnrichmentPipeline
+	anyDiskSuccess bool // true if at least one disk reporter returned data without error
 }
 
 // mediaFetchResult holds the outcome of a single media source fetch goroutine.
@@ -56,9 +57,10 @@ type diskFetchResult struct {
 // choices tells apart different disks that the integrations report at one path.
 func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc *services.IntegrationHealthService, choices db.DiskChoices) fetchResult {
 	result := fetchResult{
-		rootFolders:      make(map[string]bool),
-		disks:            make(map[db.DiskID]integrations.DiskSpace),
-		diskIntegrations: make(map[db.DiskID][]uint),
+		rootFolders:  make(map[string]bool),
+		disks:        make(map[db.DiskID]integrations.DiskSpace),
+		diskReadings: make(map[db.DiskID]map[uint]integrations.DiskSpace),
+		unmeasured:   make(map[uint]bool),
 	}
 
 	// Build the capability-based registry using factory pattern
@@ -266,6 +268,7 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 			slog.Error("Disk space fetch failed", "component", "poller",
 				"integrationID", dr.id, "error", dr.diskErr)
 			healthSvc.ReportFailure(dr.id, dr.diskErr)
+			result.unmeasured[dr.id] = true
 			continue
 		}
 
@@ -293,7 +296,10 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 			if existing, ok := result.disks[disk]; !ok || d.TotalBytes > existing.TotalBytes {
 				result.disks[disk] = d
 			}
-			result.diskIntegrations[disk] = append(result.diskIntegrations[disk], dr.id)
+			if result.diskReadings[disk] == nil {
+				result.diskReadings[disk] = make(map[uint]integrations.DiskSpace)
+			}
+			result.diskReadings[disk][dr.id] = d
 		}
 	}
 

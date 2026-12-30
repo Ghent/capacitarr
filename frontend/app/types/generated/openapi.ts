@@ -1753,6 +1753,8 @@ export interface components {
              * @description Non-null when no integration currently reports this mount
              */
             staleSince?: string | null;
+            /** @description True while automatic cleanup is paused, because the integrations report different numbers and may be on different disks */
+            awaitingDiskChoice: boolean;
             integrations?: components["schemas"]["DiskGroupIntegration"][];
             /** Format: date-time */
             createdAt?: string;

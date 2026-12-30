@@ -322,7 +322,9 @@ func (s *SunsetService) ListAll() ([]db.SunsetQueueItem, error) {
 // so highest-priority items are processed first by ProcessExpired().
 func (s *SunsetService) GetExpired() ([]db.SunsetQueueItem, error) {
 	var items []db.SunsetQueueItem
-	err := s.db.Where("deletion_date <= ? AND expired_at IS NULL", time.Now().UTC()).Order("score DESC").Find(&items).Error
+	err := s.db.Where("deletion_date <= ? AND expired_at IS NULL", time.Now().UTC()).
+		Where("disk_group_id NOT IN (SELECT id FROM disk_groups WHERE awaiting_disk_choice)").
+		Order("score DESC").Find(&items).Error
 	return items, err
 }
 

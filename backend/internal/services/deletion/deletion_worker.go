@@ -176,9 +176,13 @@ drainLoop:
 }
 
 // willCancel reports whether processJob will cancel a job instead of deleting it:
-// the user cancelled it, or its disk group's mode changed since it was queued.
+// the user cancelled it, or its disk group was paused or changed its mode since it
+// was queued.
 func (s *DeletionService) willCancel(job deleteJob) bool {
 	if s.isJobCancelled(job) {
+		return true
+	}
+	if paused, err := s.isPaused(job); err == nil && paused {
 		return true
 	}
 	if job.EnqueuedMode == "" {
@@ -231,6 +235,17 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 		}
 	}
 
+	// The group may have been paused since the engine queued this job.
+	paused, err := s.isPaused(job)
+	if err != nil {
+		s.failUnchecked(job, "check for a pause", err)
+		return
+	}
+	if paused {
+		s.finishCancelled(job, factorsJSON, "disk group waits for a disk choice")
+		return
+	}
+
 	// The sunset queue is the authority on its holds. Cancelling one there can
 	// race with the handoff, so check again right before deleting.
 	if job.SunsetQueueItemID != 0 {
@@ -261,6 +276,20 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 		return
 	}
 	s.executeDeletion(job, factorsJSON)
+}
+
+// isPaused reports whether a job must not run, because its disk group waits for the
+// user to say which disk each integration uses. Only the engine is paused. What the
+// user deletes or approves is still deleted.
+func (s *DeletionService) isPaused(job deleteJob) (bool, error) {
+	if job.Trigger != db.TriggerEngine || job.DiskGroupID == nil || s.diskGroups == nil {
+		return false, nil
+	}
+	group, err := s.diskGroups.GetByID(*job.DiskGroupID)
+	if err != nil {
+		return false, fmt.Errorf("load disk group %d: %w", *job.DiskGroupID, err)
+	}
+	return group.AwaitingDiskChoice, nil
 }
 
 // failUnchecked fails a job without deleting anything, because a check that it

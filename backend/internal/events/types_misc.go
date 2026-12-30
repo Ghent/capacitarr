@@ -87,6 +87,21 @@ func (e ThresholdBreachedEvent) EventMessage() string {
 // Disk Group Lifecycle Events
 // =============================================================================
 
+// DiskChoiceNeededEvent is published when cleanup of a disk group is paused,
+// because its integrations report different numbers and may be on different disks.
+type DiskChoiceNeededEvent struct {
+	DiskGroupID uint   `json:"diskGroupId"`
+	MountPath   string `json:"mountPath"`
+}
+
+// EventType implements Event.
+func (e DiskChoiceNeededEvent) EventType() string { return "disk_choice_needed" }
+
+// EventMessage implements Event.
+func (e DiskChoiceNeededEvent) EventMessage() string {
+	return fmt.Sprintf("Cleanup paused for %s: its apps report different disk sizes or free space, so they may be on different disks", e.MountPath)
+}
+
 // DiskGroupStaleEvent is published when a disk group is marked stale (no longer
 // reported by any integration). Used by the activity feed — not user-actionable.
 type DiskGroupStaleEvent struct {

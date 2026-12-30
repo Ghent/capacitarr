@@ -164,6 +164,12 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 	groupAcc.DiskThreshold = group.ThresholdPct
 	groupAcc.DiskTargetPct = group.TargetPct
 
+	if group.AwaitingDiskChoice {
+		slog.Warn("Skipping a disk group until the user chooses which disk each integration uses",
+			"component", "poller", "mount", group.MountPath, "diskGroupID", group.ID)
+		return 0
+	}
+
 	policy := PolicyFor(group)
 	if !policy.OK {
 		slog.Warn("Sunset mode skipped — sunset threshold not configured",

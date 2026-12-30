@@ -39,6 +39,9 @@ func (c DiskChoices) NumberFor(mountPath string, integrationID uint) (int, bool)
 type DiskLayout struct {
 	Disks   []DiskID // The disks that are in use
 	Choices DiskChoices
+	// Unmeasured holds the integrations whose disks could not be read in this run.
+	// Nothing shows whether they really share a disk, unless the user said so.
+	Unmeasured map[uint]bool
 }
 
 // DiskOf returns the disk that holds an item of an integration: BestMount finds
@@ -56,6 +59,9 @@ func (l DiskLayout) DiskOf(integrationID uint, itemPath string) (DiskID, bool) {
 	mount, ok := BestMount(itemPath, mounts)
 	if !ok {
 		return DiskID{}, false
+	}
+	if _, chosen := l.Choices[mount][integrationID]; !chosen && l.Unmeasured[integrationID] {
+		return DiskID{MountPath: mount}, false
 	}
 	number, ok := l.Choices.NumberFor(mount, integrationID)
 	disk := DiskID{MountPath: mount, Number: number}

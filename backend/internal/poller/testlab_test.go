@@ -1,6 +1,7 @@
 package poller
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"capacitarr/internal/db/dbtest"
 	"capacitarr/internal/engine"
 	"capacitarr/internal/services"
+	"capacitarr/internal/services/approval"
 	"capacitarr/internal/testlab"
 	"capacitarr/internal/testlab/labtest"
 )
@@ -166,6 +168,9 @@ func TestLab_DisagreeingAppsAreNotCleanedUp(t *testing.T) {
 			if err != nil || len(groups) == 0 {
 				t.Fatalf("disk groups = %+v (error %v), want at least 1", groups, err)
 			}
+			if !groups[0].AwaitingDiskChoice {
+				t.Error("the user is not asked which disk the apps use")
+			}
 			time.Sleep(200 * time.Millisecond) // Time for the deletion worker to act
 			for _, r := range lab.Requests(testlab.Changes) {
 				t.Errorf("deleted from %s: %s %s %s", r.Service, r.Method, r.URI, r.Body)
@@ -283,4 +288,82 @@ func TestLab_UnreadableDiskChoicesStopTheRun(t *testing.T) {
 			t.Fatal("the failure was not reported")
 		}
 	}
+}
+
+// The numbers can no longer be compared once an app is offline, but that does not
+// answer whether the apps share the disk.
+func TestLab_PauseOutlastsAnOfflineApp(t *testing.T) {
+	p, reg, lab := setupLab(t, "different-disks", db.ModeAuto)
+	p.poll()
+	if err := reg.DB.Model(&db.IntegrationConfig{}).Where("name = ?", "sonarr").Update("enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if group := onlyDiskGroup(t, p, reg); !group.AwaitingDiskChoice {
+		t.Error("the pause ended without an answer")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if changes := lab.Requests(testlab.Changes); len(changes) != 0 {
+		t.Errorf("deleted during the pause: %+v", changes)
+	}
+}
+
+// The user may confirm that apps with different numbers share a disk, as with ZFS.
+func TestLab_ConfirmedAppsAreNotPaused(t *testing.T) {
+	p, reg, lab := setupLab(t, "different-disks", db.ModeAuto)
+	chooseDisks(t, reg, map[string]int{"radarr": 1, "sonarr": 1})
+	if group := onlyDiskGroup(t, p, reg); group.AwaitingDiskChoice {
+		t.Error("paused although the user confirmed the disk")
+	}
+	waitForChanges(t, lab)
+}
+
+// Jobs that the engine queued before the pause must not run anymore. What the user
+// deletes must still be deleted.
+func TestLab_PauseStopsQueuedEngineJobsOnly(t *testing.T) {
+	p, reg, lab := setupLab(t, "shared-disk", db.ModeAuto)
+	reg.Deletion.SetTestPace(rate.NewLimiter(rate.Inf, 1), 500*time.Millisecond)
+	group := onlyDiskGroup(t, p, reg)
+	if reg.Deletion.QueueLen() == 0 {
+		t.Fatal("the engine queued nothing, so this test proves nothing")
+	}
+	if err := reg.DiskGroup.RequestDiskChoice(&group); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for reg.Deletion.QueueLen() > 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if changes := lab.Requests(testlab.Changes); len(changes) != 0 {
+		t.Fatalf("the engine deleted during the pause: %+v", changes)
+	}
+
+	configs, err := reg.Integration.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	radarr := configs[slices.IndexFunc(configs, func(c db.IntegrationConfig) bool { return c.Name == "radarr" })]
+	result, err := reg.Deletion.QueueManual([]approval.ManualDeleteRequest{{
+		MediaName: "Serenity Rising", MediaType: "movie", IntegrationID: radarr.ID, ExternalID: "4",
+	}}, reg.Approval)
+	if err != nil || result.Queued != 1 {
+		t.Fatalf("QueueManual = %+v, %v", result, err)
+	}
+	if changes := waitForChanges(t, lab); len(changes) != 1 || !strings.HasPrefix(changes[0].URI, "/api/v3/movie/4") {
+		t.Errorf("changes = %+v, want only the movie that the user chose", changes)
+	}
+}
+
+// waitForChanges returns the changes once there are any.
+func waitForChanges(t *testing.T, lab *testlab.Lab) []testlab.Request {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if changes := lab.Requests(testlab.Changes); len(changes) != 0 {
+			return changes
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("nothing was deleted")
+	return nil
 }

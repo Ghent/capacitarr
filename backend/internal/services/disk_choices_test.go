@@ -3,6 +3,7 @@ package services
 import (
 	"maps"
 	"testing"
+	"time"
 
 	"capacitarr/internal/db"
 	"capacitarr/internal/integrations"
@@ -133,5 +134,64 @@ func TestIntegrationService_SaveDisksUsesTheChosenDisk(t *testing.T) {
 	}
 	if want := map[int]int64{1: 900, 2: 100}; !maps.Equal(got, want) {
 		t.Errorf("used bytes by disk = %v, want %v", got, want)
+	}
+}
+
+func TestNeedsDiskChoice(t *testing.T) {
+	const radarr, sonarr, lidarr = 1, 2, 3
+	disk := db.DiskID{MountPath: "/media", Number: 1}
+	space := func(total, free int64) integrations.DiskSpace {
+		return integrations.DiskSpace{Path: "/media", TotalBytes: total, FreeBytes: free}
+	}
+	type readings = map[uint]integrations.DiskSpace
+	for name, tt := range map[string]struct {
+		readings readings
+		choices  map[uint]int
+		want     bool
+	}{
+		"one app":                    {readings{radarr: space(1000, 100)}, nil, false},
+		"same numbers":               {readings{radarr: space(1000, 100), sonarr: space(1000, 100)}, nil, false},
+		"exactly 1% apart":           {readings{radarr: space(1000, 100), sonarr: space(1000, 110)}, nil, false},
+		"free space differs":         {readings{radarr: space(1000, 100), sonarr: space(1000, 111)}, nil, true},
+		"size differs":               {readings{radarr: space(1000, 100), sonarr: space(980, 100)}, nil, true},
+		"unknown size":               {readings{radarr: space(1000, 100), sonarr: space(0, 0)}, nil, false},
+		"third app differs":          {readings{radarr: space(1000, 100), sonarr: space(1000, 100), lidarr: space(500, 100)}, nil, true},
+		"confirmed":                  {readings{radarr: space(1000, 100), sonarr: space(500, 100)}, map[uint]int{radarr: 1, sonarr: 1}, false},
+		"new app after confirmation": {readings{radarr: space(1000, 100), sonarr: space(500, 100), lidarr: space(500, 100)}, map[uint]int{radarr: 1, sonarr: 1}, true},
+		"new app with same numbers":  {readings{radarr: space(1000, 100), lidarr: space(1000, 100)}, map[uint]int{radarr: 1}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := NeedsDiskChoice(disk, tt.readings, db.DiskChoices{"/media": tt.choices}); got != tt.want {
+				t.Errorf("NeedsDiskChoice = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// Expired holds of a paused group must wait, because the item may not be on the
+// disk that was full.
+func TestGetExpired_SkipsPausedGroups(t *testing.T) {
+	database, _, svc := setupSunsetTest(t)
+	paused := db.DiskGroup{MountPath: "/paused", AwaitingDiskChoice: true}
+	if err := database.Create(&paused).Error; err != nil {
+		t.Fatal(err)
+	}
+	for title, groupID := range map[string]uint{"Serenity": 1, "Firefly": paused.ID} {
+		if err := database.Create(&db.SunsetQueueItem{
+			MediaName: title, MediaType: "movie", IntegrationID: 1, ExternalID: title,
+			DiskGroupID: groupID, Trigger: db.TriggerEngine, DeletionDate: time.Now().UTC().AddDate(0, 0, -1),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if due, err := svc.GetExpired(); err != nil || len(due) != 1 || due[0].MediaName != "Serenity" {
+		t.Errorf("due while paused = %+v (error %v), want only Serenity", due, err)
+	}
+	if err := database.Model(&paused).Update("awaiting_disk_choice", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if due, err := svc.GetExpired(); err != nil || len(due) != 2 {
+		t.Errorf("due after the pause = %+v (error %v), want both", due, err)
 	}
 }
