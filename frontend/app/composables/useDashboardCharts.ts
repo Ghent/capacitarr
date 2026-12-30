@@ -29,7 +29,6 @@ export function useDashboardCharts(diskGroups: Ref<DiskGroup[]>) {
   const { chart1Color, chart2Color, chart3Color, chart4Color } = useThemeColors();
   const { destructiveColor, successColor, glowLineStyle, gradientArea, tooltipConfig, colorAlpha } =
     useEChartsDefaults();
-  const { isDark } = useAppColorMode();
 
   const usageSeries = computed<UsageSeries[]>(() => {
     const colors = [chart1Color.value, chart2Color.value, chart3Color.value, chart4Color.value];
@@ -139,14 +138,8 @@ export function useDashboardCharts(diskGroups: Ref<DiskGroup[]>) {
               ? {
                   value: [p.x, p.pct],
                   symbol: 'circle',
-                  symbolSize: 9,
-                  itemStyle: {
-                    color: s.color,
-                    borderColor: isDark.value ? '#fafafa' : '#ffffff',
-                    borderWidth: 2,
-                    shadowBlur: 10,
-                    shadowColor: s.color,
-                  },
+                  symbolSize: 7,
+                  itemStyle: { color: s.color, shadowBlur: 10, shadowColor: s.color },
                 }
               : [p.x, p.pct],
           ),

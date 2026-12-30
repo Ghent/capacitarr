@@ -97,7 +97,9 @@
             v-if="hasCleanups"
             class="inline-flex items-center gap-1 text-[11px] text-muted-foreground"
           >
-            <span class="w-2 h-2 rounded-full border-2 border-muted-foreground" />
+            <span
+              class="w-1.5 h-1.5 rounded-full bg-muted-foreground shadow-[0_0_6px] shadow-muted-foreground"
+            />
             {{ $t('dashboard.cleanup') }}
           </span>
         </div>
