@@ -1,3 +1,76 @@
+## [4.1.0] - 2026-12-30
+
+## ⚠️ Upgrade Notes for v4.1.0
+
+### 💾 Before you upgrade
+
+This release changes the database. Capacitarr now saves a copy in `/config/backups/` first. If it cannot, it does not start, and the log says why. The usual cause is a full disk.
+
+To undo the upgrade, see [Going Back to the Previous Version](https://github.com/Ghent/capacitarr/blob/main/docs/getting-started/deployment.md#going-back-to-the-previous-version).
+
+### 💽 If your apps use the same path for different disks
+
+**Known issue:** Capacitarr can delete media from the wrong disk if two apps, such as Radarr and Sonarr, use the same container path for different disks. For example, both use `/media`, but movies and shows are on separate drives.
+
+Capacitarr treats them as one disk. When one drive fills up, it can delete media from the other, which frees no space where it is needed. Earlier versions are also affected.
+
+You are not affected if your apps share the same disk, or if each disk has its own path.
+
+Until this is fixed:
+
+1. Set the disk group to dry-run mode, and clear any deletions that are already waiting.
+2. Give each app its own container path, such as `/movies` and `/tv`, and update its root folders and existing media to match.
+3. Set the mode and thresholds of the new disk groups. They do not copy the old group's settings, and start in dry-run mode unless you changed `defaultDiskGroupMode` through the API.
+
+Follow [#147](https://github.com/Ghent/capacitarr/issues/147) for progress.
+
+### 📺 If Capacitarr deleted single seasons from Sonarr
+
+In earlier versions, deleting one season deleted the files of every season of that show. This is fixed, but deleted files are not restored. Check in Sonarr for shows that are missing other seasons.
+
+### 🌅 If you use sunset mode
+
+Items whose deletion failed or was cancelled could get stuck in the sunset queue. The upgrade gives them a new countdown, after which they are deleted. Check the queue and cancel anything you want to keep.
+
+## ✨ Highlights in v4.1.0
+
+- **Safer deletions:** deleting one Sonarr season no longer deletes the others, and actions on one item no longer affect another with the same title.
+- **Disk groups:** folders with similar names, such as `/media/tv` and `/media/tv2`, and disks mounted inside another are no longer mixed up.
+- **Sunset mode:** cancelling or rescheduling an item now also stops a deletion that is already queued. Failed deletions are tried again.
+- **Approval mode:** snoozed items stay snoozed when disk usage drops below the threshold.
+- **Safer upgrades and errors:** the database is copied before each upgrade that changes it. If Capacitarr cannot read data that a deletion depends on, it does not delete.
+- **Bug reports:** **Settings → Diagnostics** creates a report that you can paste into an issue. Check it before you post it, because it includes folder paths and local addresses.
+
+## What's Changed in v4.1.0
+
+### 🚀 Features
+
+- *(deletion)* Identify queued items by ID instead of title ([c3a5a60](https://github.com/Ghent/capacitarr/commit/c3a5a60913c4257c64b81d01b70308d436bd34ee))
+- *(settings)* Add a copyable diagnostics report ([e6c8f7f](https://github.com/Ghent/capacitarr/commit/e6c8f7fe9f43aafcade2f18b8bb13585c9e5926d)) ([#148](https://github.com/Ghent/capacitarr/issues/148))
+- *(db)* Back up the database before running migrations ([a0a92ed](https://github.com/Ghent/capacitarr/commit/a0a92edc5cdf03444b023c6c22929da084b2bb1c)) ([#159](https://github.com/Ghent/capacitarr/issues/159))
+
+### 🐛 Bug Fixes
+
+- *(engine)* Evaluate each item on its own disk group only ([51104d7](https://github.com/Ghent/capacitarr/commit/51104d73c368790e76b300dd738edd1ae2cbdc1c))
+- *(deps)* Update node-forge to 1.5.0 ([6296f5b](https://github.com/Ghent/capacitarr/commit/6296f5b154ce60d8126101735ecb1b52a0b396da))
+- *(approval)* Refuse holds whose disk group is gone ([c680d9d](https://github.com/Ghent/capacitarr/commit/c680d9d9a5c439f1336404e817f52e25f4ca6e8d))
+- *(deletion)* Resolve a manual delete's disk group from the item's path ([5c87023](https://github.com/Ghent/capacitarr/commit/5c87023eae5ee564fedf02e838041334a2aa882e))
+- *(approval)* Keep active snoozes when usage drops below the threshold ([f6c9f82](https://github.com/Ghent/capacitarr/commit/f6c9f82acfe47bfc3a34d74ef19d488b5aa19fe1))
+- *(rules)* Show when the live preview is truncated or failed to load ([8fbc59c](https://github.com/Ghent/capacitarr/commit/8fbc59c645961fd77473ede08344597c17b7463d))
+- *(sonarr)* Delete only the selected season's files ([91a26a8](https://github.com/Ghent/capacitarr/commit/91a26a8577c2961aeab4a813c87795250d9df17e))
+- *(sonarr)* Stop requesting all episode files at once ([66fd997](https://github.com/Ghent/capacitarr/commit/66fd997574293bfded0804e927f01b9cff888614)) ([#131](https://github.com/Ghent/capacitarr/issues/131)) — reported by @Bruxes
+- *(sunset)* Retry or remove items whose deletion did not happen ([076a112](https://github.com/Ghent/capacitarr/commit/076a112909819af6aee3cd1830314dfa06f15166)) ([#123](https://github.com/Ghent/capacitarr/issues/123))
+- *(sunset)* Stop the queued deletion when an item is rescheduled ([4bb71ff](https://github.com/Ghent/capacitarr/commit/4bb71ffec52857c23965d7403fe7e1d22e29035f)) ([#149](https://github.com/Ghent/capacitarr/issues/149))
+- *(settings)* Make the API key Copy button work over plain HTTP ([6608bcb](https://github.com/Ghent/capacitarr/commit/6608bcb80c148d20f2da3b78ed99c238bf850e8a)) ([#155](https://github.com/Ghent/capacitarr/issues/155))
+- *(db)* Move the startup schema fixups into a migration ([9802837](https://github.com/Ghent/capacitarr/commit/980283754215a79fae813120278fbb21d831f6cd)) ([#91](https://github.com/Ghent/capacitarr/issues/91)) ([#150](https://github.com/Ghent/capacitarr/issues/150))
+- *(backup)* Replace the day's backup instead of failing ([3d060fb](https://github.com/Ghent/capacitarr/commit/3d060fbc6ce11418e1c95afcf6e2f1aea4a02fb9)) ([#146](https://github.com/Ghent/capacitarr/issues/146))
+- *(db)* Stop when a table is missing instead of recreating it ([93caa59](https://github.com/Ghent/capacitarr/commit/93caa596fc334ed70870f42351b3340ca83952c9)) ([#158](https://github.com/Ghent/capacitarr/issues/158))
+- *(services)* Stop treating database errors as missing data ([f40a3bd](https://github.com/Ghent/capacitarr/commit/f40a3bd7215919194539921146cf13b83099830b)) ([#88](https://github.com/Ghent/capacitarr/issues/88))
+- *(jobs)* Rescore sunset holds only when all inputs load ([41c2713](https://github.com/Ghent/capacitarr/commit/41c2713fd3055132a7999bed97638a4f6630a22f))
+- *(ui)* Show toasts on screen instead of below the page ([f4a44d6](https://github.com/Ghent/capacitarr/commit/f4a44d66196bb0e90fc72945deeacd27988be3cc))
+- *(backup)* Stop a sync import when settings are not backed up ([3d0b9f4](https://github.com/Ghent/capacitarr/commit/3d0b9f4bd8dd4a918558d3a07ddd25426703c6d8)) ([#164](https://github.com/Ghent/capacitarr/issues/164))
+- *(approval)* Save an approval before queueing its deletion ([77f1f3c](https://github.com/Ghent/capacitarr/commit/77f1f3cc885b89a770c804e81620defb66481ee4)) ([#166](https://github.com/Ghent/capacitarr/issues/166))
+
 ## [4.0.0] - 2026-12-23
 
 ## ⚠️ Upgrade Notes for v4.0.0
