@@ -118,3 +118,27 @@ func TestLab_OtherModesDoNotDelete(t *testing.T) {
 		})
 	}
 }
+
+// Changing the mode cancels the queued jobs, which stay in the queue until its
+// delay ends. The next run must still queue deletions for the same items.
+func TestLab_ModeChangeWhileItemsAreQueued(t *testing.T) {
+	p, reg, lab := setupLab(t, "shared-disk", db.ModeDryRun)
+	reg.Deletion.SetTestPace(rate.NewLimiter(rate.Inf, 1), time.Second)
+	group := onlyDiskGroup(t, p, reg)
+	if reg.Deletion.QueueLen() == 0 {
+		t.Fatal("the dry run queued nothing, so this test proves nothing")
+	}
+
+	if _, err := reg.DiskGroup.UpdateThresholds(group.ID, group.ThresholdPct, group.TargetPct, nil, db.ModeAuto, nil); err != nil {
+		t.Fatalf("switch to auto: %v", err)
+	}
+	p.poll()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for len(lab.Requests(testlab.Changes)) == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(lab.Requests(testlab.Changes)) == 0 {
+		t.Error("the run after the mode change deleted nothing")
+	}
+}

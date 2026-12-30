@@ -10,7 +10,6 @@ import (
 	"sort"
 
 	"capacitarr/internal/db"
-	"capacitarr/internal/engine"
 	"capacitarr/internal/events"
 )
 
@@ -199,19 +198,9 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 	defer s.checkBatchComplete()
 	defer s.recoverJob(job, s.processed.Load()+s.failed.Load())
 
-	// Marshal score factors early so all code paths (including cancellation)
-	// can include the score breakdown in the audit log entry. The deleteJob
-	// carries Score and Factors from the engine evaluation; preserving them
-	// in the audit trail lets the history log show what score an item had
-	// even when the deletion was cancelled or mode-changed.
-	if job.Factors == nil {
-		job.Factors = []engine.ScoreFactor{}
-	}
-	factorsJSON, marshalErr := json.Marshal(job.Factors)
-	if marshalErr != nil {
-		slog.Error("Failed to marshal score factors", "component", "services", "error", marshalErr)
-		factorsJSON = []byte("[]")
-	}
+	// Marshal score factors early so all code paths, including cancellation, can
+	// show in the audit log what score the item had.
+	factorsJSON := marshalFactors(job)
 
 	// Check cancellation skip-list before doing any work.
 	if s.isJobCancelled(job) {
@@ -234,7 +223,9 @@ func (s *DeletionService) processJob(job deleteJob, deferredAuditEntries *[]db.A
 		}
 		if currentMode != job.EnqueuedMode {
 			// Leaving sunset mode cancels the group's holds.
-			s.cancelled.Store(job.key(), cancelDismiss)
+			s.queuedMu.Lock()
+			s.markJob(job.key(), cancelDismiss)
+			s.queuedMu.Unlock()
 			s.finishCancelled(job, factorsJSON, "execution mode changed since enqueue")
 			return
 		}
@@ -294,7 +285,26 @@ func (s *DeletionService) finishCancelled(job deleteJob, factorsJSON []byte, rea
 	s.processed.Add(1)
 	s.batchSucceeded.Add(1)
 	s.settleHold(job)
+	s.recordCancelled(job, factorsJSON, reason)
+	s.publishProgress()
+}
 
+// marshalFactors returns a job's score factors as JSON for the audit log.
+func marshalFactors(job deleteJob) []byte {
+	if job.Factors == nil {
+		return []byte("[]")
+	}
+	factorsJSON, err := json.Marshal(job.Factors)
+	if err != nil {
+		slog.Error("Failed to marshal score factors", "component", "services", "error", err)
+		return []byte("[]")
+	}
+	return factorsJSON
+}
+
+// recordCancelled writes the audit entry and the event of a cancelled job. It
+// leaves the batch counters alone, which belong to the worker.
+func (s *DeletionService) recordCancelled(job deleteJob, factorsJSON []byte, reason string) {
 	logEntry := db.AuditLogEntry{
 		MediaName:       job.Item.Title,
 		MediaType:       string(job.Item.Type),
@@ -315,7 +325,6 @@ func (s *DeletionService) finishCancelled(job deleteJob, factorsJSON []byte, rea
 		MediaType: string(job.Item.Type),
 		SizeBytes: job.Item.SizeBytes,
 	})
-	s.publishProgress()
 
 	slog.Info("Deletion cancelled", "component", "services",
 		"media", job.Item.Title, "reason", reason)

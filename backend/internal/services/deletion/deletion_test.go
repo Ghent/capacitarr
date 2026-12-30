@@ -880,7 +880,7 @@ func TestDeletionService_ProcessJob_SkipsCancelledItem(t *testing.T) {
 	}
 
 	// Mark as cancelled
-	svc.cancelled.Store(job.key(), true)
+	svc.cancelled.Store(job.key(), cancelItem)
 
 	// Wait for events — should get DeletionCancelledEvent, NOT DeletionSuccessEvent
 	deadline := time.After(testEventTimeout)

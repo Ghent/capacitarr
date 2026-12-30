@@ -27,6 +27,7 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - A mode change runs exit compensation, then the next engine run admits under the new preset. Exit never converts holds into live deletes.
 - Leaving sunset cancels that group's sunset holds and restores labels and posters. Leaving approval dismisses engine-queued pending/rejected items and keeps `user_initiated` holds and snoozes.
 - A sunset hold handed to the deletion queue is claimed (`expired_at` is set), and scans skip claimed holds. Every way a job can end must settle the claim: remove the hold if the media was deleted or the user cancelled, release it otherwise. `SunsetService.RecoverClaims` covers crashes.
+- A cancelled deletion stays in the queue until the worker finishes it. A new job for the same item replaces it, or gets `ErrDeletionBusy`; never drop it without an error. If the user cancelled or snoozed that very item, an engine run may not queue it again until the cancelled job is finished.
 - The sunset queue decides whether a hold may be deleted. The deletion worker checks that the hold is still claimed right before it deletes.
 - Turning deletions off or rescheduling an item must not consume its sunset hold. Both release the hold, unlike clearing the deletion queue.
 - Sunset keeps existing holds when usage falls below the sunset threshold. Escalation happens only at the critical threshold.
