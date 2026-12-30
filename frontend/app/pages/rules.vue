@@ -59,6 +59,7 @@
 <script setup lang="ts">
 import type { DiskGroup, IntegrationConfig, CustomRule, ScoringFactorWeight } from '~/types/api';
 import { toast } from 'vue-sonner';
+import { EVENT_DELETION_STUCK, EVENT_DISK_GROUP_RESUMED } from '~/constants';
 
 const api = useApi();
 const { t } = useI18n();
@@ -89,9 +90,18 @@ async function fetchDiskGroups() {
 // Each run measures the disks, and may pause one. This matters most right after the
 // user split a disk, because the new one has no size until then.
 const { runCompletionCounter } = useEngineControl();
-watch(runCompletionCounter, () => {
-  fetchDiskGroups().catch((err) => console.warn('[Rules] disk refresh failed:', err));
+watch(runCompletionCounter, refreshDiskGroups);
+
+// A deletion can also pause a disk after the run was evaluated.
+const { on: sseOn } = useEventStream();
+onMounted(() => {
+  sseOn(EVENT_DELETION_STUCK, refreshDiskGroups, { onUnmounted });
+  sseOn(EVENT_DISK_GROUP_RESUMED, refreshDiskGroups, { onUnmounted });
 });
+
+function refreshDiskGroups() {
+  fetchDiskGroups().catch((err) => console.warn('[Rules] disk refresh failed:', err));
+}
 
 function onDiskGroupUpdated(updated: DiskGroup) {
   const idx = diskGroups.value.findIndex((g) => g.id === updated.id);
