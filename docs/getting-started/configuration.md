@@ -305,8 +305,9 @@ Disk groups not reported by any integration are marked **stale** rather than del
 |------|-----------|---------------|
 | Activity events | 7 days | Fixed (not configurable) |
 | Audit log entries | Configurable | `auditLogRetentionDays` preference |
-| Engine run stats | Last 1000 rows | Fixed |
+| Engine run stats | 90 days | Fixed |
+| Deletions shown on the dashboard chart | 90 days | Fixed |
 | Metrics (raw) | 2 hours | Fixed — rolled up to hourly |
 | Metrics (hourly) | 7 days | Fixed — rolled up to daily |
-| Metrics (daily) | 30 days | Fixed — rolled up to weekly |
+| Metrics (daily) | 90 days | Fixed — rolled up to weekly |
 | Metrics (weekly) | 1 year | Fixed |

@@ -139,8 +139,8 @@ func Start(reg *services.Registry) *cron.Cron {
 	_, err = c.AddFunc("@weekly", wrapJob("weekly_rollup", func() {
 		slog.Info("Running weekly rollup", "component", "jobs")
 		rollup(reg, "daily", "weekly", 24*time.Hour)
-		// Keep daily snapshots for 30 days
-		if _, pruneErr := reg.Metrics.PruneHistory("daily", time.Now().Add(-30*24*time.Hour)); pruneErr != nil {
+		// Keep daily snapshots for as long as the dashboard charts show them
+		if _, pruneErr := reg.Metrics.PruneHistory("daily", time.Now().AddDate(0, 0, -services.DashboardHistoryDays)); pruneErr != nil {
 			slog.Error("Failed to prune daily history", "component", "jobs", "error", pruneErr)
 		}
 	}))
@@ -159,12 +159,17 @@ func Start(reg *services.Registry) *cron.Cron {
 		slog.Error("Failed to add monthly cron", "component", "jobs", "operation", "add_cron", "error", err)
 	}
 
-	// 5. Prune old engine run stats — keep the last 1000 rows
+	// 5. Prune engine run stats and deletion records that the dashboard charts no longer show
 	_, err = c.AddFunc("@daily", wrapJob("engine_stats_prune", func() {
-		if deleted, pruneErr := reg.Engine.PruneOldStats(1000); pruneErr != nil {
+		if deleted, pruneErr := reg.Engine.PruneOldStats(services.DashboardHistoryDays); pruneErr != nil {
 			slog.Error("Failed to prune engine run stats", "component", "jobs", "error", pruneErr)
 		} else if deleted > 0 {
-			slog.Info("Pruned old engine run stats", "component", "jobs", "deleted", deleted, "kept", 1000)
+			slog.Info("Pruned old engine run stats", "component", "jobs", "deleted", deleted, "retentionDays", services.DashboardHistoryDays)
+		}
+		if deleted, pruneErr := reg.Metrics.PruneDeletionRecords(services.DashboardHistoryDays); pruneErr != nil {
+			slog.Error("Failed to prune deletion records", "component", "jobs", "error", pruneErr)
+		} else if deleted > 0 {
+			slog.Info("Pruned old deletion records", "component", "jobs", "deleted", deleted, "retentionDays", services.DashboardHistoryDays)
 		}
 	}))
 	if err != nil {

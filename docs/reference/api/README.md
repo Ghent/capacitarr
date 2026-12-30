@@ -174,7 +174,7 @@ The SSE endpoint supports reconnection replay via the `Last-Event-ID` header. Se
 | **Preferences** | `GET /preferences`, `PUT /preferences`, `PATCH /preferences/engine`, `PATCH /preferences/sunset`, `PATCH /preferences/content`, `PATCH /preferences/advanced` |
 | **Preview** | `GET /preview` |
 | **Metrics** | `GET /metrics/history`, `GET /worker/stats` |
-| **Dashboard** | `GET /dashboard-stats`, `GET /lifetime-stats` |
+| **Dashboard** | `GET /dashboard-stats`, `GET /dashboard-history`, `GET /lifetime-stats` |
 | **Notifications** | `GET /notifications/channels`, `POST /notifications/channels`, `PUT /notifications/channels/:id`, `DELETE /notifications/channels/:id`, `POST /notifications/channels/:id/test` |
 | **Analytics** | `GET /analytics/dead-content`, `GET /analytics/stale-content`, `GET /analytics/forecast` |
 | **Migration** | `GET /migration/status`, `POST /migration/execute`, `POST /migration/dismiss` |

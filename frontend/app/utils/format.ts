@@ -11,6 +11,14 @@ export function formatBytes(bytes: number): string {
   return `${val.toFixed(val >= 100 ? 0 : 1)} ${units[i]}`;
 }
 
+/** A duration in milliseconds as text, e.g. "820 ms", "2.1 s", or "1 min 5 s". */
+export function formatDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)} s`;
+  const seconds = Math.round(ms / 1000);
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
 // ---------------------------------------------------------------------------
 // Disk usage color helpers
 // ---------------------------------------------------------------------------

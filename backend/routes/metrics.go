@@ -1,7 +1,9 @@
 package routes
 
 import (
+	"cmp"
 	"net/http"
+	"time"
 
 	"github.com/labstack/echo/v4"
 
@@ -36,6 +38,19 @@ func RegisterMetricsRoutes(g *echo.Group, reg *services.Registry) {
 			return apiError(c, http.StatusInternalServerError, "Failed to fetch lifetime stats")
 		}
 		return c.JSON(http.StatusOK, stats)
+	})
+
+	// Data of the dashboard charts: disk usage, cleanups, and engine run durations
+	g.GET("/dashboard-history", func(c echo.Context) error {
+		since, err := parseDuration(cmp.Or(c.QueryParam("range"), "30d"))
+		if err != nil || since <= 0 || since > services.DashboardHistoryDays*24*time.Hour {
+			return apiError(c, http.StatusBadRequest, "invalid range parameter")
+		}
+		history, err := reg.Metrics.GetDashboardHistory(since)
+		if err != nil {
+			return apiError(c, http.StatusInternalServerError, "Failed to fetch dashboard history")
+		}
+		return c.JSON(http.StatusOK, history)
 	})
 
 	// Dashboard stats (aggregates lifetime stats, protected count, library growth rate)

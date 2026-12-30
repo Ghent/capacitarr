@@ -97,6 +97,7 @@ func (s *AuditLogService) LogFailed(sentID uint) error {
 
 // logResult appends a copy of the sent entry with the result. It reads the entry
 // again, because the disk group or integration may have been removed meanwhile.
+// A successful deletion is also recorded for the dashboard chart.
 func (s *AuditLogService) logResult(sentID uint, action string) error {
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var entry db.AuditLogEntry
@@ -104,7 +105,15 @@ func (s *AuditLogService) logResult(sentID uint, action string) error {
 			return err
 		}
 		entry.ID, entry.Action, entry.CreatedAt = 0, action, time.Now().UTC()
-		return tx.Create(&entry).Error
+		if err := tx.Create(&entry).Error; err != nil {
+			return err
+		}
+		if action != db.ActionDeleted || entry.DiskGroupID == nil {
+			return nil
+		}
+		return tx.Create(&db.DeletionRecord{
+			DiskGroupID: *entry.DiskGroupID, SizeBytes: entry.SizeBytes, DeletedAt: entry.CreatedAt,
+		}).Error
 	})
 	if err != nil {
 		return fmt.Errorf("log the result %q of deletion %d: %w", action, sentID, err)

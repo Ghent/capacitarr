@@ -44,6 +44,10 @@ func TestDataService_Reset(t *testing.T) {
 		ThresholdPct: 85, TargetPct: 75,
 	})
 
+	if err := database.Create(&db.DeletionRecord{DiskGroupID: 1, SizeBytes: 1000, DeletedAt: time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	ch := bus.Subscribe()
 	defer bus.Unsubscribe(ch)
 
@@ -58,6 +62,9 @@ func TestDataService_Reset(t *testing.T) {
 	}
 	if summary["approvalQueue"] != 1 {
 		t.Errorf("expected approvalQueue=1, got %d", summary["approvalQueue"])
+	}
+	if summary["deletionRecords"] != 1 {
+		t.Errorf("expected deletionRecords=1, got %d", summary["deletionRecords"])
 	}
 	if summary["libraryHistories"] != 1 {
 		t.Errorf("expected libraryHistories=1, got %d", summary["libraryHistories"])

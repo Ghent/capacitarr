@@ -42,8 +42,8 @@ func (s *DataService) SetPreviewService(preview PreviewCacheClearer) {
 }
 
 // Reset clears all scraped data. Returns a summary of rows affected.
-// This clears audit_log, approval_queue, library_histories, engine_run_stats,
-// and resets transient fields on disk_groups and integration_configs.
+// This clears audit_log, approval_queue, library_histories, deletion_records,
+// engine_run_stats, and resets transient fields on disk_groups and integration_configs.
 // Lifetime stats and preferences are NOT cleared.
 // All writes run in one transaction; a mid-way error rolls back everything.
 func (s *DataService) Reset() (map[string]int64, error) {
@@ -67,6 +67,12 @@ func (s *DataService) Reset() (map[string]int64, error) {
 			return fmt.Errorf("failed to clear library history: %w", res.Error)
 		}
 		summary["libraryHistories"] = res.RowsAffected
+
+		res = tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&db.DeletionRecord{})
+		if res.Error != nil {
+			return fmt.Errorf("failed to clear deletion records: %w", res.Error)
+		}
+		summary["deletionRecords"] = res.RowsAffected
 
 		res = tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&db.EngineRunStats{})
 		if res.Error != nil {

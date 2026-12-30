@@ -323,3 +323,46 @@ func TestMigration_AllowsFailedAuditEntries(t *testing.T) {
 		t.Errorf("entries after the downgrade = %+v", after)
 	}
 }
+
+// Existing users keep the cleanups that are still in their activity log.
+func TestMigration_CopiesDeletionsToRecords(t *testing.T) {
+	gormDB := openTestDB(t)
+	sqlDB, err := gormDB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	goose.SetBaseFS(embedMigrations)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpTo(sqlDB, "migrations", 28); err != nil {
+		t.Fatal(err)
+	}
+	disk := DiskGroup{MountPath: "/movies"}
+	if err := gormDB.Create(&disk).Error; err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Add(-time.Hour)
+	for _, e := range []AuditLogEntry{
+		{Action: ActionPendingDelete, DiskGroupID: &disk.ID},
+		{Action: ActionDeleted, DiskGroupID: &disk.ID},
+		{Action: ActionDryDelete, DiskGroupID: &disk.ID},
+		{Action: ActionDeleted}, // Its disk is unknown
+	} {
+		e.MediaName, e.MediaType, e.SizeBytes, e.CreatedAt = "Serenity", "movie", 1000, at
+		if err := gormDB.Create(&e).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := goose.UpTo(sqlDB, "migrations", 29); err != nil {
+		t.Fatal(err)
+	}
+	var records []DeletionRecord
+	if err := gormDB.Find(&records).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].DiskGroupID != disk.ID || records[0].SizeBytes != 1000 || !records[0].DeletedAt.Equal(at) {
+		t.Errorf("records = %+v", records)
+	}
+}
