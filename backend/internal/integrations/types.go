@@ -225,7 +225,9 @@ type MediaItem struct {
 	SeasonNumber int    `json:"seasonNumber,omitempty"`
 	EpisodeCount int    `json:"episodeCount,omitempty"`
 	ShowTitle    string `json:"showTitle,omitempty"`
-	SeriesStatus string `json:"seriesStatus,omitempty"` // continuing, ended
+	// ShowExternalID is the ExternalID of a season's show. Titles are not unique.
+	ShowExternalID string `json:"-"`
+	SeriesStatus   string `json:"seriesStatus,omitempty"` // continuing, ended
 
 	// Quality / metadata
 	QualityProfile string  `json:"qualityProfile,omitempty"`

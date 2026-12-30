@@ -201,6 +201,7 @@ func (s *SonarrClient) GetMediaItems() ([]MediaItem, error) {
 				Type:           MediaTypeSeason,
 				Title:          fmt.Sprintf("%s - Season %d", show.Title, season.SeasonNumber),
 				ShowTitle:      show.Title,
+				ShowExternalID: strconv.Itoa(show.ID),
 				Year:           show.Year,
 				TMDbID:         show.TmdbID,
 				SeasonNumber:   season.SeasonNumber,

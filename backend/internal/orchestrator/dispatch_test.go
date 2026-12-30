@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"errors"
+	"slices"
 	"sort"
 	"testing"
 
@@ -322,12 +323,12 @@ func sameCandidateLibrary() (db.DiskGroup, []integrations.MediaItem, db.Preferen
 			IntegrationID: 1, ExternalID: "s-firefly", Rating: 3,
 		},
 		{
-			Title: "Firefly - Season 1", Type: integrations.MediaTypeSeason, ShowTitle: "Firefly",
+			Title: "Firefly - Season 1", Type: integrations.MediaTypeSeason, ShowTitle: "Firefly", ShowExternalID: "s-firefly",
 			Path: "/data/Firefly/S1", SizeBytes: 1 * gib,
 			IntegrationID: 1, ExternalID: "s-firefly-1", Rating: 3,
 		},
 		{
-			Title: "Firefly - Season 2", Type: integrations.MediaTypeSeason, ShowTitle: "Firefly",
+			Title: "Firefly - Season 2", Type: integrations.MediaTypeSeason, ShowTitle: "Firefly", ShowExternalID: "s-firefly",
 			Path: "/data/Firefly/S2", SizeBytes: 1 * gib,
 			IntegrationID: 1, ExternalID: "s-firefly-2", Rating: 3,
 		},
@@ -716,7 +717,7 @@ func TestEvaluateDiskGroup_SunsetEscalateStep3_SameFilterExpand(t *testing.T) {
 			IntegrationID: 1, ExternalID: "s-firefly", Rating: 3,
 		},
 		{
-			Title: "Firefly - Season 1", Type: integrations.MediaTypeSeason, ShowTitle: "Firefly",
+			Title: "Firefly - Season 1", Type: integrations.MediaTypeSeason, ShowTitle: "Firefly", ShowExternalID: "s-firefly",
 			Path: "/data/Firefly/S1", SizeBytes: 2 * 1024 * 1024 * 1024,
 			IntegrationID: 1, ExternalID: "s-firefly-1", Rating: 3,
 		},
@@ -850,5 +851,81 @@ func TestEvaluateDiskGroup_UnknownIntegrationSettingsDeleteNothing(t *testing.T)
 		if len(del.titles) != 0 {
 			t.Errorf("collections %v: deleted %v without its settings", collections, del.titles)
 		}
+	}
+}
+
+// tvItems returns a 10 GB show and its two seasons, as the Sonarr client does.
+func tvItems(showID string, integrationID uint) []integrations.MediaItem {
+	item := func(kind integrations.MediaType, id, title string, gb int64) integrations.MediaItem {
+		return integrations.MediaItem{
+			Type: kind, ExternalID: id, IntegrationID: integrationID, Title: title,
+			Path: "/data/" + showID, SizeBytes: gb << 30,
+		}
+	}
+	items := []integrations.MediaItem{
+		item(integrations.MediaTypeShow, showID, "Firefly", 10),
+		item(integrations.MediaTypeSeason, showID+"-s1", "Firefly - Season 1", 6),
+		item(integrations.MediaTypeSeason, showID+"-s2", "Firefly - Season 2", 4),
+	}
+	for i := range items[1:] {
+		items[i+1].ShowTitle = "Firefly"
+		items[i+1].ShowExternalID = showID
+	}
+	return items
+}
+
+// A show scores higher than its seasons when size counts, so it used to be deleted
+// if its seasons were not needed to free enough space (#174).
+func TestEvaluateDiskGroup_DeletesSeasonsNotTheirShow(t *testing.T) {
+	integrationID := uint(1)
+	otherShow := tvItems("2", integrationID)[:1] // Same title, but it has no seasons
+	collection := tvItems("1", 1)
+	for i := range collection {
+		collection[i].Collections = []string{"Firefly Collection"}
+	}
+
+	for _, tt := range []struct {
+		name       string
+		items      []integrations.MediaItem
+		rules      []db.CustomRule
+		collection bool
+		want       []string
+	}{
+		{name: "season is enough", items: tvItems("1", 1), want: []string{"1-s1"}},
+		{
+			name:  "protected seasons protect the show",
+			items: tvItems("1", 1),
+			rules: []db.CustomRule{{IntegrationID: &integrationID, Field: "type", Operator: "==", Value: "season", Effect: "always_keep", Enabled: true}},
+		},
+		{name: "show without seasons", items: append(tvItems("1", 1), otherShow...), want: []string{"2"}},
+		{name: "collection", items: collection, collection: true, want: []string{"1-s1", "1-s2"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			del := &capturingDeletion{}
+			o := New(Deps{
+				Approval:     &stubApproval{},
+				Deletion:     del,
+				Integrations: &stubIntegrations{collectionDeletion: tt.collection},
+				Bus:          &stubPublisher{},
+			})
+			// 5 GB over the target, which the first season alone covers.
+			group := db.DiskGroup{
+				ID: 1, Mode: db.ModeAuto, MountPath: "/data",
+				TotalBytes: 100 << 30, UsedBytes: 90 << 30, ThresholdPct: 86, TargetPct: 85,
+			}
+			o.EvaluateDiskGroup(
+				NewRunAccumulator(), group, []string{"/data"}, tt.items, registryWithDeleter(), 1,
+				db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc},
+				map[string]int{"file_size": 10}, tt.rules,
+				&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}},
+			)
+			got := make([]string, 0, len(del.reqs))
+			for _, req := range del.reqs {
+				got = append(got, req.Item.ExternalID)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("deleted %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
