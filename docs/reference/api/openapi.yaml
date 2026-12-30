@@ -3046,6 +3046,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/DiskGroupIntegration"
+        undecided:
+          type: array
+          description: >-
+            Integrations at this mount path without a disk. Nothing is cleaned up
+            for them until the user chooses one
+          items:
+            $ref: "#/components/schemas/DiskGroupIntegration"
         createdAt:
           type: string
           format: date-time

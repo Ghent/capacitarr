@@ -159,7 +159,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 	currentPct := float64(group.UsedBytes) / float64(effectiveTotal) * 100
 
 	// Get or create a per-group accumulator and record disk usage info.
-	groupAcc := acc.GetOrCreate(group.ID, group.MountPath, group.Mode)
+	groupAcc := acc.GetOrCreate(group.ID, group.DiskID().String(), group.Mode)
 	groupAcc.DiskUsagePct = currentPct
 	groupAcc.DiskThreshold = group.ThresholdPct
 	groupAcc.DiskTargetPct = group.TargetPct
@@ -176,7 +176,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 			"component", "poller", "mount", group.MountPath, "diskGroupID", group.ID)
 		o.bus.Publish(events.SunsetMisconfiguredEvent{
 			DiskGroupID: group.ID,
-			MountPath:   group.MountPath,
+			MountPath:   group.DiskID().String(),
 		})
 		return 0
 	}
@@ -207,7 +207,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 
 	if group.Mode != db.ModeSunset {
 		o.bus.Publish(events.ThresholdBreachedEvent{
-			MountPath:    group.MountPath,
+			MountPath:    group.DiskID().String(),
 			CurrentPct:   currentPct,
 			ThresholdPct: group.ThresholdPct,
 			TargetPct:    group.TargetPct,
@@ -238,7 +238,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 		slog.Error("Failed to load snoozed keys, aborting disk-group evaluation",
 			"component", "poller", "mount", group.MountPath, "error", snoozedErr)
 		o.bus.Publish(events.EngineErrorEvent{
-			Error: fmt.Sprintf("failed to load snoozed keys for %s: %v", group.MountPath, snoozedErr),
+			Error: fmt.Sprintf("failed to load snoozed keys for %s: %v", group.DiskID(), snoozedErr),
 		})
 		return 0
 	}
@@ -285,7 +285,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 			slog.Error("Sunset escalation failed, skipping it for this run", "component", "poller",
 				"mount", group.MountPath, "error", err)
 			o.bus.Publish(events.EngineErrorEvent{
-				Error: fmt.Sprintf("sunset escalation failed for %s: %v", group.MountPath, err),
+				Error: fmt.Sprintf("sunset escalation failed for %s: %v", group.DiskID(), err),
 			})
 			return deletionsQueued
 		}

@@ -115,7 +115,9 @@ func (s *DiskGroupService) SetItemPathSource(source ItemPathSource) {
 // List returns all disk groups.
 func (s *DiskGroupService) List() ([]db.DiskGroup, error) {
 	groups := make([]db.DiskGroup, 0)
-	if err := s.db.Find(&groups).Error; err != nil {
+	// Disks at one path follow each other, in the place of the oldest one.
+	if err := s.db.Order("(SELECT MIN(o.id) FROM disk_groups AS o WHERE o.mount_path = disk_groups.mount_path), disk_number").
+		Find(&groups).Error; err != nil {
 		return nil, fmt.Errorf("failed to fetch disk groups: %w", err)
 	}
 	return groups, nil
@@ -309,7 +311,7 @@ func (s *DiskGroupService) Upsert(disk integrations.DiskSpace, number int) (*db.
 				"component", "diskgroup_service", "mount", group.MountPath, "staleDays", staleDays)
 			s.bus.Publish(events.DiskGroupResurrectedEvent{
 				DiskGroupID: group.ID,
-				MountPath:   group.MountPath,
+				MountPath:   group.DiskID().String(),
 				StaleDays:   staleDays,
 			})
 			group.StaleSince = nil
@@ -374,7 +376,7 @@ func (s *DiskGroupService) UpdateThresholds(groupID uint, threshold, target floa
 	}
 
 	s.bus.Publish(events.ThresholdChangedEvent{
-		MountPath:    group.MountPath,
+		MountPath:    group.DiskID().String(),
 		ThresholdPct: threshold,
 		TargetPct:    target,
 	})
@@ -435,7 +437,7 @@ func (s *DiskGroupService) onDiskGroupModeChange(group db.DiskGroup, oldMode, ne
 
 	s.bus.Publish(events.DiskGroupModeChangedEvent{
 		DiskGroupID: group.ID,
-		MountPath:   group.MountPath,
+		MountPath:   group.DiskID().String(),
 		OldMode:     oldMode,
 		NewMode:     newMode,
 	})
@@ -475,7 +477,7 @@ func (s *DiskGroupService) ReconcileActiveDisks(active map[db.DiskID]bool) (int6
 			if g.StaleSince != nil {
 				continue // Already stale — don't reset the clock
 			}
-			if err := s.markStaleByID(g.ID, g.MountPath); err != nil {
+			if err := s.markStaleByID(g.ID, g.DiskID().String()); err != nil {
 				return newlyStale, fmt.Errorf("failed to mark disk group %q stale: %w", g.MountPath, err)
 			}
 			newlyStale++
@@ -512,6 +514,10 @@ func (s *DiskGroupService) SyncIntegrationLinks(diskGroupID uint, integrationIDs
 type DiskGroupWithIntegrations struct {
 	db.DiskGroup
 	Integrations []IntegrationInfo `json:"integrations"`
+
+	// Undecided lists the integrations at this mount path without a disk, on every
+	// group there. Nothing is cleaned up for them until the user chooses one.
+	Undecided []IntegrationInfo `json:"undecided"`
 }
 
 // IntegrationInfo is a lightweight representation of an integration for API responses.
@@ -565,6 +571,11 @@ func (s *DiskGroupService) ListWithIntegrations() ([]DiskGroupWithIntegrations, 
 		})
 	}
 
+	undecided, err := s.undecidedByPath()
+	if err != nil {
+		return nil, err
+	}
+
 	// Assemble result
 	result := make([]DiskGroupWithIntegrations, len(groups))
 	for i, g := range groups {
@@ -575,6 +586,7 @@ func (s *DiskGroupService) ListWithIntegrations() ([]DiskGroupWithIntegrations, 
 		result[i] = DiskGroupWithIntegrations{
 			DiskGroup:    g,
 			Integrations: integs,
+			Undecided:    append([]IntegrationInfo{}, undecided[g.MountPath]...),
 		}
 	}
 
@@ -609,7 +621,7 @@ func (s *DiskGroupService) MarkStale(id uint) error {
 	if group.StaleSince != nil {
 		return nil // Already stale — don't reset the clock
 	}
-	return s.markStaleByID(group.ID, group.MountPath)
+	return s.markStaleByID(group.ID, group.DiskID().String())
 }
 
 // MarkAllStale sets stale_since = NOW() on all active disk groups (where
@@ -639,7 +651,7 @@ func (s *DiskGroupService) MarkAllStale() (int64, error) {
 			"component", "diskgroup_service", "id", g.ID, "mount", g.MountPath)
 		s.bus.Publish(events.DiskGroupStaleEvent{
 			DiskGroupID: g.ID,
-			MountPath:   g.MountPath,
+			MountPath:   g.DiskID().String(),
 		})
 	}
 
@@ -700,7 +712,7 @@ func (s *DiskGroupService) ReapStale(gracePeriodDays int) (int64, error) {
 			"component", "diskgroup_service", "id", g.ID, "mount", g.MountPath, "staleDays", staleDays)
 		s.bus.Publish(events.DiskGroupReapedEvent{
 			DiskGroupID: g.ID,
-			MountPath:   g.MountPath,
+			MountPath:   g.DiskID().String(),
 			StaleDays:   staleDays,
 		})
 	}

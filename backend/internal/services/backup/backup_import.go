@@ -555,7 +555,7 @@ func (s *BackupService) previewDeletions(envelope SettingsExportEnvelope, sectio
 		}
 		for _, g := range groups {
 			if !importedPaths[g.MountPath] {
-				del.DiskGroups = append(del.DiskGroups, diskLabel(g.MountPath, g.DiskNumber))
+				del.DiskGroups = append(del.DiskGroups, g.DiskID().String())
 			}
 		}
 	}

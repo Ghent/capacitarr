@@ -68,6 +68,8 @@ export const EVENT_SUNSET_SAVED_CLEANED = 'sunset_saved_cleaned' as const;
 // Auth / settings / rules / notifications (activity feed)
 export const EVENT_MANUAL_RUN_TRIGGERED = 'manual_run_triggered' as const;
 export const EVENT_THRESHOLD_CHANGED = 'threshold_changed' as const;
+export const EVENT_DISK_CHOICE_NEEDED = 'disk_choice_needed' as const;
+export const EVENT_DISK_CHOICES_SAVED = 'disk_choices_saved' as const;
 export const EVENT_LOGIN = 'login' as const;
 export const EVENT_PASSWORD_CHANGED = 'password_changed' as const;
 export const EVENT_USERNAME_CHANGED = 'username_changed' as const;
@@ -95,6 +97,8 @@ export const ACTIVITY_FEED_EVENT_TYPES = [
   EVENT_MANUAL_RUN_TRIGGERED,
   EVENT_SETTINGS_CHANGED,
   EVENT_THRESHOLD_CHANGED,
+  EVENT_DISK_CHOICE_NEEDED,
+  EVENT_DISK_CHOICES_SAVED,
   EVENT_LOGIN,
   EVENT_PASSWORD_CHANGED,
   EVENT_USERNAME_CHANGED,

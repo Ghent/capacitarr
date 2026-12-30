@@ -273,6 +273,13 @@ func (s *NotificationDispatchService) handle(event events.Event) {
 			Version: s.version,
 		}, eventKindError)
 
+	case events.DiskChoiceNeededEvent:
+		s.dispatchAlert(notifications.Alert{
+			Type:    notifications.AlertError,
+			Title:   "⚠️ Choose Your Disks — " + e.MountPath,
+			Message: e.EventMessage() + ".\nOpen the Scoring Engine page and choose which disk each app uses.",
+		}, eventKindError)
+
 	case events.SunsetExpiredEvent:
 		s.enrichment.mu.Lock()
 		s.enrichment.expired[e.DiskGroupID]++

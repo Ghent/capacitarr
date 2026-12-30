@@ -20,6 +20,9 @@
             <h3 class="font-semibold text-sm truncate" :title="group.mountPath">
               {{ group.mountPath }}
             </h3>
+            <UiBadge v-if="showDiskNumber" variant="secondary" class="text-[10px] px-1.5 py-0">
+              {{ $t('rules.diskNumber', { number: group.diskNumber }) }}
+            </UiBadge>
             <UiTooltipProvider v-for="integ in group.integrations || []" :key="integ.id">
               <UiTooltip>
                 <UiTooltipTrigger as-child>
@@ -37,6 +40,11 @@
                 </UiTooltipContent>
               </UiTooltip>
             </UiTooltipProvider>
+            <NuxtLink v-if="needsDiskChoice" to="/rules">
+              <UiBadge variant="destructive" class="text-[10px] px-1.5 py-0">
+                {{ $t('rules.chooseDisks') }}
+              </UiBadge>
+            </NuxtLink>
             <UiBadge v-if="isStale" variant="secondary" class="text-[10px] px-1.5 py-0">
               Stale
             </UiBadge>
@@ -151,6 +159,8 @@ import { useTimeAgo } from '@vueuse/core';
 
 const props = defineProps<{
   group: DiskGroup;
+  /** Whether another disk has the same mount path. */
+  showDiskNumber?: boolean;
   /** Date range from the dashboard dropdown (e.g. '1h', '6h', '24h', '7d', '30d', 'all') */
   dateRange?: string;
 }>();
@@ -159,6 +169,11 @@ const api = useApi();
 
 /** Whether this disk group is stale (not reported by any integration). */
 const isStale = computed(() => !!props.group.staleSince);
+
+/** Whether cleanup waits until the user has chosen which disk each app uses. */
+const needsDiskChoice = computed(
+  () => props.group.awaitingDiskChoice || (props.group.undecided?.length ?? 0) > 0,
+);
 
 /** Human-readable "X ago" string for when the group went stale. */
 const staleAgo = useTimeAgo(() =>

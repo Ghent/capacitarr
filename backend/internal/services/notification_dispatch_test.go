@@ -2,6 +2,7 @@ package services
 
 import (
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -477,5 +478,22 @@ func TestNotificationDispatch_VersionPopulated(t *testing.T) {
 	}
 	if digests[0].Version != "v1.0.0-test" {
 		t.Errorf("expected version='v1.0.0-test', got %q", digests[0].Version)
+	}
+}
+
+func TestNotificationDispatch_DiskChoiceNeeded(t *testing.T) {
+	channels := &mockChannelProvider{
+		configs: []db.NotificationConfig{
+			{ID: 1, Type: "discord", Name: "Test", Enabled: true, NotificationLevel: "critical"},
+		},
+	}
+	svc, mock := newTestDispatch(t, channels)
+
+	svc.bus.Publish(events.DiskChoiceNeededEvent{DiskGroupID: 1, MountPath: "/media"})
+	time.Sleep(200 * time.Millisecond)
+
+	alerts := mock.getAlerts()
+	if len(alerts) != 1 || !strings.Contains(alerts[0].Title, "/media") || !strings.Contains(alerts[0].Message, "Cleanup paused") {
+		t.Errorf("got %+v, want one alert about the pause", alerts)
 	}
 }

@@ -398,7 +398,7 @@ func (p diskPlan) preview() []ItemResolution {
 	switch p.action {
 	case diskSkip:
 		for _, e := range p.entries {
-			results = append(results, ItemResolution{Name: diskLabel(p.mountPath, e.DiskNumber), Action: previewActionSkipped})
+			results = append(results, ItemResolution{Name: db.DiskID{MountPath: p.mountPath, Number: e.DiskNumber}.String(), Action: previewActionSkipped})
 		}
 		return results
 	case diskEveryGroup:
@@ -424,7 +424,7 @@ func (p diskPlan) preview() []ItemResolution {
 	for _, number := range numbers {
 		g, exists := groups[number]
 		if !exists {
-			results = append(results, ItemResolution{Name: diskLabel(p.mountPath, number), Action: previewActionCreate})
+			results = append(results, ItemResolution{Name: db.DiskID{MountPath: p.mountPath, Number: number}.String(), Action: previewActionCreate})
 			continue
 		}
 		var changes []FieldChange
@@ -461,7 +461,7 @@ func updated(g db.DiskGroup, changes []FieldChange) ItemResolution {
 	if len(changes) > 0 {
 		action = previewActionUpdate
 	}
-	return ItemResolution{Name: diskLabel(g.MountPath, g.DiskNumber), Action: action, Changes: changes}
+	return ItemResolution{Name: g.DiskID().String(), Action: action, Changes: changes}
 }
 
 func thresholdChanges(g db.DiskGroup, dge DiskGroupExport) []FieldChange {
@@ -474,12 +474,4 @@ func thresholdChanges(g db.DiskGroup, dge DiskGroupExport) []FieldChange {
 	add("thresholdPct", g.ThresholdPct, dge.ThresholdPct)
 	add("targetPct", g.TargetPct, dge.TargetPct)
 	return changes
-}
-
-// diskLabel tells the disks at one path apart.
-func diskLabel(mountPath string, number int) string {
-	if number > 1 {
-		return fmt.Sprintf("%s (disk %d)", mountPath, number)
-	}
-	return mountPath
 }

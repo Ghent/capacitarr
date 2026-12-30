@@ -166,6 +166,33 @@ func diskUsersAt(tx *gorm.DB, mountPath string) ([]DiskUser, error) {
 	return users, nil
 }
 
+// undecidedByPath returns the integrations that have no disk yet, at paths with
+// several disks.
+func (s *DiskGroupService) undecidedByPath() (map[string][]IntegrationInfo, error) {
+	choices, err := loadDiskChoices(s.db)
+	if err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		MountPath string
+		ID        uint
+		Name      string
+		Type      string
+	}
+	if err := s.db.Table("disk_choices AS c").Select("c.mount_path, i.id, i.name, i.type").
+		Joins("JOIN integration_configs AS i ON i.id = c.integration_id").
+		Where("c.disk_number = 0").Order("i.id").Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("failed to list integrations without a disk: %w", err)
+	}
+	undecided := make(map[string][]IntegrationInfo)
+	for _, r := range rows {
+		if _, known := choices.NumberFor(r.MountPath, r.ID); !known {
+			undecided[r.MountPath] = append(undecided[r.MountPath], IntegrationInfo{ID: r.ID, Name: r.Name, Type: r.Type})
+		}
+	}
+	return undecided, nil
+}
+
 // diskChange is what an answer changes about the disk groups at one path.
 type diskChange struct {
 	mountPath string
@@ -212,7 +239,7 @@ func (s *DiskGroupService) finishDiskChange(change diskChange) {
 		}
 		if group.Mode != db.ModeDryRun {
 			s.bus.Publish(events.DiskGroupModeChangedEvent{
-				DiskGroupID: group.ID, MountPath: group.MountPath, OldMode: group.Mode, NewMode: db.ModeDryRun,
+				DiskGroupID: group.ID, MountPath: group.DiskID().String(), OldMode: group.Mode, NewMode: db.ModeDryRun,
 			})
 		}
 	}

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -10,6 +11,15 @@ import (
 type DiskID struct {
 	MountPath string
 	Number    int
+}
+
+// String names the disk for people. Only a second or later disk at a path shows its
+// number, so nothing changes for users who have one.
+func (id DiskID) String() string {
+	if id.Number > 1 {
+		return fmt.Sprintf("%s (disk %d)", id.MountPath, id.Number)
+	}
+	return id.MountPath
 }
 
 // DiskID returns the group's identity.

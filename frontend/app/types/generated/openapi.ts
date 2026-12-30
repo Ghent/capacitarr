@@ -1799,6 +1799,8 @@ export interface components {
             /** @description True while automatic cleanup is paused, because the integrations report different numbers and may be on different disks */
             awaitingDiskChoice: boolean;
             integrations?: components["schemas"]["DiskGroupIntegration"][];
+            /** @description Integrations at this mount path without a disk. Nothing is cleaned up for them until the user chooses one */
+            undecided?: components["schemas"]["DiskGroupIntegration"][];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */

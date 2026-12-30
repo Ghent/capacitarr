@@ -44,6 +44,13 @@
                   <span class="text-sm font-medium text-foreground truncate" :title="dg.mountPath">
                     {{ dg.mountPath }}
                   </span>
+                  <UiBadge
+                    v-if="hasSeveralDisks(dg, diskGroups)"
+                    variant="secondary"
+                    class="text-[10px] px-1.5 py-0"
+                  >
+                    {{ $t('rules.diskNumber', { number: dg.diskNumber }) }}
+                  </UiBadge>
                   <UiTooltipProvider v-for="integ in dg.integrations || []" :key="integ.id">
                     <UiTooltip>
                       <UiTooltipTrigger as-child>
@@ -61,6 +68,15 @@
                       </UiTooltipContent>
                     </UiTooltip>
                   </UiTooltipProvider>
+                  <UiButton
+                    v-if="canChooseDisks(dg, diskGroups)"
+                    variant="link"
+                    size="sm"
+                    class="h-auto p-0 text-xs"
+                    @click="choosing = dg"
+                  >
+                    {{ $t('rules.changeDisks') }}
+                  </UiButton>
                 </div>
                 <div class="text-xs text-muted-foreground flex items-center gap-1">
                   {{ formatBytes(dg.usedBytes) }} /
@@ -154,6 +170,30 @@
               {{ Math.round(diskUsagePct(dg)) }}%
             </span>
           </div>
+
+          <!-- Cleanup waits for the user -->
+          <UiAlert v-if="dg.awaitingDiskChoice" variant="destructive" data-slot="disk-paused">
+            <TriangleAlertIcon class="w-4 h-4" />
+            <UiAlertTitle>{{ $t('rules.diskPausedTitle') }}</UiAlertTitle>
+            <UiAlertDescription class="space-y-2">
+              <p>{{ $t('rules.diskPausedDesc') }}</p>
+              <UiButton size="sm" variant="outline" @click="choosing = dg">
+                {{ $t('rules.chooseDisks') }}
+              </UiButton>
+            </UiAlertDescription>
+          </UiAlert>
+          <UiAlert v-else-if="showsUndecided(dg)" variant="destructive" data-slot="disk-undecided">
+            <TriangleAlertIcon class="w-4 h-4" />
+            <UiAlertTitle>
+              {{ $t('rules.diskUndecidedTitle', { apps: undecidedNames(dg) }) }}
+            </UiAlertTitle>
+            <UiAlertDescription class="space-y-2">
+              <p>{{ $t('rules.diskUndecidedDesc') }}</p>
+              <UiButton size="sm" variant="outline" @click="choosing = dg">
+                {{ $t('rules.chooseDisks') }}
+              </UiButton>
+            </UiAlertDescription>
+          </UiAlert>
 
           <!-- Progress bar with segmented zone background + triangle markers -->
           <div class="relative w-full mt-8 mb-6">
@@ -412,6 +452,8 @@
       </template>
     </UiCardContent>
   </UiCard>
+
+  <RulesRuleDiskChoiceDialog :group="choosing" @close="choosing = null" @saved="onDisksSaved" />
 </template>
 
 <script setup lang="ts">
@@ -422,6 +464,7 @@ import {
   PencilIcon,
   XIcon,
   CheckIcon,
+  TriangleAlertIcon,
 } from 'lucide-vue-next';
 import {
   formatBytes,
@@ -430,6 +473,7 @@ import {
   diskStatusTextClass,
   diskStatusFillColor,
 } from '~/utils/format';
+import { canChooseDisks, disksAtPath, hasSeveralDisks } from '~/utils/diskChoice';
 import { modeIcon, modeActivePillClasses } from '~/utils/diskGroupMode';
 import { toast } from 'vue-sonner';
 import { MODE_DRY_RUN, MODE_APPROVAL, MODE_AUTO, MODE_SUNSET } from '~/constants';
@@ -446,6 +490,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:diskGroup': [diskGroup: DiskGroup];
+  'update:diskGroups': [diskGroups: DiskGroup[]];
 }>();
 
 const { t } = useI18n();
@@ -464,6 +509,33 @@ const thresholdEdits = reactive<
     }
   >
 >({});
+
+// ─── Disks at the same mount path ────────────────────────────────────────────
+
+/** The disk whose apps are being changed in the dialog. */
+const choosing = ref<DiskGroup | null>(null);
+
+/** Apps without a disk belong to no card, so only the first one at the path shows them. */
+function showsUndecided(dg: DiskGroup): boolean {
+  return (dg.undecided?.length ?? 0) > 0 && disksAtPath(dg, props.diskGroups)[0]?.id === dg.id;
+}
+
+function undecidedNames(dg: DiskGroup): string {
+  return (dg.undecided ?? []).map((i) => i.name).join(', ');
+}
+
+function onDisksSaved(groups: DiskGroup[]) {
+  // The mode and size may have been reset, so unsaved edits no longer apply.
+  const path = choosing.value?.mountPath;
+  for (const g of [...props.diskGroups, ...groups]) {
+    if (g.mountPath !== path) continue;
+    Reflect.deleteProperty(thresholdEdits, g.id);
+    Reflect.deleteProperty(modeEdits, g.id);
+    Reflect.deleteProperty(overrideEditing, g.id);
+  }
+  choosing.value = null;
+  emit('update:diskGroups', groups);
+}
 
 /** Returns the effective total bytes (override if set, otherwise detected). */
 function effectiveTotal(dg: DiskGroup): number {

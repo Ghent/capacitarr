@@ -272,3 +272,46 @@ func TestRequestDiskChoice_AfterTheAnswer(t *testing.T) {
 	}
 	groupsByNumber(t, reg) // Fails if a group is paused
 }
+
+func TestListWithIntegrations_ShowsAppsWithoutADisk(t *testing.T) {
+	reg, old := mergedDisk(t)
+	mustCreate(t, reg.DB, &db.DiskGroup{MountPath: "/other"})
+	undecided := func() map[string]int {
+		t.Helper()
+		groups, err := reg.DiskGroup.ListWithIntegrations()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make(map[string]int)
+		for _, g := range groups {
+			got[g.DiskID().String()] = len(g.Undecided)
+		}
+		return got
+	}
+	if err := reg.DiskGroup.RequestDiskFor("/media", 3); err != nil {
+		t.Fatal(err)
+	}
+	if got := undecided(); !maps.Equal(got, map[string]int{"/media": 0, "/other": 0}) {
+		t.Errorf("with one disk: %v, want none", got)
+	}
+
+	if err := reg.DiskGroup.ChooseDisks(old.ID, map[uint]int{1: 1, 2: 1, 3: 2}); err != nil {
+		t.Fatal(err)
+	}
+	mustCreate(t, reg.DB, &db.IntegrationConfig{ID: 4, Type: "lidarr", Name: "lidarr", URL: "http://localhost", APIKey: "key"})
+	if err := reg.DiskGroup.RequestDiskFor("/media", 4); err != nil {
+		t.Fatal(err)
+	}
+	if got := undecided(); !maps.Equal(got, map[string]int{"/media": 1, "/media (disk 2)": 1, "/other": 0}) {
+		t.Errorf("with a new app: %v", got)
+	}
+
+	// Disks at one path follow each other, although /other is older than disk 2.
+	groups, err := reg.DiskGroup.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if groups[1].DiskNumber != 2 {
+		t.Errorf("the second group is %s, want disk 2", groups[1].DiskID())
+	}
+}
