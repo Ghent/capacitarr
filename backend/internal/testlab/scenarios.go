@@ -1,0 +1,101 @@
+package testlab
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Scenario is a predefined lab.
+type Scenario struct {
+	Name    string
+	Summary string
+	// Build returns a new lab, so that every use starts from the same state.
+	Build func() *Lab
+}
+
+// Scenarios lists the predefined labs. The first is the default. Disk sizes assume
+// Capacitarr's default limits: cleanup starts at 85% and stops at 75%.
+func Scenarios() []Scenario {
+	return []Scenario{
+		{
+			Name:    "shared-disk",
+			Summary: "Radarr and Sonarr use one disk at /media, which is 90% full.",
+			Build:   sharedDisk,
+		},
+		{
+			Name:    "different-disks",
+			Summary: "Radarr and Sonarr each have their own disk, both at /media. Only the movie disk is full (90%). See #147.",
+			Build:   differentDisks,
+		},
+	}
+}
+
+// FindScenario returns the scenario with the given name.
+func FindScenario(name string) (Scenario, error) {
+	var names []string
+	for _, s := range Scenarios() {
+		if s.Name == name {
+			return s, nil
+		}
+		names = append(names, s.Name)
+	}
+	return Scenario{}, fmt.Errorf("unknown scenario %q, choose one of: %s", name, strings.Join(names, ", "))
+}
+
+func sharedDisk() *Lab {
+	disk := NewDisk(1000*GB, 550*GB)
+	return New(
+		Entry{"radarr", NewRadarr(Storage{
+			Mounts:      []Mount{{Path: "/media", Disk: disk}},
+			RootFolders: []string{"/media/movies"},
+		}, sampleMovies()...)},
+		Entry{"sonarr", NewSonarr(Storage{
+			Mounts:      []Mount{{Path: "/media", Disk: disk}},
+			RootFolders: []string{"/media/tv"},
+		}, sampleShows()...)},
+	)
+}
+
+func differentDisks() *Lab {
+	movies := Storage{Mounts: []Mount{{Path: "/media", Disk: NewDisk(1000*GB, 700*GB)}}}
+	shows := Storage{Mounts: []Mount{{Path: "/media", Disk: NewDisk(800*GB, 50*GB)}}}
+	return New(
+		Entry{"radarr", NewRadarr(movies, sampleMovies()...)},
+		Entry{"sonarr", NewSonarr(shows, sampleShows()...)},
+	)
+}
+
+// sampleMovies is 200 GB of movies: a collection, a movie outside it, and two
+// movies with the same title.
+func sampleMovies() []Movie {
+	return []Movie{
+		{Title: "Serenity", Year: 2005, Size: 60 * GB, Rating: 7.8, Added: date(2021, 3), Collection: "Serenity Collection"},
+		{Title: "Serenity 2", Year: 2009, Size: 50 * GB, Rating: 6.1, Added: date(2021, 3), Collection: "Serenity Collection"},
+		{Title: "Serenity", Year: 2019, Size: 40 * GB, Rating: 5.4, Added: date(2022, 8)},
+		{Title: "Serenity Rising", Year: 2023, Size: 50 * GB, Rating: 8.2, Added: date(2025, 11)},
+	}
+}
+
+// sampleShows is 150 GB of shows: one with specials and several seasons, and one
+// with the same title.
+func sampleShows() []Show {
+	return []Show{
+		{
+			Title: "Firefly", Year: 2002, Rating: 8.9, Added: date(2020, 6), Ended: true,
+			Seasons: []Season{
+				{Number: 0, Episodes: 2, EpisodeSize: 5 * GB},
+				{Number: 1, Episodes: 14, EpisodeSize: 5 * GB},
+				{Number: 2, Episodes: 6, EpisodeSize: 5 * GB},
+			},
+		},
+		{
+			Title: "Firefly", Year: 2024, Rating: 3.2, Added: date(2024, 9),
+			Seasons: []Season{{Number: 1, Episodes: 8, EpisodeSize: 5 * GB}},
+		},
+	}
+}
+
+func date(year int, month time.Month) time.Time {
+	return time.Date(year, month, 1, 12, 0, 0, 0, time.UTC)
+}

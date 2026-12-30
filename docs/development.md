@@ -52,6 +52,35 @@ A failed query must not look like empty data, "not found", or a successful write
 - Best-effort work may log a failure and continue. Say so in a comment.
 - Use `dbtest.Fail` to make a table's reads or writes fail in a test.
 
+## Test lab
+
+The test lab has fake media services that behave like the real ones, so deletions can be tested without risking media. The fakes keep state: a delete removes the item and frees space on a fake disk. Use the lab for any change to what gets deleted, when, or how.
+
+**In Go tests**, build a `testlab.Lab` or use a predefined scenario, and start it with `labtest.Start`. Tests then cover the real HTTP requests. Check `lab.Requests(testlab.Changes)` to prove that nothing else was touched. See `backend/internal/integrations/testlab_test.go`.
+
+**By hand**, run a real container against the same fakes:
+
+```bash
+make lab:up                                       # shared disk, approval mode
+make lab:up SCENARIO=different-disks MODE=auto    # deletes right away
+make lab:logs                                     # what Capacitarr deleted
+make lab:reset MODE=sunset                        # start over without rebuilding
+make lab:scenarios
+make lab:down
+```
+
+The lab is at `http://localhost:2188`. The command prints the sign-in. Its Capacitarr has no route to the internet or your LAN, and keeps its database in memory, so it is safe next to the dev container.
+
+The predefined scenarios start above the critical threshold. In sunset mode, some items are therefore deleted right away instead of after a countdown.
+
+Keep these rules when extending `backend/internal/testlab/`:
+
+- Follow the upstream source of the real service, not our client. Copy its quirks, such as Sonarr ignoring unknown parameters. Do not reuse the client's types, or a mistake in them would go unnoticed.
+- Never guess. A fake answers 501 to requests it does not implement, and `labtest` fails the test.
+- To add a service, implement `testlab.Service` and use it in a scenario. Another *arr app can embed `arr`, which has the shared endpoints.
+- To add a scenario, add it to `Scenarios()`. Tests and `make lab:up` can both use it at once.
+- Use only the standard library, so that every package can use the lab in its tests.
+
 ## Scale and failure visibility
 
 - SQLite uses one connection (`SetMaxOpenConns(1)`). Do not raise this; it avoids `database is locked`.

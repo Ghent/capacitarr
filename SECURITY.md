@@ -140,6 +140,8 @@ Semgrep scans all Go and Vue/TypeScript source files (every file tracked by git 
 | File | Line | Linter Rule | Rationale |
 |------|------|-------------|-----------|
 | `backend/internal/cache/cache_test.go` | 185 | errcheck | Deliberate: testing concurrent cache access, return value intentionally ignored |
+| `backend/cmd/testlab/seed.go` | 105 | gosec G704 | Test tool, not part of the released app. The URL is a flag set by whoever runs it |
+| `backend/cmd/testlab/seed.go` | 110 | gosec G704 | Test tool, not part of the released app. The URL is a flag set by whoever runs it |
 | `backend/internal/db/db.go` | 182 | gosec G201 | `fmt.Sprintf("PRAGMA table_info(%s)", table)` — table name is a hardcoded string from within the function, never user input |
 | `backend/internal/engine/score_test.go` | 29 | unparam | `value` is always 10 in tests but the parameter documents intent for the helper function |
 | `backend/internal/events/sse_broadcaster.go` | 262 | errcheck | `json.Marshal` of a `string` value cannot fail |
