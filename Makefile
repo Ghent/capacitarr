@@ -1,5 +1,6 @@
 .PHONY: lint format check build build\:frontend build\:backend down clean clean\:all help
 .PHONY: ci lint\:ci test\:ci security\:ci cache\:clean api\:generate api\:check
+.PHONY: lab\:up lab\:reset lab\:down lab\:logs lab\:scenarios
 
 # ─── Docker Cache Volumes ──────────────────────────────────────────────────────
 # Named volumes persist Go/Node downloads across ephemeral 'docker run --rm'
@@ -204,6 +205,33 @@ cache\:clean:
 	-docker volume rm capacitarr-gomod capacitarr-gobuild capacitarr-pnpm 2>/dev/null
 	@echo "✓ CI cache volumes removed"
 
+# ─── Test Lab ─────────────────────────────────────────────────────────────────
+# A throwaway Capacitarr with live deletions against fake media services. It never
+# touches a running instance or its data. See docs/development.md.
+# Options: SCENARIO=shared-disk MODE=approval LAB_PORT=2188
+
+export SCENARIO MODE LAB_PORT
+
+## Build this checkout and start it in the test lab
+lab\:up:
+	./scripts/testlab/run.sh up
+
+## Start over without rebuilding
+lab\:reset:
+	./scripts/testlab/run.sh reset
+
+## Stop and remove the test lab
+lab\:down:
+	./scripts/testlab/run.sh down
+
+## Follow what Capacitarr deletes in the test lab
+lab\:logs:
+	./scripts/testlab/run.sh logs
+
+## List the test lab's scenarios
+lab\:scenarios:
+	./scripts/testlab/run.sh scenarios
+
 # ─── Help ─────────────────────────────────────────────────────────────────────
 
 ## Show available targets
@@ -236,5 +264,12 @@ help:
 	@echo "  make clean          - Remove containers and build cache (safe)"
 	@echo "  make clean:all      - Remove containers, volumes, and build cache (DESTROYS DATA)"
 	@echo "  make cache:clean    - Remove CI cache volumes (Go modules, pnpm store)"
+	@echo ""
+	@echo "Test Lab (live deletions against fake media services):"
+	@echo "  make lab:up         - Build and start (SCENARIO=shared-disk MODE=approval LAB_PORT=2188)"
+	@echo "  make lab:reset      - Start over without rebuilding"
+	@echo "  make lab:logs       - Follow what Capacitarr deletes"
+	@echo "  make lab:scenarios  - List the scenarios"
+	@echo "  make lab:down       - Stop and remove it"
 	@echo ""
 	@echo "Workflow: make lint format → make ci → commit → push"

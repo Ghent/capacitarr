@@ -1,0 +1,30 @@
+# Throwaway Capacitarr with live deletions and fake media services. Use it through
+# `make lab:up`. See docs/development.md.
+#
+# The app is only on a network without a route out, so it cannot reach real
+# services, and its database is in memory. It has its own project name and port, so
+# it does not affect the dev container.
+name: capacitarr-testlab
+services:
+  app:
+    build:
+      context: ../..
+      args:
+        APP_VERSION: testlab
+    environment:
+      - DEBUG=true
+    tmpfs: [/config]
+    networks: [isolated]
+
+  lab:
+    build:
+      context: ../../backend
+      dockerfile: ../scripts/testlab/Dockerfile
+    command: [serve, -scenario, "${SCENARIO:-shared-disk}"]
+    ports: ["127.0.0.1:${LAB_PORT:-2188}:2187"]
+    networks: [isolated, published]
+
+networks:
+  isolated:
+    internal: true
+  published: {}
