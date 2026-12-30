@@ -1,6 +1,7 @@
 package poller
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -140,5 +141,34 @@ func TestLab_ModeChangeWhileItemsAreQueued(t *testing.T) {
 	}
 	if len(lab.Requests(testlab.Changes)) == 0 {
 		t.Error("the run after the mode change deleted nothing")
+	}
+}
+
+// Apps that report the same path but different numbers may be on different disks
+// (#147). Deleting from the wrong one frees nothing on the full one, so nothing may
+// be deleted until the user says which apps share a disk.
+func TestLab_DisagreeingAppsAreNotCleanedUp(t *testing.T) {
+	for _, scenario := range []string{"different-disks", "equal-size-disks", "three-apps"} {
+		t.Run(scenario, func(t *testing.T) {
+			p, reg, lab := setupLab(t, scenario, db.ModeAuto)
+			// A response is only sent once its observer returns. Sonarr's nearly empty
+			// disk then arrives last, so the result does not depend on which app is faster.
+			lab.Observe(func(r testlab.Request) {
+				if r.Service == "sonarr" && strings.HasSuffix(r.URI, "/diskspace") {
+					time.Sleep(100 * time.Millisecond)
+				}
+			})
+
+			p.poll()
+
+			groups, err := reg.DiskGroup.List()
+			if err != nil || len(groups) == 0 {
+				t.Fatalf("disk groups = %+v (error %v), want at least 1", groups, err)
+			}
+			time.Sleep(200 * time.Millisecond) // Time for the deletion worker to act
+			for _, r := range lab.Requests(testlab.Changes) {
+				t.Errorf("deleted from %s: %s %s %s", r.Service, r.Method, r.URI, r.Body)
+			}
+		})
 	}
 }

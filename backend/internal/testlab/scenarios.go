@@ -28,6 +28,16 @@ func Scenarios() []Scenario {
 			Summary: "Radarr and Sonarr each have their own disk, both at /media. Only the movie disk is full (90%). See #147.",
 			Build:   differentDisks,
 		},
+		{
+			Name:    "equal-size-disks",
+			Summary: "Like different-disks, but both disks have the same size, so only the free space tells them apart.",
+			Build:   equalSizeDisks,
+		},
+		{
+			Name:    "three-apps",
+			Summary: "Two Radarrs share a full disk (90%) and Sonarr has its own, all at /media. See #147.",
+			Build:   threeApps,
+		},
 	}
 }
 
@@ -62,6 +72,30 @@ func differentDisks() *Lab {
 	shows := Storage{Mounts: []Mount{{Path: "/media", Disk: NewDisk(800*GB, 50*GB)}}}
 	return New(
 		Entry{"radarr", NewRadarr(movies, sampleMovies()...)},
+		Entry{"sonarr", NewSonarr(shows, sampleShows()...)},
+	)
+}
+
+func equalSizeDisks() *Lab {
+	movies := Storage{Mounts: []Mount{{Path: "/media", Disk: NewDisk(1000*GB, 700*GB)}}}
+	shows := Storage{Mounts: []Mount{{Path: "/media", Disk: NewDisk(1000*GB, 50*GB)}}}
+	return New(
+		Entry{"radarr", NewRadarr(movies, sampleMovies()...)},
+		Entry{"sonarr", NewSonarr(shows, sampleShows()...)},
+	)
+}
+
+func threeApps() *Lab {
+	movieDisk := NewDisk(1000*GB, 580*GB)
+	movies := Storage{Mounts: []Mount{{Path: "/media", Disk: movieDisk}}, RootFolders: []string{"/media/movies"}}
+	movies4K := Storage{Mounts: []Mount{{Path: "/media", Disk: movieDisk}}, RootFolders: []string{"/media/movies-4k"}}
+	shows := Storage{Mounts: []Mount{{Path: "/media", Disk: NewDisk(800*GB, 50*GB)}}, RootFolders: []string{"/media/tv"}}
+	return New(
+		Entry{"radarr", NewRadarr(movies, sampleMovies()...)},
+		Entry{"radarr-4k", NewRadarr(movies4K,
+			Movie{Title: "Serenity", Year: 2005, Size: 80 * GB, Rating: 7.8, Added: date(2022, 1)},
+			Movie{Title: "Serenity Rising", Year: 2023, Size: 40 * GB, Rating: 8.2, Added: date(2025, 12)},
+		)},
 		Entry{"sonarr", NewSonarr(shows, sampleShows()...)},
 	)
 }
