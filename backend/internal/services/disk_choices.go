@@ -191,6 +191,19 @@ func (s *DiskGroupService) ChooseDisks(groupID uint, disks map[uint]int) error {
 		return err
 	}
 
+	s.finishDiskChange(change)
+
+	// Measure the disks and evaluate them right away.
+	if s.engine != nil {
+		status := s.engine.TriggerRun()
+		slog.Info("Disk choice triggered an engine run",
+			"component", "diskgroup_service", "mount", change.mountPath, "status", status)
+	}
+	return nil
+}
+
+// finishDiskChange does what must wait until the change is committed.
+func (s *DiskGroupService) finishDiskChange(change diskChange) {
 	for _, group := range change.touched {
 		// A group with leftovers is kept, so that they can still be cleaned up. It
 		// becomes stale, because no integration uses it.
@@ -204,14 +217,60 @@ func (s *DiskGroupService) ChooseDisks(groupID uint, disks map[uint]int) error {
 		}
 	}
 	s.bus.Publish(events.DiskChoicesSavedEvent{MountPath: change.mountPath, Changed: len(change.touched) > 0})
+}
 
-	// Measure the disks and evaluate them right away.
-	if s.engine != nil {
-		status := s.engine.TriggerRun()
-		slog.Info("Disk choice triggered an engine run",
-			"component", "diskgroup_service", "mount", change.mountPath, "status", status)
+// RestoreDisks stores the disk of every integration at a path from a backup, with
+// the same consequences as ChooseDisks. The path must have a disk group. Call the
+// returned function after tx is committed.
+func (s *DiskGroupService) RestoreDisks(tx *gorm.DB, mountPath string, disks map[uint]int) (after func(), err error) {
+	for id := range disks {
+		if _, err := addUndecided(tx, mountPath, id); err != nil {
+			return nil, err
+		}
 	}
-	return nil
+	users, err := diskUsersAt(tx, mountPath)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range users {
+		if disks[u.IntegrationID] < 1 {
+			return nil, fmt.Errorf("%w: no disk for %s at %q", ErrInvalidDiskChoice, u.Name, mountPath)
+		}
+	}
+	var template db.DiskGroup
+	if err := tx.Where("mount_path = ?", mountPath).Order("disk_number").First(&template).Error; err != nil {
+		return nil, fmt.Errorf("failed to load the disk group at %q: %w", mountPath, err)
+	}
+	change, err := moveDisks(tx, template, users, disks)
+	if err != nil {
+		return nil, err
+	}
+	return func() { s.finishDiskChange(change) }, nil
+}
+
+// AskForDisks pauses automatic cleanup at a path until the user has chosen the disks,
+// because a backup has several there that cannot be matched. Call the returned
+// function after tx is committed.
+func (s *DiskGroupService) AskForDisks(tx *gorm.DB, mountPath string) (after func(), err error) {
+	users, err := diskUsersAt(tx, mountPath)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range users {
+		if _, err := addUndecided(tx, mountPath, u.IntegrationID); err != nil {
+			return nil, err
+		}
+	}
+	var group db.DiskGroup
+	if err := tx.Where("mount_path = ?", mountPath).Order("disk_number").First(&group).Error; err != nil {
+		return nil, fmt.Errorf("failed to load the disk group at %q: %w", mountPath, err)
+	}
+	if err := tx.Model(&db.DiskGroup{}).Where("mount_path = ?", mountPath).Update("awaiting_disk_choice", true).Error; err != nil {
+		return nil, fmt.Errorf("failed to pause %q: %w", mountPath, err)
+	}
+	return func() {
+		s.bus.Publish(events.DiskChoiceNeededEvent{DiskGroupID: group.ID, MountPath: mountPath})
+	}, nil
 }
 
 func applyDiskChoices(tx *gorm.DB, groupID uint, disks map[uint]int) (diskChange, error) {
@@ -219,16 +278,22 @@ func applyDiskChoices(tx *gorm.DB, groupID uint, disks map[uint]int) (diskChange
 	if err != nil {
 		return diskChange{}, err
 	}
-	path := template.MountPath
-	change := diskChange{mountPath: path}
-	users, err := diskUsersAt(tx, path)
+	users, err := diskUsersAt(tx, template.MountPath)
 	if err != nil {
-		return change, err
+		return diskChange{}, err
 	}
 	disks, err = checkDiskChoice(users, disks)
 	if err != nil {
-		return change, err
+		return diskChange{}, err
 	}
+	return moveDisks(tx, *template, users, disks)
+}
+
+// moveDisks puts every integration at a path on its disk. New disks copy the
+// thresholds of the template.
+func moveDisks(tx *gorm.DB, template db.DiskGroup, users []DiskUser, disks map[uint]int) (diskChange, error) {
+	path := template.MountPath
+	change := diskChange{mountPath: path}
 	var groups []db.DiskGroup
 	if err := tx.Where("mount_path = ?", path).Order("disk_number").Find(&groups).Error; err != nil {
 		return change, fmt.Errorf("failed to load the disk groups at %q: %w", path, err)

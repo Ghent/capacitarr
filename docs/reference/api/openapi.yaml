@@ -3514,6 +3514,13 @@ components:
           description: Disk group thresholds (if included)
           items:
             $ref: "#/components/schemas/DiskGroupExport"
+        diskChoices:
+          type: array
+          description: |
+            Which disk each integration uses, for mount paths where the user chose
+            it (included with the disk groups)
+          items:
+            $ref: "#/components/schemas/DiskChoiceExport"
         notificationChannels:
           type: array
           description: Notification channels without webhook URLs (if included)
@@ -3605,6 +3612,12 @@ components:
           type: integer
           description: Number of disk groups imported
           example: 1
+        diskGroupsSkipped:
+          type: integer
+          description: |
+            Number of disk groups not imported, because their integrations do not
+            match the ones here
+          example: 0
         notificationChannelsImported:
           type: integer
           description: Number of notification channels imported
@@ -3625,6 +3638,7 @@ components:
         - rulesUnmatched
         - integrationsImported
         - diskGroupsImported
+        - diskGroupsSkipped
         - notificationChannelsImported
         - itemsDeleted
 
@@ -4801,7 +4815,26 @@ components:
         totalBytesOverride:
           type: ["integer", "null"]
           format: int64
+        diskNumber:
+          type: integer
+          description: |
+            Only present if diskChoices has this mount path. Without it, an import
+            applies the thresholds to every disk at the path.
       required: [mountPath, thresholdPct, targetPct]
+
+    DiskChoiceExport:
+      type: object
+      properties:
+        mountPath:
+          type: string
+        integrationName:
+          type: string
+        integrationType:
+          type: string
+        diskNumber:
+          type: integer
+          minimum: 1
+      required: [mountPath, integrationName, integrationType, diskNumber]
 
     NotificationExport:
       type: object
@@ -4918,7 +4951,7 @@ components:
           type: string
         action:
           type: string
-          enum: [create, update, unchanged]
+          enum: [create, update, unchanged, skipped]
         changes:
           type: array
           items:

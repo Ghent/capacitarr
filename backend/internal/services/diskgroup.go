@@ -485,39 +485,6 @@ func (s *DiskGroupService) ReconcileActiveDisks(active map[db.DiskID]bool) (int6
 	return newlyStale, nil
 }
 
-// ImportUpsert creates or updates a disk group from backup import data.
-// Only configuration fields (thresholds, override) are imported — discovery
-// fields (total_bytes, used_bytes) are left at zero for new groups since
-// they will be populated by the next poll cycle. If the target group is stale,
-// it is resurrected (stale_since cleared).
-func (s *DiskGroupService) ImportUpsert(mountPath string, threshold, target float64, totalOverride *int64) error {
-	var existing db.DiskGroup
-	err := s.db.Where("mount_path = ?", mountPath).First(&existing).Error
-	if err != nil && err != gorm.ErrRecordNotFound {
-		return fmt.Errorf("failed to check disk group %q: %w", mountPath, err)
-	}
-	if err == gorm.ErrRecordNotFound {
-		dg := db.DiskGroup{
-			MountPath:          mountPath,
-			ThresholdPct:       threshold,
-			TargetPct:          target,
-			TotalBytesOverride: totalOverride,
-		}
-		if createErr := s.db.Create(&dg).Error; createErr != nil {
-			return fmt.Errorf("failed to create disk group %q: %w", mountPath, createErr)
-		}
-	} else {
-		existing.ThresholdPct = threshold
-		existing.TargetPct = target
-		existing.TotalBytesOverride = totalOverride
-		existing.StaleSince = nil // Resurrect if stale — import is an explicit user action
-		if saveErr := s.db.Save(&existing).Error; saveErr != nil {
-			return fmt.Errorf("failed to update disk group %q: %w", mountPath, saveErr)
-		}
-	}
-	return nil
-}
-
 // SyncIntegrationLinks replaces the integration associations for a disk group.
 // Called by the poller after upserting disk groups to track which integrations
 // reported each mount path.

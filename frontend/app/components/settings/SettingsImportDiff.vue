@@ -389,10 +389,12 @@ function summarize(items: ItemResolution[]): string {
   const creates = items.filter((i) => i.action === 'create').length;
   const updates = items.filter((i) => i.action === 'update').length;
   const unchanged = items.filter((i) => i.action === 'unchanged').length;
+  const skipped = items.filter((i) => i.action === 'skipped').length;
   const parts: string[] = [];
   if (creates > 0) parts.push(`${creates} new`);
   if (updates > 0) parts.push(`${updates} updated`);
   if (unchanged > 0) parts.push(`${unchanged} unchanged`);
+  if (skipped > 0) parts.push(`${skipped} skipped`);
   return parts.join(', ');
 }
 </script>

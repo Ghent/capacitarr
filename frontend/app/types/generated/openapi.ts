@@ -2150,6 +2150,11 @@ export interface components {
             integrations?: components["schemas"]["IntegrationExport"][];
             /** @description Disk group thresholds (if included) */
             diskGroups?: components["schemas"]["DiskGroupExport"][];
+            /**
+             * @description Which disk each integration uses, for mount paths where the user chose
+             *     it (included with the disk groups)
+             */
+            diskChoices?: components["schemas"]["DiskChoiceExport"][];
             /** @description Notification channels without webhook URLs (if included) */
             notificationChannels?: components["schemas"]["NotificationExport"][];
         };
@@ -2225,6 +2230,12 @@ export interface components {
              * @example 1
              */
             diskGroupsImported: number;
+            /**
+             * @description Number of disk groups not imported, because their integrations do not
+             *     match the ones here
+             * @example 0
+             */
+            diskGroupsSkipped: number;
             /**
              * @description Number of notification channels imported
              * @example 1
@@ -3037,6 +3048,17 @@ export interface components {
             targetPct: number;
             /** Format: int64 */
             totalBytesOverride?: number | null;
+            /**
+             * @description Only present if diskChoices has this mount path. Without it, an import
+             *     applies the thresholds to every disk at the path.
+             */
+            diskNumber?: number;
+        };
+        DiskChoiceExport: {
+            mountPath: string;
+            integrationName: string;
+            integrationType: string;
+            diskNumber: number;
         };
         NotificationExport: {
             name: string;
@@ -3092,7 +3114,7 @@ export interface components {
             name: string;
             type?: string;
             /** @enum {string} */
-            action: "create" | "update" | "unchanged";
+            action: "create" | "update" | "unchanged" | "skipped";
             changes?: components["schemas"]["FieldChange"][];
         };
         PreferencesResolution: {

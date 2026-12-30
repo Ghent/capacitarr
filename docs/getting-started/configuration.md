@@ -143,7 +143,7 @@ Capacitarr provides a built-in settings export/import feature that lets you back
    - **Preferences** — Scoring weights, default disk group mode, tiebreaker method
    - **Rules** — All custom protection rules
    - **Integrations** — Integration names, types, URLs, and enabled status
-   - **Disk Groups** — Mount paths, threshold/target percentages, and per-group execution modes
+   - **Disk Groups** — Mount paths, threshold/target percentages, custom sizes, and which disk each app uses
    - **Notifications** — Channel names, types, event subscriptions, and Apprise tags
 3. Click **Export** to download a JSON file
 
@@ -166,10 +166,18 @@ For security, **sensitive credentials are always stripped** from exports:
 | **Preferences** | All scoring weights, default disk group mode, tiebreaker | Internal IDs, timestamps |
 | **Rules** | Field, operator, value, effect, enabled, integration reference | Internal IDs |
 | **Integrations** | Name, type, URL, enabled status | **API keys** |
-| **Disk Groups** | Mount path, threshold %, target %, per-group mode | Transient disk usage data |
+| **Disk Groups** | Mount path, threshold %, target %, custom size, chosen disk of each app | Execution mode, transient disk usage data |
 | **Notifications** | Name, type, enabled, subscriptions, Apprise tags | **Webhook URLs** |
 
 After importing integrations or notification channels, you will need to re-enter API keys and webhook URLs manually.
+
+#### Several Disks at One Mount Path
+
+If you chose which disk each app uses, the backup contains those choices. An import restores them only if it can match every app by type and name:
+
+- If the import changes which apps share a disk, that disk goes to dry-run and its queue is cleared, as if you had changed the disks yourself.
+- If the apps do not match, the disks at that path are skipped and your settings there stay as they are. If you have not chosen the disks here either, automatic cleanup pauses there until you do.
+- A backup without disk choices, such as an older one, updates the thresholds of every disk at the path. It never undoes a split.
 
 #### Rules-Only Backup
 

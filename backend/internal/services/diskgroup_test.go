@@ -330,37 +330,6 @@ func TestDiskGroupService_ReconcileActiveDisks_EmptyMapMarksAllStale(t *testing.
 	}
 }
 
-func TestDiskGroupService_ImportUpsert(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewDiskGroupService(database, bus)
-
-	// Import creates new
-	err := svc.ImportUpsert("/mnt/imported", 90.0, 80.0, nil)
-	if err != nil {
-		t.Fatalf("ImportUpsert create error: %v", err)
-	}
-
-	group, _ := svc.GetByID(1)
-	if group.ThresholdPct != 90.0 {
-		t.Errorf("expected threshold 90.0, got %f", group.ThresholdPct)
-	}
-
-	// Import updates existing
-	err = svc.ImportUpsert("/mnt/imported", 85.0, 70.0, nil)
-	if err != nil {
-		t.Fatalf("ImportUpsert update error: %v", err)
-	}
-
-	group, err = svc.GetByID(1)
-	if err != nil {
-		t.Fatal("GetByID after update:", err)
-	}
-	if group.ThresholdPct != 85.0 {
-		t.Errorf("expected threshold 85.0 after update, got %f", group.ThresholdPct)
-	}
-}
-
 func TestDiskGroupService_SyncIntegrationLinks(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)
@@ -832,36 +801,6 @@ func TestDiskGroupService_ListStale_ReturnsOnlyStale(t *testing.T) {
 	}
 	if stale[0].MountPath != "/mnt/stale" {
 		t.Errorf("expected stale mount '/mnt/stale', got %q", stale[0].MountPath)
-	}
-}
-
-func TestDiskGroupService_ImportUpsert_ResurrectsStale(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewDiskGroupService(database, bus)
-
-	earlier := time.Now().Add(-48 * time.Hour)
-	database.Create(&db.DiskGroup{
-		MountPath:    "/mnt/media",
-		TotalBytes:   1000,
-		UsedBytes:    500,
-		ThresholdPct: 85,
-		TargetPct:    75,
-		StaleSince:   &earlier,
-	})
-
-	// Import should resurrect the stale group and update thresholds
-	err := svc.ImportUpsert("/mnt/media", 92, 82, nil)
-	if err != nil {
-		t.Fatalf("ImportUpsert error: %v", err)
-	}
-
-	group, _ := svc.GetByID(1)
-	if group.StaleSince != nil {
-		t.Error("expected stale_since to be nil after import resurrection")
-	}
-	if group.ThresholdPct != 92 {
-		t.Errorf("expected threshold 92, got %f", group.ThresholdPct)
 	}
 }
 

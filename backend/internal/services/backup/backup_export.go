@@ -33,6 +33,7 @@ type SettingsExportEnvelope struct {
 	Rules                []RuleExport         `json:"rules,omitempty"`
 	Integrations         []IntegrationExport  `json:"integrations,omitempty"`
 	DiskGroups           []DiskGroupExport    `json:"diskGroups,omitempty"`
+	DiskChoices          []DiskChoiceExport   `json:"diskChoices,omitempty"`
 	NotificationChannels []NotificationExport `json:"notificationChannels,omitempty"`
 }
 
@@ -109,6 +110,15 @@ type DiskGroupExport struct {
 	ThresholdPct       float64 `json:"thresholdPct"`
 	TargetPct          float64 `json:"targetPct"`
 	TotalBytesOverride *int64  `json:"totalBytesOverride,omitempty"`
+	DiskNumber         int     `json:"diskNumber,omitempty"` // Only if DiskChoices has this path
+}
+
+// DiskChoiceExport is the disk that the user chose for an integration at a path.
+type DiskChoiceExport struct {
+	MountPath       string `json:"mountPath"`
+	IntegrationName string `json:"integrationName"`
+	IntegrationType string `json:"integrationType"`
+	DiskNumber      int    `json:"diskNumber"`
 }
 
 // NotificationExport contains non-sensitive notification channel fields.
@@ -249,20 +259,11 @@ func (s *BackupService) Export(sections ExportSections, appVersion string) (*Set
 	}
 
 	if sections.DiskGroups && s.diskGroups != nil {
-		groups, dgErr := s.diskGroups.List()
-		if dgErr != nil {
-			return nil, fmt.Errorf("failed to fetch disk groups for export: %w", dgErr)
+		groups, choices, err := s.exportDiskGroups()
+		if err != nil {
+			return nil, err
 		}
-		exported := make([]DiskGroupExport, 0, len(groups))
-		for _, dg := range groups {
-			exported = append(exported, DiskGroupExport{
-				MountPath:          dg.MountPath,
-				ThresholdPct:       dg.ThresholdPct,
-				TargetPct:          dg.TargetPct,
-				TotalBytesOverride: dg.TotalBytesOverride,
-			})
-		}
-		envelope.DiskGroups = exported
+		envelope.DiskGroups, envelope.DiskChoices = groups, choices
 	}
 
 	if sections.NotificationChannels {

@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
@@ -62,8 +63,7 @@ func seedIntegration(t *testing.T, database *gorm.DB) uint {
 	return ic.ID
 }
 
-// testDiskGroups implements diskGroupStore with the same List/ImportUpsert
-// SQL as DiskGroupService so backup tests keep exercising real persistence.
+// testDiskGroups implements diskGroupStore for backups without disk choices.
 type testDiskGroups struct {
 	db *gorm.DB
 }
@@ -80,30 +80,11 @@ func (s *testDiskGroups) List() ([]db.DiskGroup, error) {
 	return groups, nil
 }
 
-func (s *testDiskGroups) ImportUpsert(mountPath string, threshold, target float64, totalOverride *int64) error {
-	var existing db.DiskGroup
-	err := s.db.Where("mount_path = ?", mountPath).First(&existing).Error
-	if err != nil && err != gorm.ErrRecordNotFound {
-		return fmt.Errorf("failed to check disk group %q: %w", mountPath, err)
-	}
-	if err == gorm.ErrRecordNotFound {
-		dg := db.DiskGroup{
-			MountPath:          mountPath,
-			ThresholdPct:       threshold,
-			TargetPct:          target,
-			TotalBytesOverride: totalOverride,
-		}
-		if createErr := s.db.Create(&dg).Error; createErr != nil {
-			return fmt.Errorf("failed to create disk group %q: %w", mountPath, createErr)
-		}
-	} else {
-		existing.ThresholdPct = threshold
-		existing.TargetPct = target
-		existing.TotalBytesOverride = totalOverride
-		existing.StaleSince = nil
-		if saveErr := s.db.Save(&existing).Error; saveErr != nil {
-			return fmt.Errorf("failed to update disk group %q: %w", mountPath, saveErr)
-		}
-	}
-	return nil
+// The tests of these are in the services package, with the real service.
+func (s *testDiskGroups) RestoreDisks(*gorm.DB, string, map[uint]int) (func(), error) {
+	return nil, errors.New("not supported here")
+}
+
+func (s *testDiskGroups) AskForDisks(*gorm.DB, string) (func(), error) {
+	return nil, errors.New("not supported here")
 }

@@ -46,6 +46,7 @@ type ImportResult struct {
 	RulesUnmatched               int                     `json:"rulesUnmatched"`
 	IntegrationsImported         int                     `json:"integrationsImported"`
 	DiskGroupsImported           int                     `json:"diskGroupsImported"`
+	DiskGroupsSkipped            int                     `json:"diskGroupsSkipped"` // Their integrations do not match
 	NotificationChannelsImported int                     `json:"notificationChannelsImported"`
 	ItemsDeleted                 int                     `json:"itemsDeleted"`
 	PreImportSnapshot            *SettingsExportEnvelope `json:"preImportSnapshot,omitempty"`
@@ -77,6 +78,7 @@ func (s *BackupService) Import(envelope SettingsExportEnvelope, sections ImportS
 	}
 
 	result := &ImportResult{}
+	var disks diskImport
 
 	if sections.Preferences && envelope.Preferences != nil {
 		if err := s.importPreferences(tx, envelope.Preferences); err != nil {
@@ -120,13 +122,15 @@ func (s *BackupService) Import(envelope SettingsExportEnvelope, sections ImportS
 	}
 
 	if sections.DiskGroups && len(envelope.DiskGroups) > 0 {
-		count, deleted, err := s.importDiskGroups(tx, envelope.DiskGroups, syncMode)
+		var err error
+		disks, err = s.importDiskGroups(tx, envelope, syncMode)
 		if err != nil {
 			tx.Rollback()
 			return nil, fmt.Errorf("failed to import disk groups: %w", err)
 		}
-		result.DiskGroupsImported = count
-		result.ItemsDeleted += deleted
+		result.DiskGroupsImported = disks.imported
+		result.DiskGroupsSkipped = disks.skipped
+		result.ItemsDeleted += disks.deleted
 	}
 
 	if err := tx.Commit().Error; err != nil {
@@ -134,6 +138,7 @@ func (s *BackupService) Import(envelope SettingsExportEnvelope, sections ImportS
 	}
 
 	result.PreImportSnapshot = snapshot
+	disks.finish()
 
 	// Build list of imported section names for the event
 	sectionNames := importedSectionNames(sections)
@@ -145,6 +150,7 @@ func (s *BackupService) Import(envelope SettingsExportEnvelope, sections ImportS
 			"rulesUnmatched":               result.RulesUnmatched,
 			"integrationsImported":         result.IntegrationsImported,
 			"diskGroupsImported":           result.DiskGroupsImported,
+			"diskGroupsSkipped":            result.DiskGroupsSkipped,
 			"notificationChannelsImported": result.NotificationChannelsImported,
 			"itemsDeleted":                 result.ItemsDeleted,
 		},
@@ -170,14 +176,15 @@ func (s *BackupService) safetyBackup(sections ImportSections) (*SettingsExportEn
 }
 
 // safetyBackupSections returns the sections that a sync import may change.
-// Removing an integration deletes its rules, so integrations bring in the rules.
+// Removing an integration deletes its rules and disk choices, so integrations bring
+// in the rules and the disk groups.
 // All rules are included, because restoring rules in sync mode replaces them all.
 func safetyBackupSections(s ImportSections) ExportSections {
 	return ExportSections{
 		Preferences:          s.Preferences,
 		Rules:                s.Rules || s.Integrations,
 		Integrations:         s.Integrations,
-		DiskGroups:           s.DiskGroups,
+		DiskGroups:           s.DiskGroups || s.Integrations,
 		NotificationChannels: s.NotificationChannels,
 	}
 }
@@ -208,13 +215,14 @@ const (
 	previewActionCreate    = "create"
 	previewActionUpdate    = "update"
 	previewActionUnchanged = "unchanged"
+	previewActionSkipped   = "skipped"
 )
 
 // ItemResolution describes what will happen to a single item during import.
 type ItemResolution struct {
 	Name    string        `json:"name"`
 	Type    string        `json:"type,omitempty"`
-	Action  string        `json:"action"` // "create", "update", "unchanged"
+	Action  string        `json:"action"` // "create", "update", "unchanged", "skipped"
 	Changes []FieldChange `json:"changes,omitempty"`
 }
 
@@ -302,7 +310,7 @@ func (s *BackupService) PreviewImport(envelope SettingsExportEnvelope, sections 
 
 	// --- Disk group preview ---
 	if sections.DiskGroups && len(envelope.DiskGroups) > 0 && s.diskGroups != nil {
-		groups, err := s.previewDiskGroups(envelope.DiskGroups)
+		groups, err := s.previewDiskGroups(envelope, sections, allIntegrations)
 		if err != nil {
 			return nil, err
 		}
@@ -485,39 +493,6 @@ func (s *BackupService) previewNotifications(imports []NotificationExport) ([]It
 	return results, nil
 }
 
-// previewDiskGroups checks each imported disk group against the current DB.
-func (s *BackupService) previewDiskGroups(imports []DiskGroupExport) ([]ItemResolution, error) {
-	groups, err := s.diskGroups.List()
-	if err != nil {
-		return nil, fmt.Errorf("failed to load disk groups for preview: %w", err)
-	}
-	existMap := make(map[string]*db.DiskGroup, len(groups))
-	for i := range groups {
-		existMap[groups[i].MountPath] = &groups[i]
-	}
-
-	results := make([]ItemResolution, 0, len(imports))
-	for _, dge := range imports {
-		if ex, ok := existMap[dge.MountPath]; ok {
-			changes := make([]FieldChange, 0)
-			if ex.ThresholdPct != dge.ThresholdPct {
-				changes = append(changes, FieldChange{Field: "thresholdPct", OldValue: fmt.Sprintf("%.1f", ex.ThresholdPct), NewValue: fmt.Sprintf("%.1f", dge.ThresholdPct)})
-			}
-			if ex.TargetPct != dge.TargetPct {
-				changes = append(changes, FieldChange{Field: "targetPct", OldValue: fmt.Sprintf("%.1f", ex.TargetPct), NewValue: fmt.Sprintf("%.1f", dge.TargetPct)})
-			}
-			action := previewActionUnchanged
-			if len(changes) > 0 {
-				action = previewActionUpdate
-			}
-			results = append(results, ItemResolution{Name: dge.MountPath, Action: action, Changes: changes})
-		} else {
-			results = append(results, ItemResolution{Name: dge.MountPath, Action: previewActionCreate})
-		}
-	}
-	return results, nil
-}
-
 // previewDeletions computes what existing items would be deleted in sync mode.
 func (s *BackupService) previewDeletions(envelope SettingsExportEnvelope, sections ImportSections, allIntegrations []db.IntegrationConfig) (*DeletionPreview, error) {
 	del := &DeletionPreview{}
@@ -580,7 +555,7 @@ func (s *BackupService) previewDeletions(envelope SettingsExportEnvelope, sectio
 		}
 		for _, g := range groups {
 			if !importedPaths[g.MountPath] {
-				del.DiskGroups = append(del.DiskGroups, g.MountPath)
+				del.DiskGroups = append(del.DiskGroups, diskLabel(g.MountPath, g.DiskNumber))
 			}
 		}
 	}
@@ -613,6 +588,7 @@ func (s *BackupService) CommitImport(envelope SettingsExportEnvelope, sections I
 	}
 
 	result := &ImportResult{}
+	var disks diskImport
 
 	if sections.Preferences && envelope.Preferences != nil {
 		if err := s.importPreferences(tx, envelope.Preferences); err != nil {
@@ -654,13 +630,15 @@ func (s *BackupService) CommitImport(envelope SettingsExportEnvelope, sections I
 	}
 
 	if sections.DiskGroups && len(envelope.DiskGroups) > 0 {
-		count, deleted, err := s.importDiskGroups(tx, envelope.DiskGroups, syncMode)
+		var err error
+		disks, err = s.importDiskGroups(tx, envelope, syncMode)
 		if err != nil {
 			tx.Rollback()
 			return nil, fmt.Errorf("failed to import disk groups: %w", err)
 		}
-		result.DiskGroupsImported = count
-		result.ItemsDeleted += deleted
+		result.DiskGroupsImported = disks.imported
+		result.DiskGroupsSkipped = disks.skipped
+		result.ItemsDeleted += disks.deleted
 	}
 
 	if err := tx.Commit().Error; err != nil {
@@ -668,6 +646,7 @@ func (s *BackupService) CommitImport(envelope SettingsExportEnvelope, sections I
 	}
 
 	result.PreImportSnapshot = snapshot
+	disks.finish()
 
 	sectionNames := importedSectionNames(sections)
 	s.bus.Publish(events.SettingsImportedEvent{
@@ -678,6 +657,7 @@ func (s *BackupService) CommitImport(envelope SettingsExportEnvelope, sections I
 			"rulesUnmatched":               result.RulesUnmatched,
 			"integrationsImported":         result.IntegrationsImported,
 			"diskGroupsImported":           result.DiskGroupsImported,
+			"diskGroupsSkipped":            result.DiskGroupsSkipped,
 			"notificationChannelsImported": result.NotificationChannelsImported,
 			"itemsDeleted":                 result.ItemsDeleted,
 		},

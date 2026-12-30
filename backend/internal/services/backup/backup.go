@@ -13,7 +13,11 @@ import (
 // package does not import the composition root.
 type diskGroupStore interface {
 	List() ([]db.DiskGroup, error)
-	ImportUpsert(mountPath string, threshold, target float64, totalOverride *int64) error
+	// RestoreDisks stores the disk of every integration at a path, and AskForDisks
+	// pauses a path until the user has chosen. Call the returned function after tx is
+	// committed.
+	RestoreDisks(tx *gorm.DB, mountPath string, disks map[uint]int) (after func(), err error)
+	AskForDisks(tx *gorm.DB, mountPath string) (after func(), err error)
 }
 
 // BackupService handles settings export and import operations.
