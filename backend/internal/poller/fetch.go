@@ -12,13 +12,13 @@ import (
 
 // fetchResult holds the aggregated results from fetching all integration data.
 type fetchResult struct {
-	allItems          []integrations.MediaItem
-	rootFolders       map[string]bool
-	diskMap           map[string]integrations.DiskSpace
-	mountIntegrations map[string][]uint // mount path → integration IDs that reported it
-	registry          *integrations.IntegrationRegistry
-	pipeline          *integrations.EnrichmentPipeline
-	anyDiskSuccess    bool // true if at least one disk reporter returned data without error
+	allItems       []integrations.MediaItem
+	rootFolders    map[uint][]string                          // integration → its root folders
+	mounts         map[uint]map[string]integrations.DiskSpace // integration → mount path → disk space
+	unmeasured     map[uint]bool                              // integrations whose disks could not be read
+	registry       *integrations.IntegrationRegistry
+	pipeline       *integrations.EnrichmentPipeline
+	anyDiskSuccess bool // true if at least one disk reporter returned data without error
 }
 
 // mediaFetchResult holds the outcome of a single media source fetch goroutine.
@@ -53,9 +53,9 @@ type diskFetchResult struct {
 // to preserve deterministic logging and avoid concurrent map writes.
 func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc *services.IntegrationHealthService) fetchResult {
 	result := fetchResult{
-		rootFolders:       make(map[string]bool),
-		diskMap:           make(map[string]integrations.DiskSpace),
-		mountIntegrations: make(map[string][]uint),
+		rootFolders: make(map[uint][]string),
+		mounts:      make(map[uint]map[string]integrations.DiskSpace),
+		unmeasured:  make(map[uint]bool),
 	}
 
 	// Build the capability-based registry using factory pattern
@@ -254,7 +254,7 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 		}
 		for _, f := range dr.folders {
 			normalized := normalizePath(f)
-			result.rootFolders[normalized] = true
+			result.rootFolders[dr.id] = append(result.rootFolders[dr.id], normalized)
 			slog.Debug("Root folder found", "component", "poller",
 				"integrationID", dr.id, "path", normalized)
 		}
@@ -263,6 +263,7 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 			slog.Error("Disk space fetch failed", "component", "poller",
 				"integrationID", dr.id, "error", dr.diskErr)
 			healthSvc.ReportFailure(dr.id, dr.diskErr)
+			result.unmeasured[dr.id] = true
 			continue
 		}
 
@@ -272,6 +273,7 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 		}
 
 		result.anyDiskSuccess = true
+		mounts := make(map[string]integrations.DiskSpace, len(dr.disks))
 		for _, d := range dr.disks {
 			if d.Path == "" {
 				continue
@@ -280,15 +282,11 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 			slog.Debug("Disk space entry found", "component", "poller",
 				"integrationID", dr.id, "path", d.Path,
 				"totalBytes", d.TotalBytes, "freeBytes", d.FreeBytes)
-			if existing, ok := result.diskMap[d.Path]; ok {
-				if d.TotalBytes > existing.TotalBytes {
-					result.diskMap[d.Path] = d
-				}
-			} else {
-				result.diskMap[d.Path] = d
+			if existing, ok := mounts[d.Path]; !ok || d.TotalBytes > existing.TotalBytes {
+				mounts[d.Path] = d
 			}
-			result.mountIntegrations[d.Path] = append(result.mountIntegrations[d.Path], dr.id)
 		}
+		result.mounts[dr.id] = mounts
 	}
 
 	// Build the full enrichment pipeline via the shared function. This is

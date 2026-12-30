@@ -15,8 +15,11 @@ import (
 
 // watchAnalyticsDiskGroupMock implements DiskGroupLister for watch analytics tests.
 type watchAnalyticsDiskGroupMock struct {
-	groups map[uint]*db.DiskGroup
+	groups  map[uint]*db.DiskGroup
+	choices db.DiskChoices
 }
+
+func (m *watchAnalyticsDiskGroupMock) DiskChoices() (db.DiskChoices, error) { return m.choices, nil }
 
 func (m *watchAnalyticsDiskGroupMock) List() ([]db.DiskGroup, error) {
 	result := make([]db.DiskGroup, 0, len(m.groups))
@@ -399,18 +402,23 @@ func TestFilterItemsByDiskGroup_NilDiskGroupIDReturnsAll(t *testing.T) {
 func TestFilterItemsByDiskGroup_MatchesTheEngine(t *testing.T) {
 	stale := time.Now()
 	svc := NewWatchAnalyticsService(&mockPreviewSource{})
-	svc.SetDiskGroupLister(&watchAnalyticsDiskGroupMock{groups: map[uint]*db.DiskGroup{
-		1: {ID: 1, MountPath: "/media"},
-		2: {ID: 2, MountPath: "/media/tv"},
-		3: {ID: 3, MountPath: "/media/movies", StaleSince: &stale},
-	}})
+	svc.SetDiskGroupLister(&watchAnalyticsDiskGroupMock{
+		groups: map[uint]*db.DiskGroup{
+			1: {ID: 1, MountPath: "/media", DiskNumber: 1},
+			2: {ID: 2, MountPath: "/media/tv", DiskNumber: 1},
+			3: {ID: 3, MountPath: "/media/movies", DiskNumber: 1, StaleSince: &stale},
+			4: {ID: 4, MountPath: "/media", DiskNumber: 2},
+		},
+		choices: db.DiskChoices{"/media": {0: 1, 7: 2}},
+	})
 	items := []integrations.MediaItem{
 		{Title: "Serenity", Path: "/media/movies/Serenity"},
 		{Title: "Firefly", Path: "/media/tv/Firefly"},
 		{Title: "Firefly 2", Path: "/media/tv2/Firefly"},
+		{Title: "Serenity 2", Path: "/media/movies/Serenity 2", IntegrationID: 7},
 	}
 
-	for groupID, want := range map[uint][]string{1: {"Serenity", "Firefly 2"}, 2: {"Firefly"}} {
+	for groupID, want := range map[uint][]string{1: {"Serenity", "Firefly 2"}, 2: {"Firefly"}, 4: {"Serenity 2"}} {
 		var got []string
 		for _, item := range svc.filterItemsByDiskGroup(items, &groupID) {
 			got = append(got, item.Title)
@@ -431,7 +439,7 @@ func TestFilterItemsByDiskGroup_FiltersByMountPath(t *testing.T) {
 
 	dg := &watchAnalyticsDiskGroupMock{
 		groups: map[uint]*db.DiskGroup{
-			1: {MountPath: "/media"},
+			1: {MountPath: "/media", DiskNumber: 1},
 		},
 	}
 	dg.groups[1].ID = 1

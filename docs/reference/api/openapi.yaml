@@ -528,6 +528,81 @@ paths:
         "500":
           $ref: "#/components/responses/InternalServerError"
 
+  /disk-groups/{id}/disks:
+    get:
+      operationId: listDiskUsers
+      tags: [Disk Groups]
+      summary: List which disk each integration uses at a mount path
+      description: |
+        Returns every integration that uses the disk group's mount path,
+        including offline ones and those on other disks at the same path.
+      parameters:
+        - $ref: "#/components/parameters/PathId"
+      responses:
+        "200":
+          description: Integrations at the mount path
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DiskUser"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Disk group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+    put:
+      operationId: chooseDisks
+      tags: [Disk Groups]
+      summary: Choose which disk each integration uses at a mount path
+      description: |
+        Integrations with the same number share a disk. The request must name
+        every integration that `GET` returns. It ends a pause at that path.
+
+        A disk whose integrations change goes to dry-run mode, and loses its
+        custom size, sunset holds, and queued deletions. Snoozes and the user's
+        own approval requests move with their integration.
+      parameters:
+        - $ref: "#/components/parameters/PathId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/DiskChoice"
+      responses:
+        "200":
+          description: All disk groups after the change
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DiskGroup"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Disk group not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
   # ===========================================================================
   # Engine
   # ===========================================================================
@@ -2875,6 +2950,34 @@ components:
       required: [api_key]
 
     # ---- Disk Group ----
+    DiskChoice:
+      type: object
+      properties:
+        integrationId:
+          type: integer
+        diskNumber:
+          type: integer
+          minimum: 1
+      required: [integrationId, diskNumber]
+
+    DiskUser:
+      type: object
+      properties:
+        integrationId:
+          type: integer
+        name:
+          type: string
+        type:
+          type: string
+        diskNumber:
+          type: integer
+          minimum: 0
+          description: The disk that the integration uses, or 0 while it is unknown
+        confirmed:
+          type: boolean
+          description: Whether the user chose the disk
+      required: [integrationId, name, type, diskNumber, confirmed]
+
     DiskGroupIntegration:
       type: object
       properties:
@@ -2895,6 +2998,11 @@ components:
         mountPath:
           type: string
           example: "/media"
+        diskNumber:
+          type: integer
+          minimum: 1
+          description: Tells apart different disks that have the same mount path
+          example: 1
         totalBytes:
           type: integer
           format: int64
@@ -2929,8 +3037,20 @@ components:
           type: ["string", "null"]
           format: date-time
           description: Non-null when no integration currently reports this mount
+        awaitingDiskChoice:
+          type: boolean
+          description: >-
+            True while automatic cleanup is paused, because the integrations
+            report different numbers and may be on different disks
         integrations:
           type: array
+          items:
+            $ref: "#/components/schemas/DiskGroupIntegration"
+        undecided:
+          type: array
+          description: >-
+            Integrations at this mount path without a disk. Nothing is cleaned up
+            for them until the user chooses one
           items:
             $ref: "#/components/schemas/DiskGroupIntegration"
         createdAt:
@@ -2939,7 +3059,7 @@ components:
         updatedAt:
           type: string
           format: date-time
-      required: [id, mountPath, totalBytes, usedBytes, thresholdPct, targetPct, mode]
+      required: [id, mountPath, diskNumber, totalBytes, usedBytes, thresholdPct, targetPct, mode, awaitingDiskChoice]
 
     DiskGroupThresholdUpdate:
       type: object
@@ -3401,6 +3521,13 @@ components:
           description: Disk group thresholds (if included)
           items:
             $ref: "#/components/schemas/DiskGroupExport"
+        diskChoices:
+          type: array
+          description: |
+            Which disk each integration uses, for mount paths where the user chose
+            it (included with the disk groups)
+          items:
+            $ref: "#/components/schemas/DiskChoiceExport"
         notificationChannels:
           type: array
           description: Notification channels without webhook URLs (if included)
@@ -3492,6 +3619,12 @@ components:
           type: integer
           description: Number of disk groups imported
           example: 1
+        diskGroupsSkipped:
+          type: integer
+          description: |
+            Number of disk groups not imported, because their integrations do not
+            match the ones here
+          example: 0
         notificationChannelsImported:
           type: integer
           description: Number of notification channels imported
@@ -3512,6 +3645,7 @@ components:
         - rulesUnmatched
         - integrationsImported
         - diskGroupsImported
+        - diskGroupsSkipped
         - notificationChannelsImported
         - itemsDeleted
 
@@ -4688,7 +4822,26 @@ components:
         totalBytesOverride:
           type: ["integer", "null"]
           format: int64
+        diskNumber:
+          type: integer
+          description: |
+            Only present if diskChoices has this mount path. Without it, an import
+            applies the thresholds to every disk at the path.
       required: [mountPath, thresholdPct, targetPct]
+
+    DiskChoiceExport:
+      type: object
+      properties:
+        mountPath:
+          type: string
+        integrationName:
+          type: string
+        integrationType:
+          type: string
+        diskNumber:
+          type: integer
+          minimum: 1
+      required: [mountPath, integrationName, integrationType, diskNumber]
 
     NotificationExport:
       type: object
@@ -4805,7 +4958,7 @@ components:
           type: string
         action:
           type: string
-          enum: [create, update, unchanged]
+          enum: [create, update, unchanged, skipped]
         changes:
           type: array
           items:

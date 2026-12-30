@@ -182,8 +182,10 @@ type pollContext struct {
 	rules          []db.CustomRule
 	runStatsID     uint
 	fetched        fetchResult
+	assigned       diskAssignment
 	evalCtx        *engine.EvaluationContext
-	diskGroupModes map[uint]string // per-group modes collected during processMediaMounts
+	diskGroupModes map[uint]string // per-group modes collected during processDisks
+	choices        db.DiskChoices  // which disk each integration uses at a path
 }
 
 func (p *Poller) poll() {
@@ -199,8 +201,7 @@ func (p *Poller) poll() {
 		return
 	}
 
-	totalDeletionsQueued, mediaMounts := p.processMediaMounts(pctx)
-	p.finalizeCycle(pctx, totalDeletionsQueued, mediaMounts)
+	p.finalizeCycle(pctx, p.processDisks(pctx))
 }
 
 // prepareContext loads all configuration, fetches integration data, runs
@@ -253,7 +254,7 @@ func (p *Poller) prepareContext() (*pollContext, bool) {
 		runStatsID = runStats.ID
 	}
 
-	// Publish engine start event (disk group modes are populated during processMediaMounts)
+	// Publish engine start event (disk group modes are populated during processDisks)
 	bus.Publish(events.EngineStartEvent{})
 
 	slog.Debug("Poll cycle starting", "component", "poller",
@@ -278,6 +279,21 @@ func (p *Poller) prepareContext() (*pollContext, bool) {
 	rules, err := p.reg.Rules.List()
 	if err != nil {
 		slog.Error("Failed to load custom rules", "component", "poller", "operation", "load_rules", "error", err)
+		return nil, false
+	}
+
+	// Without the choices, items could be deleted from the wrong disk.
+	choices, err := p.reg.DiskGroup.DiskChoices()
+	if err != nil {
+		slog.Error("Failed to load disk choices", "component", "poller", "operation", "load_disk_choices", "error", err)
+		bus.Publish(events.EngineErrorEvent{Error: fmt.Sprintf("failed to load disk choices: %v", err)})
+		return nil, false
+	}
+
+	knownGroups, err := p.reg.DiskGroup.ListWithIntegrations()
+	if err != nil {
+		slog.Error("Failed to load disk groups", "component", "poller", "operation", "load_disk_groups", "error", err)
+		bus.Publish(events.EngineErrorEvent{Error: fmt.Sprintf("failed to load disk groups: %v", err)})
 		return nil, false
 	}
 
@@ -329,24 +345,30 @@ func (p *Poller) prepareContext() (*pollContext, bool) {
 		rules:      rules,
 		runStatsID: runStatsID,
 		fetched:    fetched,
+		assigned:   assignDisks(fetched, knownGroups, choices),
+		choices:    choices,
 		evalCtx:    evalCtx,
 	}, true
 }
 
-// processMediaMounts iterates over discovered media mounts, upserts disk
+// processDisks iterates over the discovered disks that hold media, upserts disk
 // groups, records history snapshots, and runs per-group evaluation.
-// Returns the total deletions queued and the set of active media mounts.
-func (p *Poller) processMediaMounts(pctx *pollContext) (int, map[string]bool) {
-	mediaMounts := findMediaMounts(pctx.fetched.diskMap, pctx.fetched.rootFolders)
+// Returns the total deletions queued.
+func (p *Poller) processDisks(pctx *pollContext) int {
+	assigned := pctx.assigned
+	mediaDisks := make(map[db.DiskID]bool, len(assigned.disks))
+	for diskID := range assigned.disks {
+		mediaDisks[diskID] = true
+	}
 
 	slog.Info("Processing disk groups", "component", "poller",
-		"mediaMounts", len(mediaMounts))
+		"mediaDisks", len(mediaDisks))
 
 	var totalDeletionsQueued int
 	anyThresholdBreached := false
-	activeMounts := slices.Collect(maps.Keys(mediaMounts))
-	for mountPath := range mediaMounts {
-		disk := pctx.fetched.diskMap[mountPath]
+	layout := db.DiskLayout{Disks: slices.Collect(maps.Keys(mediaDisks)), Choices: pctx.choices, Unmeasured: pctx.fetched.unmeasured}
+	for diskID, disk := range assigned.disks {
+		mountPath := diskID.MountPath
 		usedBytes := disk.TotalBytes - disk.FreeBytes
 
 		effectiveTotal := disk.TotalBytes
@@ -357,19 +379,28 @@ func (p *Poller) processMediaMounts(pctx *pollContext) (int, map[string]bool) {
 
 		slog.Info("Evaluating disk group", "component", "poller",
 			"mount", mountPath,
+			"diskNumber", diskID.Number,
 			"totalBytes", disk.TotalBytes,
 			"usedBytes", usedBytes,
 			"usedPct", fmt.Sprintf("%.1f%%", usedPct),
 			"freeBytes", disk.FreeBytes)
 
 		// Upsert DiskGroup via service
-		group, upsertErr := p.reg.DiskGroup.Upsert(disk)
+		group, upsertErr := p.reg.DiskGroup.Upsert(disk, diskID.Number)
 		if upsertErr != nil {
 			slog.Error("Failed to upsert disk group", "component", "poller", "mount", mountPath, "error", upsertErr)
 			continue
 		}
 		group.TotalBytes = disk.TotalBytes
 		group.UsedBytes = usedBytes
+
+		// Pause this run even if that cannot be saved.
+		if !group.AwaitingDiskChoice && services.NeedsDiskChoice(diskID, assigned.readings[diskID], pctx.choices) {
+			group.AwaitingDiskChoice = true
+			if err := p.reg.DiskGroup.RequestDiskChoice(group, assigned.readings[diskID]); err != nil {
+				slog.Error("Failed to save the pause of a disk group", "component", "poller", "mount", mountPath, "error", err)
+			}
+		}
 
 		// Record per-group mode for events and stats
 		if pctx.diskGroupModes == nil {
@@ -387,11 +418,10 @@ func (p *Poller) processMediaMounts(pctx *pollContext) (int, map[string]bool) {
 		}
 
 		// Sync integration links for this disk group
-		if intIDs, ok := pctx.fetched.mountIntegrations[mountPath]; ok {
-			if linkErr := p.reg.DiskGroup.SyncIntegrationLinks(group.ID, intIDs); linkErr != nil {
-				slog.Error("Failed to sync integration links", "component", "poller",
-					"mount", mountPath, "error", linkErr)
-			}
+		users := slices.Collect(maps.Keys(assigned.readings[diskID]))
+		if linkErr := p.reg.DiskGroup.SyncIntegrationLinks(group.ID, users, assigned.offline...); linkErr != nil {
+			slog.Error("Failed to sync integration links", "component", "poller",
+				"mount", mountPath, "error", linkErr)
 		}
 
 		// Record LibraryHistory snapshot via service
@@ -401,11 +431,18 @@ func (p *Poller) processMediaMounts(pctx *pollContext) (int, map[string]bool) {
 		}
 
 		// Evaluate and trigger cleanup if threshold breached
-		totalDeletionsQueued += p.evaluateDiskGroup(pctx.acc, *group, activeMounts, pctx.fetched.allItems, pctx.fetched.registry, pctx.runStatsID, pctx.prefs, pctx.weights, pctx.rules, pctx.evalCtx)
+		totalDeletionsQueued += p.evaluateDiskGroup(pctx.acc, *group, layout, pctx.fetched.allItems, pctx.fetched.registry, pctx.runStatsID, pctx.prefs, pctx.weights, pctx.rules, pctx.evalCtx)
+	}
+
+	for _, u := range assigned.undecided {
+		if err := p.reg.DiskGroup.RequestDiskFor(u.MountPath, u.IntegrationID); err != nil {
+			slog.Error("Failed to ask for the disk of an integration", "component", "poller",
+				"integrationID", u.IntegrationID, "mount", u.MountPath, "error", err)
+		}
 	}
 
 	// Clear approval queue when ALL disk groups are below threshold.
-	if !anyThresholdBreached && len(mediaMounts) > 0 {
+	if !anyThresholdBreached && len(mediaDisks) > 0 {
 		if cleared, err := p.reg.Approval.ClearQueue(); err != nil {
 			slog.Error("Failed to clear approval queue", "component", "poller", "error", err)
 		} else if cleared > 0 {
@@ -415,10 +452,10 @@ func (p *Poller) processMediaMounts(pctx *pollContext) (int, map[string]bool) {
 	}
 
 	// Clean up orphaned disk groups that are no longer media mounts.
-	if len(mediaMounts) == 0 && !pctx.fetched.anyDiskSuccess {
+	if len(mediaDisks) == 0 && !pctx.fetched.anyDiskSuccess {
 		slog.Warn("Skipping disk group reconciliation — no disk reporters returned data",
 			"component", "poller")
-	} else if stale, cleanErr := p.reg.DiskGroup.ReconcileActiveMounts(mediaMounts); cleanErr != nil {
+	} else if stale, cleanErr := p.reg.DiskGroup.ReconcileActiveDisks(mediaDisks); cleanErr != nil {
 		slog.Error("Failed to reconcile disk groups", "component", "poller", "error", cleanErr)
 	} else if stale > 0 {
 		slog.Info("Marked orphaned disk groups stale", "component", "poller", "count", stale)
@@ -431,14 +468,12 @@ func (p *Poller) processMediaMounts(pctx *pollContext) (int, map[string]bool) {
 		slog.Info("Reaped expired stale disk groups", "component", "poller", "count", reaped)
 	}
 
-	return totalDeletionsQueued, mediaMounts
+	return totalDeletionsQueued
 }
 
 // finalizeCycle persists run stats, flushes notifications, populates the
 // preview cache, and publishes the engine complete event.
-func (p *Poller) finalizeCycle(pctx *pollContext, totalDeletionsQueued int, mediaMounts map[string]bool) {
-	_ = mediaMounts // used for context in future extensions; silences unused warning
-
+func (p *Poller) finalizeCycle(pctx *pollContext, totalDeletionsQueued int) {
 	p.reg.Deletion.SignalBatchSize(totalDeletionsQueued)
 
 	// Read per-run stats from the accumulator

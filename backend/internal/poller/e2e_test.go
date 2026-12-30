@@ -33,6 +33,7 @@ type fakeArr struct {
 	items   []integrations.MediaItem
 	disks   []integrations.DiskSpace
 	folders []string
+	diskErr error
 
 	mu      sync.Mutex
 	deleted []string
@@ -47,6 +48,9 @@ func (f *fakeArr) GetMediaItems() ([]integrations.MediaItem, error) {
 }
 
 func (f *fakeArr) GetDiskSpace() ([]integrations.DiskSpace, error) {
+	if f.diskErr != nil {
+		return nil, f.diskErr
+	}
 	out := make([]integrations.DiskSpace, len(f.disks))
 	copy(out, f.disks)
 	return out, nil
@@ -262,5 +266,17 @@ func TestFetchAllIntegrations_UnknownShowLevelSettingSkipsItems(t *testing.T) {
 	dbtest.Fail(t, fix.reg.DB, dbtest.Read, "integration_configs", 1)
 	if got := fetchAllIntegrations(fix.reg.Integration, fix.reg.Health); len(got.allItems) != 0 {
 		t.Errorf("items = %d without the setting, want 0", len(got.allItems))
+	}
+}
+
+// Without a reading, nothing can be compared, so the app may be on another disk.
+func TestFetchAllIntegrations_FailedDiskReadingIsRemembered(t *testing.T) {
+	fix := setupPollerE2E(t, false, nil)
+	if got := fetchAllIntegrations(fix.reg.Integration, fix.reg.Health); len(got.unmeasured) != 0 {
+		t.Fatalf("unmeasured = %v before the failure, want none", got.unmeasured)
+	}
+	fix.fake.diskErr = errors.New("disk space unavailable")
+	if got := fetchAllIntegrations(fix.reg.Integration, fix.reg.Health); len(got.unmeasured) != 1 {
+		t.Errorf("unmeasured = %v after the failure, want 1", got.unmeasured)
 	}
 }

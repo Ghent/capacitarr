@@ -26,10 +26,13 @@ type AuthSession struct {
 	ExpiresAt time.Time `gorm:"index;not null"`
 }
 
-// DiskGroup represents a physical disk/mount point shared by multiple services.
+// DiskGroup represents a physical disk that one or more services use. The mount
+// path alone does not identify it, because different disks can have the same path
+// in different containers. DiskNumber tells those apart.
 type DiskGroup struct {
 	ID                 uint       `gorm:"primarykey" json:"id"`
-	MountPath          string     `gorm:"uniqueIndex;not null" json:"mountPath"`
+	MountPath          string     `gorm:"uniqueIndex:idx_disk_groups_mount_disk;not null" json:"mountPath"`
+	DiskNumber         int        `gorm:"uniqueIndex:idx_disk_groups_mount_disk;not null;default:1" json:"diskNumber"`
 	TotalBytes         int64      `gorm:"not null" json:"totalBytes"`
 	UsedBytes          int64      `gorm:"not null" json:"usedBytes"`
 	TotalBytesOverride *int64     `json:"totalBytesOverride,omitempty"`            // User-defined total; nil = use detected
@@ -40,6 +43,11 @@ type DiskGroup struct {
 	StaleSince         *time.Time `json:"staleSince,omitempty"`                    // Non-nil = stale (not reported by any integration); nil = active
 	CreatedAt          time.Time  `json:"createdAt"`
 	UpdatedAt          time.Time  `json:"updatedAt"`
+
+	// AwaitingDiskChoice pauses everything that Capacitarr does by itself on the
+	// group. Its apps report different numbers, so they may be on different disks.
+	// It stays set until the user answers, even if an app goes offline.
+	AwaitingDiskChoice bool `gorm:"not null;default:false" json:"awaitingDiskChoice"`
 }
 
 // EffectiveTotalBytes returns the user override if set, otherwise the API-detected total.
@@ -83,6 +91,15 @@ type IntegrationConfig struct {
 type DiskGroupIntegration struct {
 	DiskGroupID   uint `gorm:"primaryKey" json:"diskGroupId"`
 	IntegrationID uint `gorm:"primaryKey" json:"integrationId"`
+}
+
+// DiskChoice is the user's answer to which disk an integration uses at a path.
+// Integrations with the same number share a disk. 0 means that the user was asked
+// and has not answered yet. The row is kept while the integration is offline.
+type DiskChoice struct {
+	MountPath     string `gorm:"primaryKey"`
+	IntegrationID uint   `gorm:"primaryKey;autoIncrement:false"`
+	DiskNumber    int    `gorm:"not null"`
 }
 
 // LibraryHistory stores historical capacity logs per disk group.

@@ -37,6 +37,8 @@ import {
   EVENT_DELETION_PROGRESS,
   EVENT_DELETION_QUEUED,
   EVENT_DELETION_SUCCESS,
+  EVENT_DISK_CHOICE_NEEDED,
+  EVENT_DISK_CHOICES_SAVED,
   EVENT_ENGINE_COMPLETE,
   EVENT_ENGINE_ERROR,
   EVENT_ENGINE_START,
@@ -80,11 +82,13 @@ export function eventIcon(eventType: string): Component {
     case EVENT_ENGINE_ERROR:
     case EVENT_DELETION_FAILED:
     case EVENT_THRESHOLD_BREACHED:
+    case EVENT_DISK_CHOICE_NEEDED:
       return AlertCircleIcon;
     case EVENT_SETTINGS_CHANGED:
     case EVENT_SETTINGS_IMPORTED:
       return SettingsIcon;
     case EVENT_THRESHOLD_CHANGED:
+    case EVENT_DISK_CHOICES_SAVED:
       return SlidersHorizontalIcon;
     case EVENT_LOGIN:
     case EVENT_USERNAME_CHANGED:
@@ -143,6 +147,7 @@ export function eventIconClass(eventType: string): string {
     case EVENT_ENGINE_START:
     case EVENT_MANUAL_RUN_TRIGGERED:
     case EVENT_THRESHOLD_CHANGED:
+    case EVENT_DISK_CHOICES_SAVED:
     case EVENT_APPROVAL_UNSNOOZED:
     case EVENT_APPROVAL_BULK_UNSNOOZED:
     case EVENT_RULE_CREATED:
@@ -166,6 +171,7 @@ export function eventIconClass(eventType: string): string {
     case EVENT_INTEGRATION_REMOVED:
     case EVENT_DELETION_FAILED:
     case EVENT_THRESHOLD_BREACHED:
+    case EVENT_DISK_CHOICE_NEEDED:
     case EVENT_DATA_RESET:
     case EVENT_NOTIFICATION_CHANNEL_REMOVED:
     case EVENT_NOTIFICATION_DELIVERY_FAILED:

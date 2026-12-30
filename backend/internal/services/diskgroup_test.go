@@ -52,7 +52,7 @@ func TestDiskGroupService_Upsert_Create(t *testing.T) {
 	svc := NewDiskGroupService(database, bus)
 
 	disk := integrations.DiskSpace{Path: "/mnt/new", TotalBytes: 1000, FreeBytes: 400}
-	group, err := svc.Upsert(disk)
+	group, err := svc.Upsert(disk, 1)
 	if err != nil {
 		t.Fatalf("Upsert error: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestDiskGroupService_Upsert_Create_InheritsDefaultMode(t *testing.T) {
 			svc.SetSettingsReader(&mockSettingsReaderForDiskGroup{mode: tc.prefMode})
 
 			disk := integrations.DiskSpace{Path: "/mnt/new", TotalBytes: 1000, FreeBytes: 400}
-			group, err := svc.Upsert(disk)
+			group, err := svc.Upsert(disk, 1)
 			if err != nil {
 				t.Fatalf("Upsert error: %v", err)
 			}
@@ -103,7 +103,7 @@ func TestDiskGroupService_Upsert_Create_NoSettingsReader(t *testing.T) {
 	svc := NewDiskGroupService(database, bus)
 
 	disk := integrations.DiskSpace{Path: "/mnt/new", TotalBytes: 1000, FreeBytes: 400}
-	group, err := svc.Upsert(disk)
+	group, err := svc.Upsert(disk, 1)
 	if err != nil {
 		t.Fatalf("Upsert error: %v", err)
 	}
@@ -118,10 +118,10 @@ func TestDiskGroupService_Upsert_Update(t *testing.T) {
 	svc := NewDiskGroupService(database, bus)
 
 	// Create first
-	_, _ = svc.Upsert(integrations.DiskSpace{Path: "/mnt/data", TotalBytes: 1000, FreeBytes: 500})
+	_, _ = svc.Upsert(integrations.DiskSpace{Path: "/mnt/data", TotalBytes: 1000, FreeBytes: 500}, 1)
 
 	// Update
-	group, err := svc.Upsert(integrations.DiskSpace{Path: "/mnt/data", TotalBytes: 2000, FreeBytes: 800})
+	group, err := svc.Upsert(integrations.DiskSpace{Path: "/mnt/data", TotalBytes: 2000, FreeBytes: 800}, 1)
 	if err != nil {
 		t.Fatalf("Upsert update error: %v", err)
 	}
@@ -256,7 +256,7 @@ func TestDiskGroupService_RemoveAll_Empty(t *testing.T) {
 	}
 }
 
-func TestDiskGroupService_ReconcileActiveMounts_MarksStaleInsteadOfDeleting(t *testing.T) {
+func TestDiskGroupService_ReconcileActiveDisks_MarksStaleInsteadOfDeleting(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)
 	svc := NewDiskGroupService(database, bus)
@@ -266,10 +266,10 @@ func TestDiskGroupService_ReconcileActiveMounts_MarksStaleInsteadOfDeleting(t *t
 	database.Create(&db.DiskGroup{MountPath: "/mnt/c", TotalBytes: 300, UsedBytes: 150})
 
 	// Only /mnt/a is still active
-	activeMounts := map[string]bool{"/mnt/a": true}
-	stale, err := svc.ReconcileActiveMounts(activeMounts)
+	active := map[db.DiskID]bool{{MountPath: "/mnt/a", Number: 1}: true}
+	stale, err := svc.ReconcileActiveDisks(active)
 	if err != nil {
-		t.Fatalf("ReconcileActiveMounts error: %v", err)
+		t.Fatalf("ReconcileActiveDisks error: %v", err)
 	}
 	if stale != 2 {
 		t.Errorf("expected 2 newly stale, got %d", stale)
@@ -288,7 +288,7 @@ func TestDiskGroupService_ReconcileActiveMounts_MarksStaleInsteadOfDeleting(t *t
 	}
 }
 
-func TestDiskGroupService_ReconcileActiveMounts_EmptyMapMarksAllStale(t *testing.T) {
+func TestDiskGroupService_ReconcileActiveDisks_EmptyMapMarksAllStale(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)
 	svc := NewDiskGroupService(database, bus)
@@ -298,9 +298,9 @@ func TestDiskGroupService_ReconcileActiveMounts_EmptyMapMarksAllStale(t *testing
 	database.Create(&db.DiskGroup{MountPath: "/mnt/b", TotalBytes: 200, UsedBytes: 100, ThresholdPct: 92, TargetPct: 82})
 
 	// Empty active mounts marks groups stale but doesn't delete them.
-	stale, err := svc.ReconcileActiveMounts(map[string]bool{})
+	stale, err := svc.ReconcileActiveDisks(nil)
 	if err != nil {
-		t.Fatalf("ReconcileActiveMounts error: %v", err)
+		t.Fatalf("ReconcileActiveDisks error: %v", err)
 	}
 	if stale != 2 {
 		t.Errorf("expected 2 stale, got %d", stale)
@@ -313,7 +313,7 @@ func TestDiskGroupService_ReconcileActiveMounts_EmptyMapMarksAllStale(t *testing
 	}
 
 	// Resurrect via Upsert — thresholds should be preserved (not reverted to defaults)
-	g, err := svc.Upsert(integrations.DiskSpace{Path: "/mnt/a", TotalBytes: 100, FreeBytes: 50})
+	g, err := svc.Upsert(integrations.DiskSpace{Path: "/mnt/a", TotalBytes: 100, FreeBytes: 50}, 1)
 	if err != nil {
 		t.Fatalf("Upsert error: %v", err)
 	}
@@ -327,37 +327,6 @@ func TestDiskGroupService_ReconcileActiveMounts_EmptyMapMarksAllStale(t *testing
 	}
 	if reloaded.StaleSince != nil {
 		t.Error("expected stale_since to be nil after resurrection")
-	}
-}
-
-func TestDiskGroupService_ImportUpsert(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewDiskGroupService(database, bus)
-
-	// Import creates new
-	err := svc.ImportUpsert("/mnt/imported", 90.0, 80.0, nil)
-	if err != nil {
-		t.Fatalf("ImportUpsert create error: %v", err)
-	}
-
-	group, _ := svc.GetByID(1)
-	if group.ThresholdPct != 90.0 {
-		t.Errorf("expected threshold 90.0, got %f", group.ThresholdPct)
-	}
-
-	// Import updates existing
-	err = svc.ImportUpsert("/mnt/imported", 85.0, 70.0, nil)
-	if err != nil {
-		t.Fatalf("ImportUpsert update error: %v", err)
-	}
-
-	group, err = svc.GetByID(1)
-	if err != nil {
-		t.Fatal("GetByID after update:", err)
-	}
-	if group.ThresholdPct != 85.0 {
-		t.Errorf("expected threshold 85.0 after update, got %f", group.ThresholdPct)
 	}
 }
 
@@ -401,6 +370,14 @@ func TestDiskGroupService_SyncIntegrationLinks(t *testing.T) {
 	}
 	if groups[0].Integrations[0].Type != "sonarr" {
 		t.Errorf("expected integration type 'sonarr', got %q", groups[0].Integrations[0].Type)
+	}
+
+	// An offline integration keeps its link, because nothing shows that it moved away.
+	if err := svc.SyncIntegrationLinks(1, []uint{2}, 1); err != nil {
+		t.Fatalf("SyncIntegrationLinks error with an offline integration: %v", err)
+	}
+	if groups, _ = svc.ListWithIntegrations(); len(groups[0].Integrations) != 2 {
+		t.Errorf("integrations = %+v, want the offline one too", groups[0].Integrations)
 	}
 }
 
@@ -674,7 +651,7 @@ func TestDiskGroupService_Upsert_ResurrectsStaleGroup(t *testing.T) {
 	})
 
 	// Upsert should resurrect the stale group
-	group, err := svc.Upsert(integrations.DiskSpace{Path: "/mnt/media", TotalBytes: 2000, FreeBytes: 800})
+	group, err := svc.Upsert(integrations.DiskSpace{Path: "/mnt/media", TotalBytes: 2000, FreeBytes: 800}, 1)
 	if err != nil {
 		t.Fatalf("Upsert error: %v", err)
 	}
@@ -832,36 +809,6 @@ func TestDiskGroupService_ListStale_ReturnsOnlyStale(t *testing.T) {
 	}
 	if stale[0].MountPath != "/mnt/stale" {
 		t.Errorf("expected stale mount '/mnt/stale', got %q", stale[0].MountPath)
-	}
-}
-
-func TestDiskGroupService_ImportUpsert_ResurrectsStale(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewDiskGroupService(database, bus)
-
-	earlier := time.Now().Add(-48 * time.Hour)
-	database.Create(&db.DiskGroup{
-		MountPath:    "/mnt/media",
-		TotalBytes:   1000,
-		UsedBytes:    500,
-		ThresholdPct: 85,
-		TargetPct:    75,
-		StaleSince:   &earlier,
-	})
-
-	// Import should resurrect the stale group and update thresholds
-	err := svc.ImportUpsert("/mnt/media", 92, 82, nil)
-	if err != nil {
-		t.Fatalf("ImportUpsert error: %v", err)
-	}
-
-	group, _ := svc.GetByID(1)
-	if group.StaleSince != nil {
-		t.Error("expected stale_since to be nil after import resurrection")
-	}
-	if group.ThresholdPct != 92 {
-		t.Errorf("expected threshold 92, got %f", group.ThresholdPct)
 	}
 }
 
@@ -1247,7 +1194,7 @@ func TestDiskGroupService_GetModeForIntegration(t *testing.T) {
 	integrationID := seedTestIntegration(t, database)
 
 	// Create a disk group and set its mode to approval via UpdateThresholds
-	group, err := svc.Upsert(integrations.DiskSpace{Path: "/mnt/media", TotalBytes: 1000, FreeBytes: 500})
+	group, err := svc.Upsert(integrations.DiskSpace{Path: "/mnt/media", TotalBytes: 1000, FreeBytes: 500}, 1)
 	if err != nil {
 		t.Fatalf("Upsert error: %v", err)
 	}

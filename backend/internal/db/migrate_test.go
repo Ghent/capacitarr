@@ -174,10 +174,13 @@ func TestMigration_ReleasesStuckSunsetItems(t *testing.T) {
 	if err := goose.UpTo(sqlDB, "migrations", 23); err != nil {
 		t.Fatalf("migrate to 23: %v", err)
 	}
+	// The model has columns that this version does not have yet.
+	if err := gormDB.Exec("INSERT INTO disk_groups (id, mount_path, total_bytes, used_bytes) VALUES (1, '/mnt/media', 0, 0)").Error; err != nil {
+		t.Fatalf("seed disk group: %v", err)
+	}
 	past := time.Now().UTC().AddDate(0, 0, -3)
 	for _, row := range []any{
 		&IntegrationConfig{ID: 1, Type: "radarr", Name: "Test", URL: "http://localhost", APIKey: "key"},
-		&DiskGroup{ID: 1, MountPath: "/mnt/media"},
 		&SunsetQueueItem{MediaName: "Serenity", MediaType: "movie", IntegrationID: 1, ExternalID: "1", DiskGroupID: 1,
 			DeletionDate: past, ExpiredAt: &past, Status: SunsetStatusExpired},
 		&SunsetQueueItem{MediaName: "Firefly", MediaType: "show", IntegrationID: 1, ExternalID: "2", DiskGroupID: 1,
@@ -223,5 +226,50 @@ func TestMigration_ReleasesStuckSunsetItems(t *testing.T) {
 	gormDB.Raw("SELECT DISTINCT substr(CAST(deletion_date AS TEXT), 11, 1) FROM sunset_queue").Scan(&formats)
 	if len(formats) != 1 {
 		t.Errorf("deletion dates are stored in different formats: %q", formats)
+	}
+}
+
+// Upgrading must not split or change a disk group. Going back keeps one per path.
+func TestMigration_DiskNumbers(t *testing.T) {
+	gormDB := openTestDB(t)
+	sqlDB, err := gormDB.DB()
+	if err != nil {
+		t.Fatalf("Failed to get sql.DB: %v", err)
+	}
+	goose.SetBaseFS(embedMigrations)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatalf("set dialect: %v", err)
+	}
+	if err := goose.UpTo(sqlDB, "migrations", 25); err != nil {
+		t.Fatalf("migrate to 25: %v", err)
+	}
+	if err := gormDB.Exec("INSERT INTO disk_groups (id, mount_path, total_bytes, used_bytes, threshold_pct, target_pct, mode) VALUES (7, '/media', 1000, 900, 80, 70, 'auto')").Error; err != nil {
+		t.Fatalf("seed disk group: %v", err)
+	}
+
+	if err := RunMigrations(sqlDB); err != nil {
+		t.Fatalf("migrate up: %v", err)
+	}
+	var groups []DiskGroup
+	if err := gormDB.Find(&groups).Error; err != nil || len(groups) != 1 {
+		t.Fatalf("got %d disk groups, err %v", len(groups), err)
+	}
+	if g := groups[0]; g.ID != 7 || g.DiskNumber != 1 || g.Mode != ModeAuto || g.ThresholdPct != 80 || g.TargetPct != 70 || g.AwaitingDiskChoice {
+		t.Errorf("disk group changed: %+v", g)
+	}
+
+	if err := gormDB.Create(&DiskGroup{MountPath: "/media"}).Error; err == nil {
+		t.Error("a second disk 1 was accepted at the same path")
+	}
+	if err := gormDB.Create(&DiskGroup{MountPath: "/media", DiskNumber: 2}).Error; err != nil {
+		t.Errorf("disk 2 was refused: %v", err)
+	}
+
+	if err := goose.DownTo(sqlDB, "migrations", 25); err != nil {
+		t.Fatalf("migrate down: %v", err)
+	}
+	var ids []uint
+	if err := gormDB.Raw("SELECT id FROM disk_groups").Scan(&ids).Error; err != nil || len(ids) != 1 || ids[0] != 7 {
+		t.Errorf("disk groups after going back = %v (error %v), want only 7", ids, err)
 	}
 }

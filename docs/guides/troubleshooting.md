@@ -194,6 +194,7 @@ docker logs capacitarr | grep -i "engine\|poller"
 - **Dry-run mode:** The default execution mode is **dry-run**, which simulates deletions without actually removing files. This is a safety measure for new installations.
 - **Deletions disabled:** The safety guard toggle ("Deletions Enabled") may be off. Even in auto mode, deletions won't execute if this toggle is disabled.
 - **Approval mode:** In approval mode, flagged items are queued for manual review instead of being auto-deleted. Check the Approval Queue for pending items.
+- **Cleanup is paused:** Apps at the same path report different disk sizes or free space. The disk's card on the **Rules** page shows a warning until you [choose the disk of each app](../getting-started/configuration.md#apps-with-the-same-mount-path).
 
 ### Resolution
 

@@ -343,6 +343,19 @@
                   )
                 }}
               </p>
+              <p
+                v-if="importResult.diskGroupsSkipped > 0"
+                class="text-amber-600 dark:text-amber-400"
+              >
+                ⚠
+                {{
+                  $t(
+                    'settings.importResultDiskGroupsSkipped',
+                    { count: importResult.diskGroupsSkipped },
+                    importResult.diskGroupsSkipped,
+                  )
+                }}
+              </p>
               <p v-if="importResult.notificationChannelsImported > 0">
                 ✓
                 {{

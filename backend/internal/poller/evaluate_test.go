@@ -233,7 +233,7 @@ func TestEvaluateAndCleanDisk_BelowThreshold_NoLongerClearsQueue(t *testing.T) {
 	}
 
 	// Call evaluateDiskGroup — should NOT clear the queue
-	result := p.evaluateDiskGroup(NewRunAccumulator(), group, []string{group.MountPath}, nil, nil, 0, db.PreferenceSet{}, map[string]int{}, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
+	result := p.evaluateDiskGroup(NewRunAccumulator(), group, layoutOf(group), nil, nil, 0, db.PreferenceSet{}, map[string]int{}, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
 	if result != 0 {
 		t.Errorf("expected 0 deletions queued, got %d", result)
 	}
@@ -271,7 +271,7 @@ func TestEvaluateAndCleanDisk_WithOverride(t *testing.T) {
 	// Run with no items — it should still detect threshold breach and not return 0 early
 	// Since there are no media items, it won't actually queue anything, but the
 	// breach detection code path should be entered (checking for currentPct > threshold).
-	result := p.evaluateDiskGroup(NewRunAccumulator(), group, []string{group.MountPath}, nil, nil, 0, db.PreferenceSet{}, map[string]int{}, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
+	result := p.evaluateDiskGroup(NewRunAccumulator(), group, layoutOf(group), nil, nil, 0, db.PreferenceSet{}, map[string]int{}, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
 	// With no items, nothing to delete, but the important thing is it didn't
 	// short-circuit at the "below threshold" check.
 	if result != 0 {
@@ -296,7 +296,7 @@ func TestEvaluateAndCleanDisk_OverrideZeroUsesDetected(t *testing.T) {
 		TargetPct:          70.0,
 	}
 
-	result := p.evaluateDiskGroup(NewRunAccumulator(), group, []string{group.MountPath}, nil, nil, 0, db.PreferenceSet{}, map[string]int{}, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
+	result := p.evaluateDiskGroup(NewRunAccumulator(), group, layoutOf(group), nil, nil, 0, db.PreferenceSet{}, map[string]int{}, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
 	if result != 0 {
 		t.Errorf("expected 0 (below threshold), got %d", result)
 	}
@@ -435,7 +435,7 @@ func TestEvaluateAndCleanDisk_ReconcilesDismissesStaleItems(t *testing.T) {
 
 	// Run with no media items — no candidates will be generated, so
 	// neededKeys will be empty, and all pending items should be reconciled away
-	result := p.evaluateDiskGroup(NewRunAccumulator(), group, []string{group.MountPath}, nil, nil, 0, prefs, map[string]int{}, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
+	result := p.evaluateDiskGroup(NewRunAccumulator(), group, layoutOf(group), nil, nil, 0, prefs, map[string]int{}, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
 	if result != 0 {
 		t.Errorf("expected 0 deletions queued, got %d", result)
 	}
@@ -498,7 +498,7 @@ func TestEvaluateAndCleanDisk_ReconcileNoopInDryRun(t *testing.T) {
 
 	// Run in dry-run mode — reconciliation should NOT happen
 	prefs := db.PreferenceSet{DefaultDiskGroupMode: db.ModeDryRun}
-	p.evaluateDiskGroup(NewRunAccumulator(), group, []string{group.MountPath}, nil, nil, 0, prefs, map[string]int{}, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
+	p.evaluateDiskGroup(NewRunAccumulator(), group, layoutOf(group), nil, nil, 0, prefs, map[string]int{}, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
 
 	// Verify: pending item is preserved (reconciliation didn't run)
 	var pendingCount int64
@@ -575,7 +575,7 @@ func TestEvaluateAndCleanDisk_IsSnoozed_AutoMode(t *testing.T) {
 		"series_status":   5,
 	}
 
-	result := p.evaluateDiskGroup(NewRunAccumulator(), group, []string{group.MountPath}, items, nil, 0, prefs, weights, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
+	result := p.evaluateDiskGroup(NewRunAccumulator(), group, layoutOf(group), items, nil, 0, prefs, weights, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
 
 	// The item should be skipped because it's snoozed — 0 queued
 	if result != 0 {
@@ -646,7 +646,7 @@ func TestEvaluateAndCleanDisk_IsSnoozed_DryRunMode(t *testing.T) {
 		"series_status":   5,
 	}
 
-	result := p.evaluateDiskGroup(NewRunAccumulator(), group, []string{group.MountPath}, items, nil, 0, prefs, weights, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
+	result := p.evaluateDiskGroup(NewRunAccumulator(), group, layoutOf(group), items, nil, 0, prefs, weights, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
 
 	// The item should be skipped because it's snoozed — 0 queued
 	if result != 0 {
@@ -714,7 +714,7 @@ func TestEvaluateSunsetMode_QueuesBetweenSunsetAndTarget(t *testing.T) {
 		"series_status":   5,
 	}
 
-	p.evaluateDiskGroup(NewRunAccumulator(), group, []string{group.MountPath}, items, nil, 0, prefs, weights, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
+	p.evaluateDiskGroup(NewRunAccumulator(), group, layoutOf(group), items, nil, 0, prefs, weights, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
 
 	// Verify items were queued to the sunset queue
 	var count int64
@@ -784,7 +784,7 @@ func TestEvaluateSunsetMode_QueuesBetweenTargetAndCritical(t *testing.T) {
 		"series_status":   5,
 	}
 
-	p.evaluateDiskGroup(NewRunAccumulator(), group, []string{group.MountPath}, items, nil, 0, prefs, weights, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
+	p.evaluateDiskGroup(NewRunAccumulator(), group, layoutOf(group), items, nil, 0, prefs, weights, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
 
 	// All 3 items should be queued: budget is 20 GB (80%-60%), items total 24 GB.
 	// CandidatesForDeletion stops after accumulating >= budget, so at minimum
@@ -844,7 +844,7 @@ func TestEvaluateSunsetMode_BelowSunsetThreshold_NoQueue(t *testing.T) {
 		"series_status":   5,
 	}
 
-	p.evaluateDiskGroup(NewRunAccumulator(), group, []string{group.MountPath}, items, nil, 0, prefs, weights, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
+	p.evaluateDiskGroup(NewRunAccumulator(), group, layoutOf(group), items, nil, 0, prefs, weights, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
 
 	// No items should be queued — disk is below sunset threshold
 	var count int64
@@ -888,7 +888,7 @@ func TestEvaluateSunsetMode_EscalateCountsTowardSignalBatchSize(t *testing.T) {
 		DefaultDiskGroupMode: db.ModeSunset,
 		SunsetDays:           30,
 	}
-	result := p.evaluateDiskGroup(NewRunAccumulator(), group, []string{group.MountPath}, nil, nil, 0, prefs, map[string]int{}, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
+	result := p.evaluateDiskGroup(NewRunAccumulator(), group, layoutOf(group), nil, nil, 0, prefs, map[string]int{}, nil, &engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
 	if result < 1 {
 		t.Fatalf("expected escalate to count as at least 1 executor action, got %d", result)
 	}
@@ -963,7 +963,7 @@ func TestEvaluateSunsetMode_EscalateStep3CountsTowardSignalBatchSize(t *testing.
 
 	prefs := db.PreferenceSet{DefaultDiskGroupMode: db.ModeSunset, SunsetDays: 30}
 	weights := map[string]int{"file_size": 10}
-	result := p.evaluateDiskGroup(NewRunAccumulator(), group, []string{group.MountPath}, items, registry, 0, prefs, weights, nil,
+	result := p.evaluateDiskGroup(NewRunAccumulator(), group, layoutOf(group), items, registry, 0, prefs, weights, nil,
 		&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}})
 	if result < 2 {
 		t.Fatalf("expected step 3 live extras to count as at least 2 executor actions, got %d", result)
@@ -977,4 +977,9 @@ func TestEvaluateSunsetMode_EscalateStep3CountsTowardSignalBatchSize(t *testing.
 	if extraHolds != 0 {
 		t.Errorf("step 3 extras should be live deletes, not new holds, got %d hold rows", extraHolds)
 	}
+}
+
+// layoutOf is a run in which the group is the only disk.
+func layoutOf(group db.DiskGroup) db.DiskLayout {
+	return db.DiskLayout{Disks: []db.DiskID{group.DiskID()}}
 }

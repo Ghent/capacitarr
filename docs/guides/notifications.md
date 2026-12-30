@@ -22,6 +22,7 @@ Every notification event has a fixed tier. A channel receives an event if its le
 |-------|------|-------------|
 | Engine Error | Critical | The evaluation engine encountered an error during a run |
 | Threshold Breached | Critical | Disk usage exceeded the configured threshold for a disk group |
+| Disk Choice Needed | Critical | Cleanup is paused, or skips an app, until you choose which disk each app uses |
 | Integration Down | Critical | An integration has failed its connection test |
 | Mode Changed | Important | The execution mode was switched (e.g., dry-run → auto) |
 | Approval Activity | Important | An item was approved or rejected in the approval queue |
@@ -39,6 +40,7 @@ Execution modes (auto, approval, sunset, dry-run) are **not** separate notificat
 - **Dry-run** cycle digests map to the `dry_run_digest` event (tier: Verbose)
 - **Sunset escalation** fires as a `threshold_breached` alert (tier: Critical) — not a separate sunset event
 - **Sunset misconfigured** fires as an `error` alert (tier: Critical) — not a separate sunset event
+- **Disk choice needed** also fires as an `error` alert (tier: Critical)
 
 ### Advanced Overrides
 
@@ -81,6 +83,7 @@ Instant alerts fire immediately when their trigger event occurs — they are not
 | **Mode Changed** | Important | The execution mode was switched (e.g., dry-run → auto) |
 | **Server Started** | Normal | Capacitarr has started and is ready to accept requests |
 | **Threshold Breached** | Critical | Disk usage has exceeded the configured threshold for a disk group |
+| **Disk Choice Needed** | Critical | Cleanup is paused, or skips an app, until you choose which disk each app uses |
 | **Update Available** | Normal | A newer Capacitarr release was detected on GitHub |
 | **Approval Activity** | Important | An item was approved or rejected in the approval queue |
 | **Integration Down** | Critical | An integration has failed its connection test |

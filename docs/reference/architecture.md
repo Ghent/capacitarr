@@ -350,6 +350,7 @@ See [notifications.md](../guides/notifications.md) for the full user-facing guid
 | **Poster Overlay** | `poster_overlay_applied`, `poster_overlay_restored`, `poster_overlay_failed` |
 | **Preview** | `preview_updated`, `preview_invalidated`, `analytics_updated` |
 | **Data** | `data_reset` |
+| **Disk Groups** | `mode_changed`, `disk_group_stale`, `disk_group_reaped`, `disk_group_resurrected`, `disk_choice_needed`, `disk_choices_saved` |
 | **System** | `server_started`, `update_available`, `version_check` |
 
 ### SSE (Server-Sent Events)

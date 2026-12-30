@@ -72,6 +72,7 @@
         v-for="group in diskGroups"
         :key="group.id"
         :group="group"
+        :show-disk-number="hasSeveralDisks(group, diskGroups)"
         :date-range="dateRange"
       />
     </div>
@@ -91,6 +92,8 @@ import {
   EVENT_DELETION_BATCH_COMPLETE,
   EVENT_DELETION_PROGRESS,
   EVENT_DELETION_SUCCESS,
+  EVENT_DISK_CHOICE_NEEDED,
+  EVENT_DISK_CHOICES_SAVED,
   EVENT_INTEGRATION_ADDED,
   EVENT_INTEGRATION_RECOVERED,
   EVENT_INTEGRATION_RECOVERY_ATTEMPT,
@@ -100,6 +103,7 @@ import {
   EVENT_SETTINGS_IMPORTED,
   MODE_DRY_RUN,
 } from '~/constants';
+import { hasSeveralDisks } from '~/utils/diskChoice';
 import { mostAggressiveMode } from '~/utils/diskGroupMode';
 
 const api = useApi();
@@ -212,6 +216,8 @@ onMounted(async () => {
   sseOn(EVENT_INTEGRATION_RECOVERED, handleIntegrationChange, scope);
   sseOn(EVENT_INTEGRATION_RECOVERY_ATTEMPT, handleIntegrationChange, scope);
   sseOn(EVENT_SETTINGS_CHANGED, handleSettingsChange, scope);
+  sseOn(EVENT_DISK_CHOICE_NEEDED, handleSettingsChange, scope);
+  sseOn(EVENT_DISK_CHOICES_SAVED, handleSettingsChange, scope);
   sseOn(EVENT_SETTINGS_IMPORTED, handleDataReset, scope);
   sseOn(EVENT_DATA_RESET, handleDataReset, scope);
 });

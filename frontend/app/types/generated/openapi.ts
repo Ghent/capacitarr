@@ -321,6 +321,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/disk-groups/{id}/disks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List which disk each integration uses at a mount path
+         * @description Returns every integration that uses the disk group's mount path,
+         *     including offline ones and those on other disks at the same path.
+         */
+        get: operations["listDiskUsers"];
+        /**
+         * Choose which disk each integration uses at a mount path
+         * @description Integrations with the same number share a disk. The request must name
+         *     every integration that `GET` returns. It ends a pause at that path.
+         *
+         *     A disk whose integrations change goes to dry-run mode, and loses its
+         *     custom size, sunset holds, and queued deletions. Snoozes and the user's
+         *     own approval requests move with their integration.
+         */
+        put: operations["chooseDisks"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/engine/run": {
         parameters: {
             query?: never;
@@ -1696,6 +1726,19 @@ export interface components {
              */
             api_key: string;
         };
+        DiskChoice: {
+            integrationId: number;
+            diskNumber: number;
+        };
+        DiskUser: {
+            integrationId: number;
+            name: string;
+            type: string;
+            /** @description The disk that the integration uses, or 0 while it is unknown */
+            diskNumber: number;
+            /** @description Whether the user chose the disk */
+            confirmed: boolean;
+        };
         DiskGroupIntegration: {
             id: number;
             name: string;
@@ -1706,6 +1749,11 @@ export interface components {
             id: number;
             /** @example /media */
             mountPath: string;
+            /**
+             * @description Tells apart different disks that have the same mount path
+             * @example 1
+             */
+            diskNumber: number;
             /**
              * Format: int64
              * @example 1099511627776
@@ -1748,7 +1796,11 @@ export interface components {
              * @description Non-null when no integration currently reports this mount
              */
             staleSince?: string | null;
+            /** @description True while automatic cleanup is paused, because the integrations report different numbers and may be on different disks */
+            awaitingDiskChoice: boolean;
             integrations?: components["schemas"]["DiskGroupIntegration"][];
+            /** @description Integrations at this mount path without a disk. Nothing is cleaned up for them until the user chooses one */
+            undecided?: components["schemas"]["DiskGroupIntegration"][];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -2100,6 +2152,11 @@ export interface components {
             integrations?: components["schemas"]["IntegrationExport"][];
             /** @description Disk group thresholds (if included) */
             diskGroups?: components["schemas"]["DiskGroupExport"][];
+            /**
+             * @description Which disk each integration uses, for mount paths where the user chose
+             *     it (included with the disk groups)
+             */
+            diskChoices?: components["schemas"]["DiskChoiceExport"][];
             /** @description Notification channels without webhook URLs (if included) */
             notificationChannels?: components["schemas"]["NotificationExport"][];
         };
@@ -2175,6 +2232,12 @@ export interface components {
              * @example 1
              */
             diskGroupsImported: number;
+            /**
+             * @description Number of disk groups not imported, because their integrations do not
+             *     match the ones here
+             * @example 0
+             */
+            diskGroupsSkipped: number;
             /**
              * @description Number of notification channels imported
              * @example 1
@@ -2987,6 +3050,17 @@ export interface components {
             targetPct: number;
             /** Format: int64 */
             totalBytesOverride?: number | null;
+            /**
+             * @description Only present if diskChoices has this mount path. Without it, an import
+             *     applies the thresholds to every disk at the path.
+             */
+            diskNumber?: number;
+        };
+        DiskChoiceExport: {
+            mountPath: string;
+            integrationName: string;
+            integrationType: string;
+            diskNumber: number;
         };
         NotificationExport: {
             name: string;
@@ -3042,7 +3116,7 @@ export interface components {
             name: string;
             type?: string;
             /** @enum {string} */
-            action: "create" | "update" | "unchanged";
+            action: "create" | "update" | "unchanged" | "skipped";
             changes?: components["schemas"]["FieldChange"][];
         };
         PreferencesResolution: {
@@ -3584,6 +3658,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DiskGroup"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Disk group not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listDiskUsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID */
+                id: components["parameters"]["PathId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Integrations at the mount path */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskUser"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Disk group not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    chooseDisks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource ID */
+                id: components["parameters"]["PathId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiskChoice"][];
+            };
+        };
+        responses: {
+            /** @description All disk groups after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskGroup"][];
                 };
             };
             400: components["responses"]["BadRequest"];

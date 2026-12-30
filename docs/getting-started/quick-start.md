@@ -69,6 +69,8 @@ Each disk group has two settings that control when cleanup triggers:
 
 To adjust these, navigate to the **Rules** page where you can set per-disk-group thresholds and targets.
 
+If your apps report the same path but use different disks, [choose the disk of each app](configuration.md#apps-with-the-same-mount-path) first.
+
 ## 6. Tune Your Weights
 
 Navigate to the **Weights** page and adjust the scoring sliders to tell Capacitarr what matters to you:

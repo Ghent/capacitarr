@@ -321,7 +321,10 @@ func writeDisks(line lineWriter, check *integrationCheck) {
 }
 
 func writeDiskGroup(line lineWriter, g DiskGroupWithIntegrations, labels map[uint]string) {
-	line("%s", reportPath(g.MountPath))
+	line("%s", db.DiskID{MountPath: reportPath(g.MountPath), Number: g.DiskNumber})
+	if g.AwaitingDiskChoice {
+		line("  Paused: waiting for a disk choice")
+	}
 	line("  Used: %s of %s", reportBytes(g.UsedBytes), reportBytes(g.TotalBytes))
 	if g.TotalBytesOverride != nil && *g.TotalBytesOverride > 0 {
 		line("  Total size override: %s", reportBytes(*g.TotalBytesOverride))

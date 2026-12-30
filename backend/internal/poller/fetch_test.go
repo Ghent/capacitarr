@@ -32,8 +32,8 @@ func TestFetchAllIntegrations_EmptyConfigs(t *testing.T) {
 	if len(result.rootFolders) != 0 {
 		t.Errorf("expected 0 root folders, got %d", len(result.rootFolders))
 	}
-	if len(result.diskMap) != 0 {
-		t.Errorf("expected 0 disk entries, got %d", len(result.diskMap))
+	if len(result.mounts) != 0 {
+		t.Errorf("expected 0 disk reports, got %d", len(result.mounts))
 	}
 	if result.anyDiskSuccess {
 		t.Error("expected anyDiskSuccess=false when no integrations are configured")

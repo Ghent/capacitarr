@@ -16,7 +16,11 @@
     <IntegrationErrorBanner :integrations="allIntegrations" />
 
     <!-- Disk Thresholds -->
-    <RulesRuleDiskThresholds :disk-groups="diskGroups" @update:disk-group="onDiskGroupUpdated" />
+    <RulesRuleDiskThresholds
+      :disk-groups="diskGroups"
+      @update:disk-group="onDiskGroupUpdated"
+      @update:disk-groups="(groups: DiskGroup[]) => (diskGroups = groups)"
+    />
 
     <!-- Preference Weights (dynamically populated from API) -->
     <RulesRuleWeightEditor
@@ -81,6 +85,13 @@ const diskGroups = ref<DiskGroup[]>([]);
 async function fetchDiskGroups() {
   diskGroups.value = (await api.GET('/disk-groups')) ?? [];
 }
+
+// Each run measures the disks, and may pause one. This matters most right after the
+// user split a disk, because the new one has no size until then.
+const { runCompletionCounter } = useEngineControl();
+watch(runCompletionCounter, () => {
+  fetchDiskGroups().catch((err) => console.warn('[Rules] disk refresh failed:', err));
+});
 
 function onDiskGroupUpdated(updated: DiskGroup) {
   const idx = diskGroups.value.findIndex((g) => g.id === updated.id);

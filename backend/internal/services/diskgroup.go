@@ -115,7 +115,9 @@ func (s *DiskGroupService) SetItemPathSource(source ItemPathSource) {
 // List returns all disk groups.
 func (s *DiskGroupService) List() ([]db.DiskGroup, error) {
 	groups := make([]db.DiskGroup, 0)
-	if err := s.db.Find(&groups).Error; err != nil {
+	// Disks at one path follow each other, in the place of the oldest one.
+	if err := s.db.Order("(SELECT MIN(o.id) FROM disk_groups AS o WHERE o.mount_path = disk_groups.mount_path), disk_number").
+		Find(&groups).Error; err != nil {
 		return nil, fmt.Errorf("failed to fetch disk groups: %w", err)
 	}
 	return groups, nil
@@ -213,12 +215,20 @@ func (s *DiskGroupService) ResolveForItem(integrationID uint, externalID string)
 		if err != nil {
 			return nil, fmt.Errorf("failed to look up item %q of integration %d: %w", externalID, integrationID, err)
 		}
-		mounts := make([]string, len(active))
-		for i, g := range active {
-			mounts[i] = g.MountPath
+		choices, err := s.DiskChoices()
+		if err != nil {
+			return nil, err
 		}
-		if mount, ok := db.BestMount(path, mounts); ok {
-			return &active[slices.Index(mounts, mount)], nil
+		layout := db.DiskLayout{Disks: make([]db.DiskID, len(active)), Choices: choices}
+		for i, g := range active {
+			layout.Disks[i] = g.DiskID()
+		}
+		disk, ok := layout.DiskOf(integrationID, path)
+		if ok {
+			return &active[slices.Index(layout.Disks, disk)], nil
+		}
+		if disk.MountPath != "" {
+			return nil, fmt.Errorf("the disk that integration %d uses at %q is unknown or offline", integrationID, disk.MountPath)
 		}
 	}
 
@@ -251,13 +261,14 @@ func (s *DiskGroupService) GetModeForIntegration(integrationID uint) (string, er
 	return group.Mode, nil
 }
 
-// Upsert creates or updates a disk group from discovered disk space.
+// Upsert creates or updates the disk group with the given number at the disk's
+// path from discovered disk space.
 // Shared by the sync route and the poller. If an existing group is stale
 // (stale_since != NULL), it is resurrected — stale_since is cleared and
 // all configuration (thresholds, mode, override) is preserved.
-func (s *DiskGroupService) Upsert(disk integrations.DiskSpace) (*db.DiskGroup, error) {
+func (s *DiskGroupService) Upsert(disk integrations.DiskSpace, number int) (*db.DiskGroup, error) {
 	var group db.DiskGroup
-	err := s.db.Where("mount_path = ?", disk.Path).First(&group).Error
+	err := s.db.Where("mount_path = ? AND disk_number = ?", disk.Path, number).First(&group).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, fmt.Errorf("failed to look up disk group %q: %w", disk.Path, err)
 	}
@@ -268,10 +279,13 @@ func (s *DiskGroupService) Upsert(disk integrations.DiskSpace) (*db.DiskGroup, e
 		// Create new disk group, inheriting the default mode from preferences.
 		group = db.DiskGroup{
 			MountPath:  disk.Path,
+			DiskNumber: number,
 			TotalBytes: disk.TotalBytes,
 			UsedBytes:  usedBytes,
+			Mode:       db.ModeDryRun,
 		}
-		if s.settings != nil {
+		// A disk that was split off always starts in dry-run, for the user to review.
+		if number == 1 && s.settings != nil {
 			if prefs, err := s.settings.GetPreferences(); err == nil && prefs.DefaultDiskGroupMode != "" {
 				group.Mode = prefs.DefaultDiskGroupMode
 			}
@@ -297,7 +311,7 @@ func (s *DiskGroupService) Upsert(disk integrations.DiskSpace) (*db.DiskGroup, e
 				"component", "diskgroup_service", "mount", group.MountPath, "staleDays", staleDays)
 			s.bus.Publish(events.DiskGroupResurrectedEvent{
 				DiskGroupID: group.ID,
-				MountPath:   group.MountPath,
+				MountPath:   group.DiskID().String(),
 				StaleDays:   staleDays,
 			})
 			group.StaleSince = nil
@@ -362,7 +376,7 @@ func (s *DiskGroupService) UpdateThresholds(groupID uint, threshold, target floa
 	}
 
 	s.bus.Publish(events.ThresholdChangedEvent{
-		MountPath:    group.MountPath,
+		MountPath:    group.DiskID().String(),
 		ThresholdPct: threshold,
 		TargetPct:    target,
 	})
@@ -423,7 +437,7 @@ func (s *DiskGroupService) onDiskGroupModeChange(group db.DiskGroup, oldMode, ne
 
 	s.bus.Publish(events.DiskGroupModeChangedEvent{
 		DiskGroupID: group.ID,
-		MountPath:   group.MountPath,
+		MountPath:   group.DiskID().String(),
 		OldMode:     oldMode,
 		NewMode:     newMode,
 	})
@@ -446,12 +460,12 @@ func (s *DiskGroupService) RemoveAll() (int64, error) {
 	return result.RowsAffected, nil
 }
 
-// ReconcileActiveMounts marks disk groups stale whose mount paths are not in
-// the provided set of active mount paths. Groups already stale are left
+// ReconcileActiveDisks marks disk groups stale whose disks are not in the
+// provided set of active disks. Groups already stale are left
 // untouched (their stale_since clock is not reset). Junction table links are
 // preserved so that resurrected groups retain their integration associations.
 // Returns the count of newly-stale groups (not total stale).
-func (s *DiskGroupService) ReconcileActiveMounts(activeMounts map[string]bool) (int64, error) {
+func (s *DiskGroupService) ReconcileActiveDisks(active map[db.DiskID]bool) (int64, error) {
 	var allGroups []db.DiskGroup
 	if err := s.db.Find(&allGroups).Error; err != nil {
 		return 0, fmt.Errorf("failed to fetch disk groups: %w", err)
@@ -459,11 +473,11 @@ func (s *DiskGroupService) ReconcileActiveMounts(activeMounts map[string]bool) (
 
 	var newlyStale int64
 	for _, g := range allGroups {
-		if !activeMounts[g.MountPath] {
+		if !active[g.DiskID()] {
 			if g.StaleSince != nil {
 				continue // Already stale — don't reset the clock
 			}
-			if err := s.markStaleByID(g.ID, g.MountPath); err != nil {
+			if err := s.markStaleByID(g.ID, g.DiskID().String()); err != nil {
 				return newlyStale, fmt.Errorf("failed to mark disk group %q stale: %w", g.MountPath, err)
 			}
 			newlyStale++
@@ -473,45 +487,16 @@ func (s *DiskGroupService) ReconcileActiveMounts(activeMounts map[string]bool) (
 	return newlyStale, nil
 }
 
-// ImportUpsert creates or updates a disk group from backup import data.
-// Only configuration fields (thresholds, override) are imported — discovery
-// fields (total_bytes, used_bytes) are left at zero for new groups since
-// they will be populated by the next poll cycle. If the target group is stale,
-// it is resurrected (stale_since cleared).
-func (s *DiskGroupService) ImportUpsert(mountPath string, threshold, target float64, totalOverride *int64) error {
-	var existing db.DiskGroup
-	err := s.db.Where("mount_path = ?", mountPath).First(&existing).Error
-	if err != nil && err != gorm.ErrRecordNotFound {
-		return fmt.Errorf("failed to check disk group %q: %w", mountPath, err)
-	}
-	if err == gorm.ErrRecordNotFound {
-		dg := db.DiskGroup{
-			MountPath:          mountPath,
-			ThresholdPct:       threshold,
-			TargetPct:          target,
-			TotalBytesOverride: totalOverride,
-		}
-		if createErr := s.db.Create(&dg).Error; createErr != nil {
-			return fmt.Errorf("failed to create disk group %q: %w", mountPath, createErr)
-		}
-	} else {
-		existing.ThresholdPct = threshold
-		existing.TargetPct = target
-		existing.TotalBytesOverride = totalOverride
-		existing.StaleSince = nil // Resurrect if stale — import is an explicit user action
-		if saveErr := s.db.Save(&existing).Error; saveErr != nil {
-			return fmt.Errorf("failed to update disk group %q: %w", mountPath, saveErr)
-		}
-	}
-	return nil
-}
-
 // SyncIntegrationLinks replaces the integration associations for a disk group.
 // Called by the poller after upserting disk groups to track which integrations
-// reported each mount path.
-func (s *DiskGroupService) SyncIntegrationLinks(diskGroupID uint, integrationIDs []uint) error {
-	// Delete existing links for this disk group
-	if err := s.db.Where("disk_group_id = ?", diskGroupID).Delete(&db.DiskGroupIntegration{}).Error; err != nil {
+// use each one. Links of offline integrations stay as they are, because nothing
+// shows whether those still use the disk.
+func (s *DiskGroupService) SyncIntegrationLinks(diskGroupID uint, integrationIDs []uint, offline ...uint) error {
+	stale := s.db.Where("disk_group_id = ?", diskGroupID)
+	if len(offline) > 0 {
+		stale = stale.Where("integration_id NOT IN ?", offline)
+	}
+	if err := stale.Delete(&db.DiskGroupIntegration{}).Error; err != nil {
 		return fmt.Errorf("failed to clear integration links for disk group %d: %w", diskGroupID, err)
 	}
 
@@ -533,6 +518,10 @@ func (s *DiskGroupService) SyncIntegrationLinks(diskGroupID uint, integrationIDs
 type DiskGroupWithIntegrations struct {
 	db.DiskGroup
 	Integrations []IntegrationInfo `json:"integrations"`
+
+	// Undecided lists the integrations at this mount path without a disk, on every
+	// group there. Nothing is cleaned up for them until the user chooses one.
+	Undecided []IntegrationInfo `json:"undecided"`
 }
 
 // IntegrationInfo is a lightweight representation of an integration for API responses.
@@ -586,6 +575,11 @@ func (s *DiskGroupService) ListWithIntegrations() ([]DiskGroupWithIntegrations, 
 		})
 	}
 
+	undecided, err := s.undecidedByPath()
+	if err != nil {
+		return nil, err
+	}
+
 	// Assemble result
 	result := make([]DiskGroupWithIntegrations, len(groups))
 	for i, g := range groups {
@@ -596,6 +590,7 @@ func (s *DiskGroupService) ListWithIntegrations() ([]DiskGroupWithIntegrations, 
 		result[i] = DiskGroupWithIntegrations{
 			DiskGroup:    g,
 			Integrations: integs,
+			Undecided:    append([]IntegrationInfo{}, undecided[g.MountPath]...),
 		}
 	}
 
@@ -630,7 +625,7 @@ func (s *DiskGroupService) MarkStale(id uint) error {
 	if group.StaleSince != nil {
 		return nil // Already stale — don't reset the clock
 	}
-	return s.markStaleByID(group.ID, group.MountPath)
+	return s.markStaleByID(group.ID, group.DiskID().String())
 }
 
 // MarkAllStale sets stale_since = NOW() on all active disk groups (where
@@ -660,7 +655,7 @@ func (s *DiskGroupService) MarkAllStale() (int64, error) {
 			"component", "diskgroup_service", "id", g.ID, "mount", g.MountPath)
 		s.bus.Publish(events.DiskGroupStaleEvent{
 			DiskGroupID: g.ID,
-			MountPath:   g.MountPath,
+			MountPath:   g.DiskID().String(),
 		})
 	}
 
@@ -721,7 +716,7 @@ func (s *DiskGroupService) ReapStale(gracePeriodDays int) (int64, error) {
 			"component", "diskgroup_service", "id", g.ID, "mount", g.MountPath, "staleDays", staleDays)
 		s.bus.Publish(events.DiskGroupReapedEvent{
 			DiskGroupID: g.ID,
-			MountPath:   g.MountPath,
+			MountPath:   g.DiskID().String(),
 			StaleDays:   staleDays,
 		})
 	}
