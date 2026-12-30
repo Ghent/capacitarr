@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"capacitarr/internal/db"
 	"capacitarr/internal/integrations"
 	"capacitarr/internal/services"
 )
@@ -14,11 +13,9 @@ import (
 // fetchResult holds the aggregated results from fetching all integration data.
 type fetchResult struct {
 	allItems       []integrations.MediaItem
-	rootFolders    map[string]bool
-	disks          map[db.DiskID]integrations.DiskSpace
-	diskReadings   map[db.DiskID]map[uint]integrations.DiskSpace // disk → what each integration on it reported
-	unmeasured     map[uint]bool                                 // integrations whose disks could not be read
-	undecided      []db.DiskChoice                               // integrations on a split path whose disk is unknown
+	rootFolders    map[uint][]string                          // integration → its root folders
+	mounts         map[uint]map[string]integrations.DiskSpace // integration → mount path → disk space
+	unmeasured     map[uint]bool                              // integrations whose disks could not be read
 	registry       *integrations.IntegrationRegistry
 	pipeline       *integrations.EnrichmentPipeline
 	anyDiskSuccess bool // true if at least one disk reporter returned data without error
@@ -54,14 +51,11 @@ type diskFetchResult struct {
 // Media fetches and disk fetches are parallelized within each section using
 // goroutines. Results are merged sequentially after all goroutines complete
 // to preserve deterministic logging and avoid concurrent map writes.
-//
-// choices tells apart different disks that the integrations report at one path.
-func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc *services.IntegrationHealthService, choices db.DiskChoices) fetchResult {
+func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc *services.IntegrationHealthService) fetchResult {
 	result := fetchResult{
-		rootFolders:  make(map[string]bool),
-		disks:        make(map[db.DiskID]integrations.DiskSpace),
-		diskReadings: make(map[db.DiskID]map[uint]integrations.DiskSpace),
-		unmeasured:   make(map[uint]bool),
+		rootFolders: make(map[uint][]string),
+		mounts:      make(map[uint]map[string]integrations.DiskSpace),
+		unmeasured:  make(map[uint]bool),
 	}
 
 	// Build the capability-based registry using factory pattern
@@ -260,7 +254,7 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 		}
 		for _, f := range dr.folders {
 			normalized := normalizePath(f)
-			result.rootFolders[normalized] = true
+			result.rootFolders[dr.id] = append(result.rootFolders[dr.id], normalized)
 			slog.Debug("Root folder found", "component", "poller",
 				"integrationID", dr.id, "path", normalized)
 		}
@@ -279,6 +273,7 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 		}
 
 		result.anyDiskSuccess = true
+		mounts := make(map[string]integrations.DiskSpace, len(dr.disks))
 		for _, d := range dr.disks {
 			if d.Path == "" {
 				continue
@@ -287,22 +282,11 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 			slog.Debug("Disk space entry found", "component", "poller",
 				"integrationID", dr.id, "path", d.Path,
 				"totalBytes", d.TotalBytes, "freeBytes", d.FreeBytes)
-			number, ok := choices.NumberFor(d.Path, dr.id)
-			if !ok {
-				slog.Warn("Skipping a disk until the user chooses which one the integration uses",
-					"component", "poller", "integrationID", dr.id, "path", d.Path)
-				result.undecided = append(result.undecided, db.DiskChoice{MountPath: d.Path, IntegrationID: dr.id})
-				continue
+			if existing, ok := mounts[d.Path]; !ok || d.TotalBytes > existing.TotalBytes {
+				mounts[d.Path] = d
 			}
-			disk := db.DiskID{MountPath: d.Path, Number: number}
-			if existing, ok := result.disks[disk]; !ok || d.TotalBytes > existing.TotalBytes {
-				result.disks[disk] = d
-			}
-			if result.diskReadings[disk] == nil {
-				result.diskReadings[disk] = make(map[uint]integrations.DiskSpace)
-			}
-			result.diskReadings[disk][dr.id] = d
 		}
+		result.mounts[dr.id] = mounts
 	}
 
 	// Build the full enrichment pipeline via the shared function. This is

@@ -38,6 +38,16 @@ func Scenarios() []Scenario {
 			Summary: "Two Radarrs share a full disk (90%) and Sonarr has its own, all at /media. See #147.",
 			Build:   threeApps,
 		},
+		{
+			Name:    "nested-paths",
+			Summary: "Like different-disks, but Sonarr reports its disk at /data and Radarr at /data/media, where the shows are too.",
+			Build:   nestedPaths,
+		},
+		{
+			Name:    "nested-shared-disk",
+			Summary: "Like nested-paths, but both paths are on one disk, which is 90% full.",
+			Build:   nestedSharedDisk,
+		},
 	}
 }
 
@@ -96,6 +106,24 @@ func threeApps() *Lab {
 			Movie{Title: "Serenity", Year: 2005, Size: 80 * GB, Rating: 7.8, Added: date(2022, 1)},
 			Movie{Title: "Serenity Rising", Year: 2023, Size: 40 * GB, Rating: 8.2, Added: date(2025, 12)},
 		)},
+		Entry{"sonarr", NewSonarr(shows, sampleShows()...)},
+	)
+}
+
+func nestedPaths() *Lab {
+	return nestedLab(NewDisk(1000*GB, 700*GB), NewDisk(800*GB, 50*GB))
+}
+
+func nestedSharedDisk() *Lab {
+	disk := NewDisk(1000*GB, 550*GB)
+	return nestedLab(disk, disk)
+}
+
+func nestedLab(movieDisk, showDisk *Disk) *Lab {
+	movies := Storage{Mounts: []Mount{{Path: "/data/media", Disk: movieDisk}}, RootFolders: []string{"/data/media/movies"}}
+	shows := Storage{Mounts: []Mount{{Path: "/data", Disk: showDisk}}, RootFolders: []string{"/data/media/tv"}}
+	return New(
+		Entry{"radarr", NewRadarr(movies, sampleMovies()...)},
 		Entry{"sonarr", NewSonarr(shows, sampleShows()...)},
 	)
 }

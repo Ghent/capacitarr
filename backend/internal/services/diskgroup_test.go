@@ -371,6 +371,14 @@ func TestDiskGroupService_SyncIntegrationLinks(t *testing.T) {
 	if groups[0].Integrations[0].Type != "sonarr" {
 		t.Errorf("expected integration type 'sonarr', got %q", groups[0].Integrations[0].Type)
 	}
+
+	// An offline integration keeps its link, because nothing shows that it moved away.
+	if err := svc.SyncIntegrationLinks(1, []uint{2}, 1); err != nil {
+		t.Fatalf("SyncIntegrationLinks error with an offline integration: %v", err)
+	}
+	if groups, _ = svc.ListWithIntegrations(); len(groups[0].Integrations) != 2 {
+		t.Errorf("integrations = %+v, want the offline one too", groups[0].Integrations)
+	}
 }
 
 func TestDiskGroupService_ListWithIntegrations_Empty(t *testing.T) {

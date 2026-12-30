@@ -258,13 +258,13 @@ func TestPoller_AutoModeE2E(t *testing.T) {
 // the user's choice, so the integration is left out of the run.
 func TestFetchAllIntegrations_UnknownShowLevelSettingSkipsItems(t *testing.T) {
 	fix := setupPollerE2E(t, false, []integrations.MediaItem{{Title: "Firefly", Type: integrations.MediaTypeSeason, Path: e2eMount + "/tv/firefly"}})
-	if got := fetchAllIntegrations(fix.reg.Integration, fix.reg.Health, nil); len(got.allItems) != 1 {
+	if got := fetchAllIntegrations(fix.reg.Integration, fix.reg.Health); len(got.allItems) != 1 {
 		t.Fatalf("items = %d before the failure, want 1", len(got.allItems))
 	}
 
 	// The first read builds the registry; the second is the setting.
 	dbtest.Fail(t, fix.reg.DB, dbtest.Read, "integration_configs", 1)
-	if got := fetchAllIntegrations(fix.reg.Integration, fix.reg.Health, nil); len(got.allItems) != 0 {
+	if got := fetchAllIntegrations(fix.reg.Integration, fix.reg.Health); len(got.allItems) != 0 {
 		t.Errorf("items = %d without the setting, want 0", len(got.allItems))
 	}
 }
@@ -272,11 +272,11 @@ func TestFetchAllIntegrations_UnknownShowLevelSettingSkipsItems(t *testing.T) {
 // Without a reading, nothing can be compared, so the app may be on another disk.
 func TestFetchAllIntegrations_FailedDiskReadingIsRemembered(t *testing.T) {
 	fix := setupPollerE2E(t, false, nil)
-	if got := fetchAllIntegrations(fix.reg.Integration, fix.reg.Health, nil); len(got.unmeasured) != 0 {
+	if got := fetchAllIntegrations(fix.reg.Integration, fix.reg.Health); len(got.unmeasured) != 0 {
 		t.Fatalf("unmeasured = %v before the failure, want none", got.unmeasured)
 	}
 	fix.fake.diskErr = errors.New("disk space unavailable")
-	if got := fetchAllIntegrations(fix.reg.Integration, fix.reg.Health, nil); len(got.unmeasured) != 1 {
+	if got := fetchAllIntegrations(fix.reg.Integration, fix.reg.Health); len(got.unmeasured) != 1 {
 		t.Errorf("unmeasured = %v after the failure, want 1", got.unmeasured)
 	}
 }

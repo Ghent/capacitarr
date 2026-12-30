@@ -187,6 +187,8 @@ To back up just your custom rules, select only the **Rules** section during expo
 
 The \*arr apps report a path for each disk, such as `/media`, but not which disk it is. If several apps report the same path, Capacitarr treats them as sharing one disk. That is right for most setups.
 
+The same applies if one path is inside another. For example, Radarr reports `/data/media` and Sonarr reports `/data`, with its shows in `/data/media/tv`. Both apps then belong to the card for `/data/media`.
+
 If the apps are on different disks, choose the disk of each app:
 
 1. Go to the **Rules** page and find the path under **Disk Thresholds**

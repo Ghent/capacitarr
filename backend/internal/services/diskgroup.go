@@ -489,10 +489,14 @@ func (s *DiskGroupService) ReconcileActiveDisks(active map[db.DiskID]bool) (int6
 
 // SyncIntegrationLinks replaces the integration associations for a disk group.
 // Called by the poller after upserting disk groups to track which integrations
-// reported each mount path.
-func (s *DiskGroupService) SyncIntegrationLinks(diskGroupID uint, integrationIDs []uint) error {
-	// Delete existing links for this disk group
-	if err := s.db.Where("disk_group_id = ?", diskGroupID).Delete(&db.DiskGroupIntegration{}).Error; err != nil {
+// use each one. Links of offline integrations stay as they are, because nothing
+// shows whether those still use the disk.
+func (s *DiskGroupService) SyncIntegrationLinks(diskGroupID uint, integrationIDs []uint, offline ...uint) error {
+	stale := s.db.Where("disk_group_id = ?", diskGroupID)
+	if len(offline) > 0 {
+		stale = stale.Where("integration_id NOT IN ?", offline)
+	}
+	if err := stale.Delete(&db.DiskGroupIntegration{}).Error; err != nil {
 		return fmt.Errorf("failed to clear integration links for disk group %d: %w", diskGroupID, err)
 	}
 
