@@ -327,6 +327,14 @@ func (s *BackupService) importDisksAt(tx *gorm.DB, p diskPlan, known map[string]
 
 	for _, number := range p.numbers() {
 		if entry, ok := p.entry(number); ok {
+			// The group is gone if its integrations were offline for long.
+			exists := slices.ContainsFunc(p.groups, func(g db.DiskGroup) bool { return g.DiskNumber == number })
+			if p.action == diskByNumber && !exists {
+				missing := db.DiskGroup{MountPath: p.mountPath, DiskNumber: number, Mode: db.ModeDryRun}
+				if err := tx.Create(&missing).Error; err != nil {
+					return fmt.Errorf("failed to create disk group %q: %w", missing.DiskID(), err)
+				}
+			}
 			if err := applyDiskConfig(tx, entry, true); err != nil {
 				return err
 			}

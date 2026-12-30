@@ -6,8 +6,8 @@ DROP INDEX idx_disk_groups_mount_path;
 CREATE UNIQUE INDEX idx_disk_groups_mount_disk ON disk_groups(mount_path, disk_number);
 
 -- Which disk an app uses at a path, as chosen by the user. 0 means that the user
--- was asked and has not answered yet. This does not refer to
--- a disk group, because groups are removed while an app is offline for long.
+-- was asked and has not answered yet. This does not refer to a disk group, because
+-- groups are removed while an app is offline for long.
 CREATE TABLE disk_choices (
     mount_path     TEXT    NOT NULL,
     integration_id INTEGER NOT NULL REFERENCES integration_configs(id) ON DELETE CASCADE,

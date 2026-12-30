@@ -463,7 +463,6 @@ func (p *Poller) processDisks(pctx *pollContext) int {
 // finalizeCycle persists run stats, flushes notifications, populates the
 // preview cache, and publishes the engine complete event.
 func (p *Poller) finalizeCycle(pctx *pollContext, totalDeletionsQueued int) {
-
 	p.reg.Deletion.SignalBatchSize(totalDeletionsQueued)
 
 	// Read per-run stats from the accumulator

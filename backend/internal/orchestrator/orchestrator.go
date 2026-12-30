@@ -146,8 +146,8 @@ type evaluationContext struct {
 // (score → filter → expand → dispatchByMode). Returns the number of items
 // handed to the executor this cycle (live / dry-run jobs, plus sunset
 // escalate releases). The acc accumulator collects per-run metrics across
-// multiple disk group evaluations. layout holds every disk in this
-// run, so that an item counts toward one group only.
+// multiple disk group evaluations. layout holds every disk in this run, so that
+// an item counts toward one group only.
 func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup, layout db.DiskLayout, allItems []integrations.MediaItem, registry *integrations.IntegrationRegistry, runStatsID uint, prefs db.PreferenceSet, weights map[string]int, rules []db.CustomRule, evalCtx *engine.EvaluationContext) int {
 	effectiveTotal := group.EffectiveTotalBytes()
 	if effectiveTotal == 0 {

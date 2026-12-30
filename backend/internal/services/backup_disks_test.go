@@ -3,6 +3,7 @@ package services
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -143,6 +144,43 @@ func TestBackup_SameChoicesOnlyUpdateThresholds(t *testing.T) {
 	setThreshold(t, reg, 2, 40)
 	importDisks(t, reg, envelope, diskSections)
 	check()
+}
+
+// A disk is removed while its app is offline for long. Its choice stays.
+func TestBackup_RestoresARemovedDisk(t *testing.T) {
+	reg, group := mergedDisk(t)
+	choose(t, reg, group.ID, map[uint]int{1: 1, 2: 1, 3: 2})
+	setThreshold(t, reg, 2, 70)
+	envelope := exportDisks(t, reg)
+	mustCreate(t, reg.DB, &db.IntegrationConfig{ID: 4, Type: "lidarr", Name: "lidarr", URL: "http://localhost", APIKey: "key"})
+	mustCreate(t, reg.DB, &db.DiskChoice{MountPath: "/media", IntegrationID: 4, DiskNumber: 1})
+	if err := reg.DB.Where("disk_number = 2").Delete(&db.DiskGroup{}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if result := importDisks(t, reg, envelope, diskSections); result.DiskGroupsImported != 2 {
+		t.Errorf("imported %d disks, want 2", result.DiskGroupsImported)
+	}
+	wantThresholds(t, reg, map[int]float64{1: 90, 2: 70})
+	if mode := groupsByNumber(t, reg)[2].Mode; mode != db.ModeDryRun {
+		t.Errorf("the restored disk is in %s, want dry-run", mode)
+	}
+}
+
+func TestBackup_ImportRevivesAStaleDisk(t *testing.T) {
+	reg, _ := mergedDisk(t)
+	envelope := exportDisks(t, reg)
+	if err := reg.DB.Model(&db.DiskGroup{}).Where("1 = 1").Update("stale_since", time.Now().Add(-48*time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	importDisks(t, reg, envelope, diskSections)
+	groups, err := reg.DiskGroup.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 1 || groups[0].StaleSince != nil {
+		t.Errorf("got %+v, want one active disk", groups)
+	}
 }
 
 func TestBackup_OlderBackupKeepsTheSplit(t *testing.T) {

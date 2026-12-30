@@ -319,7 +319,8 @@ func (s *SunsetService) ListAll() ([]db.SunsetQueueItem, error) {
 
 // GetExpired returns items where deletion_date <= now that have not already
 // been handed to DeletionService (expired_at IS NULL). Ordered by score DESC
-// so highest-priority items are processed first by ProcessExpired().
+// so highest-priority items are processed first by ProcessExpired(). Items on a disk
+// that waits for a disk choice are left out.
 func (s *SunsetService) GetExpired() ([]db.SunsetQueueItem, error) {
 	var items []db.SunsetQueueItem
 	err := s.db.Where("deletion_date <= ? AND expired_at IS NULL", time.Now().UTC()).
