@@ -36,6 +36,7 @@ func TestQueueFromEngine_ConvertsRequest(t *testing.T) {
 	auditLog := NewAuditLogService(database)
 	svc := newTestDeletionService(bus, auditLog)
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: false, deletionQueueDelaySeconds: 1},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -84,6 +85,7 @@ func TestQueueFromEngine_SetsTriggerAndMode(t *testing.T) {
 	auditLog := NewAuditLogService(database)
 	svc := newTestDeletionService(bus, auditLog)
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: false, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -126,6 +128,7 @@ func TestQueueFromEngine_RespectsEnqueuedMode(t *testing.T) {
 	auditLog := NewAuditLogService(database)
 	svc := newTestDeletionService(bus, auditLog)
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: false, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -171,6 +174,7 @@ func TestQueueFromApproval_FullResolution(t *testing.T) {
 
 	dgID := uint(5)
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeAuto, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -235,6 +239,7 @@ func TestQueueFromApproval_ClientResolutionFailure(t *testing.T) {
 	svc := newTestDeletionService(bus, auditLog)
 
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -266,6 +271,7 @@ func TestQueueFromSunset_FullResolution(t *testing.T) {
 	svc := newTestDeletionService(bus, auditLog)
 
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -332,6 +338,7 @@ func TestQueueFromSunset_ClientResolutionFailure(t *testing.T) {
 	svc := newTestDeletionService(bus, auditLog)
 
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -361,6 +368,7 @@ func TestQueueManual_QueuesInAutoMode(t *testing.T) {
 
 	dgID := uint(3)
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeAuto, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -402,6 +410,7 @@ func TestQueueManual_RoutesToApprovalQueue(t *testing.T) {
 
 	dgID := uint(5)
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeApproval, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -442,6 +451,7 @@ func TestQueueManual_ReportsApprovalSaveFailure(t *testing.T) {
 	svc := newTestDeletionService(newTestBus(t), NewAuditLogService(setupTestDB(t)))
 	dgID := uint(5)
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeApproval, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -471,6 +481,7 @@ func TestQueueManual_ClientFailureSkipsItem(t *testing.T) {
 
 	dgID := uint(3)
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeAuto, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -503,6 +514,7 @@ func TestQueueManual_ClientFailureSkipsItem(t *testing.T) {
 func TestQueueManual_MissingIdentityFails(t *testing.T) {
 	svc := newTestDeletionService(newTestBus(t), NewAuditLogService(setupTestDB(t)))
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeAuto},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -533,6 +545,7 @@ func TestQueueManual_ReportsQueueFullSkipped(t *testing.T) {
 
 	dgID := uint(3)
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeAuto, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -572,6 +585,7 @@ func (*failingGroupResolver) ResolveForItem(uint, string) (*db.DiskGroup, error)
 func TestQueueManual_UnresolvedDiskGroupFailsClosed(t *testing.T) {
 	svc := newTestDeletionService(newTestBus(t), NewAuditLogService(setupTestDB(t)))
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeAuto},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -624,6 +638,7 @@ func TestQueueManual_RoutesToSunsetHold(t *testing.T) {
 	dgID := uint(7)
 	holds := &mockSunsetHoldCreator{}
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeSunset, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -669,6 +684,7 @@ func TestQueueManual_SunsetAlreadyHeldIsNoop(t *testing.T) {
 	dgID := uint(7)
 	holds := &mockSunsetHoldCreator{held: map[string]bool{db.ItemKey(1, "ext-1"): true}}
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeSunset},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},

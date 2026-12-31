@@ -31,6 +31,7 @@ func TestApprovalService_ExecuteApproval_UsesPerDiskGroupMode(t *testing.T) {
 	// Wire deletion service dependencies (don't Start() — we just inspect the queue)
 	// The DiskGroups mock returns approval mode, and the Clients mock provides a deleter.
 	deletionSvc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeDryRun, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -131,6 +132,7 @@ func TestApprovalService_ExecuteApproval_FallsBackToDefaultMode(t *testing.T) {
 	// Global default is dry-run, deletions enabled. DiskGroups mock returns error
 	// (no group found) so QueueFromApproval falls back to DefaultDiskGroupMode.
 	deletionSvc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeDryRun, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -192,6 +194,7 @@ func TestApprovalService_ExecuteApproval_QueueFullLeavesPending(t *testing.T) {
 	approvalSvc := approval.NewApprovalService(database, bus)
 	deletionSvc := NewDeletionService(bus, NewAuditLogService(database))
 	deletionSvc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeApproval, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},
@@ -256,6 +259,7 @@ func TestApprovalService_ExecuteApproval_RefusesWhenDiskGroupGone(t *testing.T) 
 			bus := newTestBus(t)
 			svc := newTestDeletionService(bus, NewAuditLogService(database))
 			svc.SetDependencies(DeletionDeps{
+				Protection:    noProtection{},
 				Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeAuto},
 				Engine:        &mockEngineStatsWriter{},
 				Metrics:       &mockDeletionStatsWriter{},

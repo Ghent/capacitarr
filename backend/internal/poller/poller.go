@@ -318,6 +318,9 @@ func (p *Poller) prepareContext() (*pollContext, bool) {
 		})
 	}
 
+	// Queued deletions are checked against this data
+	p.reg.Preview.SetLibrary(fetched.allItems)
+
 	// Populate persistent media server ID mapping table
 	if fetched.registry != nil && p.reg.Mapping != nil {
 		p.populateMediaServerMappings(fetched.registry, fetched.allItems)

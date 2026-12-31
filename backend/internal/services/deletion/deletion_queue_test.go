@@ -45,6 +45,7 @@ func TestEnqueue_QueueFullPublishesOnceAndCounts(t *testing.T) {
 	bus := newTestBus(t)
 	svc := newTestDeletionService(bus, NewAuditLogService(database))
 	svc.SetDependencies(DeletionDeps{
+		Protection:    noProtection{},
 		Settings:      &mockSettingsReader{deletionsEnabled: true, deletionQueueDelaySeconds: 300},
 		Engine:        &mockEngineStatsWriter{},
 		Metrics:       &mockDeletionStatsWriter{},

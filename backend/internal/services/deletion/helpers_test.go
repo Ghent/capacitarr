@@ -127,3 +127,8 @@ func (s *AuditLogService) logResult(id uint, action string) error {
 	entry.ID, entry.Action = 0, action
 	return s.Create(entry)
 }
+
+// noProtection is a ProtectionChecker without rules.
+type noProtection struct{}
+
+func (noProtection) FindProtection(uint, string, string) (*Protection, error) { return nil, nil }

@@ -77,6 +77,7 @@ type DeletionService struct {
 	clients          ClientResolver
 	sunsetCleaner    SunsetQueueCleaner
 	sunsetHolds      SunsetHoldCreator
+	protection       ProtectionChecker
 	rateLimiter      *rate.Limiter
 	testGraceDelay   *time.Duration // tests only; overrides preference-based grace
 	checkInterval    time.Duration  // tests only; see integrations.DeleteOptions
@@ -223,6 +224,18 @@ type SunsetHoldCreator interface {
 	QueueUserHold(item db.SunsetQueueItem) (created bool, err error)
 }
 
+// Protection says why a rule protects an item.
+type Protection struct {
+	Reason  string
+	Factors []engine.ScoreFactor
+}
+
+// ProtectionChecker checks an item against the current rules. It returns nil if no rule
+// protects the item, and an error if that cannot be determined.
+type ProtectionChecker interface {
+	FindProtection(integrationID uint, externalID, collectionGroup string) (*Protection, error)
+}
+
 // deletionAuditor is the audit-log surface used by live and dry-run deletes.
 // *AuditLogService implements it; tests inject a stub to simulate write failures.
 type deletionAuditor interface {
@@ -250,6 +263,7 @@ type DeletionDeps struct {
 	Clients       ClientResolver
 	SunsetCleaner SunsetQueueCleaner
 	SunsetHolds   SunsetHoldCreator
+	Protection    ProtectionChecker
 }
 
 // ---------------------------------------------------------------------------
@@ -297,7 +311,7 @@ func (s *DeletionService) Wired() bool {
 	return s.settings != nil && s.engine != nil && s.metrics != nil &&
 		s.approvalReturner != nil && s.approvalSnoozer != nil &&
 		s.diskGroups != nil && s.diskGroupsFull != nil &&
-		s.clients != nil && s.sunsetCleaner != nil
+		s.clients != nil && s.sunsetCleaner != nil && s.protection != nil
 }
 
 // SetDependencies wires cross-service dependencies that cannot be injected
@@ -313,6 +327,7 @@ func (s *DeletionService) SetDependencies(deps DeletionDeps) {
 	s.clients = deps.Clients
 	s.sunsetCleaner = deps.SunsetCleaner
 	s.sunsetHolds = deps.SunsetHolds
+	s.protection = deps.Protection
 }
 
 // Start begins the background deletion worker. Panics if SetDependencies()

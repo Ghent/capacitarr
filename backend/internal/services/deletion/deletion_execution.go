@@ -48,12 +48,7 @@ func (s *DeletionService) executeDryRun(job deleteJob, factorsJSON []byte, delet
 
 	// Return approval queue items to pending after dry-delete so the user
 	// can approve again when deletions are actually enabled.
-	if job.ApprovalEntryID != 0 && s.approvalReturner != nil {
-		if err := s.approvalReturner.ReturnToPending(job.ApprovalEntryID); err != nil {
-			slog.Error("Failed to return dry-deleted item to approval queue",
-				"component", "services", "entryID", job.ApprovalEntryID, "error", err)
-		}
-	}
+	s.returnApproval(job)
 
 	// Kill switch / simulate must not consume a sunset hold. Unclaim expired_at
 	// so status stays pending and labels/posters remain (spec §6.3).
@@ -66,6 +61,17 @@ func (s *DeletionService) executeDryRun(job deleteJob, factorsJSON []byte, delet
 
 	slog.Info("Dry-Delete completed", "component", "services",
 		"media", job.Item.Title, "action", "Dry-Delete", "freed", job.Item.SizeBytes)
+}
+
+// returnApproval makes the approval of a job that deleted nothing pending again.
+func (s *DeletionService) returnApproval(job deleteJob) {
+	if job.ApprovalEntryID == 0 || s.approvalReturner == nil {
+		return
+	}
+	if err := s.approvalReturner.ReturnToPending(job.ApprovalEntryID); err != nil {
+		slog.Error("Failed to return an item to the approval queue",
+			"component", "services", "entryID", job.ApprovalEntryID, "error", err)
+	}
 }
 
 // executeDeletion performs the actual media file deletion via the integration

@@ -38,6 +38,12 @@ func TestEventTypeAndMessage(t *testing.T) {
 			wantMsg: "Deletion cancelled: Firefly",
 		},
 		{
+			name:    "deletion cancelled with a reason",
+			event:   DeletionCancelledEvent{MediaName: "Firefly", Reason: "protected by a rule: Always keep: tag == keep"},
+			wantTyp: "deletion_cancelled",
+			wantMsg: "Deletion cancelled: Firefly (protected by a rule: Always keep: tag == keep)",
+		},
+		{
 			name: "deletion queued",
 			event: DeletionQueuedEvent{
 				MediaName:     "Serenity",
