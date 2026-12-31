@@ -23,6 +23,7 @@ Every notification event has a fixed tier. A channel receives an event if its le
 | Engine Error | Critical | The evaluation engine encountered an error during a run |
 | Threshold Breached | Critical | Disk usage exceeded the configured threshold for a disk group |
 | Disk Choice Needed | Critical | Cleanup is paused, or skips an app, until you choose which disk each app uses |
+| Recycle Bin On | Critical | Cleanup of a disk is paused, because an app there has its recycle bin on, or its setting could not be read |
 | Integration Down | Critical | An integration has failed its connection test |
 | Mode Changed | Important | The execution mode was switched (e.g., dry-run → auto) |
 | Approval Activity | Important | An item was approved or rejected in the approval queue |

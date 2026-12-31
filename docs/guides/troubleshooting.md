@@ -195,7 +195,7 @@ docker logs capacitarr | grep -i "engine\|poller"
 - **Deletions disabled:** The safety guard toggle ("Deletions Enabled") may be off. Even in auto mode, deletions won't execute if this toggle is disabled.
 - **Approval mode:** In approval mode, flagged items are queued for manual review instead of being auto-deleted. Check the Approval Queue for pending items.
 - **Cleanup is paused:** Apps at the same path report different disk sizes or free space. The disk's card on the **Rules** page shows a warning until you [choose the disk of each app](../getting-started/configuration.md#apps-with-the-same-mount-path).
-
+- **An app has its recycle bin on:** Deleted files would still take up space, so cleanup of every disk that the app uses is paused. See [Recycle Bins](../getting-started/configuration.md#recycle-bins) for how to turn it off.
 - **A deletion was not confirmed:** An app has not finished deleting files after 5 minutes without progress. Cleanup of that disk is paused, because its usage may be about to change. It continues once the files are gone, or after a restart of Capacitarr. Check the app's own log, for example for missing file permissions. If you are sure that nothing is being deleted anymore, use **Resume anyway** on the disk's card on the **Rules** page.
 
 ### Resolution

@@ -210,6 +210,23 @@ Some pooled storage, such as ZFS, reports different numbers for one disk. In tha
 
 If you add an app to a path that already has several disks, nothing is cleaned up automatically for that app until you choose its disk.
 
+## Recycle Bins
+
+Radarr, Sonarr, Lidarr, and Readarr can move deleted files to a recycle bin folder instead of deleting them. Those files still take up space. The disk would stay full, and every run would delete more media.
+
+Capacitarr therefore pauses automatic cleanup of every disk that an app with a recycle bin uses, also for the other apps on that disk. This applies to auto, approval, and sunset mode, even if the recycle bin is on another disk. Dry runs still work. So do deletions that you start or approve yourself, but they may not free any space.
+
+To let cleanup continue:
+
+1. Empty the recycle bin folder. The app no longer does this once the recycle bin is off, and leftover files would keep the disk full
+2. In the app, go to **Settings** → **Media Management** and click **Show Advanced**
+3. Clear the **Recycling Bin** field and save
+4. Click **Run Now** in Capacitarr, or wait for the next run
+
+> **Warning:** Without a recycle bin, deleted files cannot be restored. This includes files that the app replaces with an upgrade.
+
+Cleanup is also paused if an app works but its recycle bin setting cannot be read. It continues once a run can read the setting and the recycle bin is off.
+
 ## Approval Queue
 
 When the engine mode is set to **Approval**, items that meet deletion criteria are placed in the `approval_queue` table instead of being deleted automatically. A user must explicitly approve each item before deletion proceeds.
