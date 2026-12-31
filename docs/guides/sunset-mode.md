@@ -65,6 +65,8 @@ Changing a disk group out of sunset cancels that group's sunset holds and restor
 
 The sunset queue holds all items that are scheduled for future deletion. Each item has a `deletionDate` calculated from the time it entered the queue plus the configured `sunsetDays` countdown.
 
+Items in the queue are still on the disk, so an engine run counts them when it works out how many more to add. It skips snoozed and saved items, and adds the next ones instead.
+
 ### Queue States
 
 | Status | Description |

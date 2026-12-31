@@ -84,6 +84,18 @@ func TestEventTypeAndMessage(t *testing.T) {
 			wantMsg: "Deletion queue full (500 items) — rejected Serenity",
 		},
 		{
+			name:    "target not reached",
+			event:   TargetNotReachedEvent{DiskGroupID: 1, MountPath: "/movies", MissingBytes: 3 << 29, Skipped: 2, Failed: 1},
+			wantTyp: "target_not_reached",
+			wantMsg: "Could not free enough on /movies: 1.5 GB more needed (skipped: 2, failed: 1)",
+		},
+		{
+			name:    "target almost reached",
+			event:   TargetNotReachedEvent{DiskGroupID: 1, MountPath: "/movies", MissingBytes: 5 << 20},
+			wantTyp: "target_not_reached",
+			wantMsg: "Could not free enough on /movies: 5.0 MB more needed (skipped: 0, failed: 0)",
+		},
+		{
 			name: "approval returned to pending",
 			event: ApprovalReturnedToPendingEvent{
 				EntryID:   1,

@@ -69,6 +69,9 @@ Digest titles vary by execution mode:
 | **Dry-run** | 🔍 Dry-Run Complete | `Candidates X of Y items in Z.Zs — Would free N.N GB` |
 | **Approval** | 📋 Items Queued for Approval | `Queued X of Y items in Z.Zs — Potential N.N GB` |
 | *(no action needed)* | ✅ All Clear | `Evaluated X items — no action needed` |
+| *(any mode)* | ⚠️ Could Not Free Enough | `… · could not free enough, N.N GB more needed` |
+
+The last one means that the disk stays above its target. The activity feed shows how many items were skipped or failed. Check your snoozes and "always keep" rules, or whether something else fills the disk.
 
 Auto-mode digests also include a disk usage progress bar showing the before/after usage percentage and target. If a newer Capacitarr version is available, a version banner is appended to the digest.
 

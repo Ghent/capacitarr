@@ -716,7 +716,7 @@ func TestEvaluateSunsetMode_QueuesBetweenTargetAndCritical(t *testing.T) {
 	p.evaluateDiskGroup(group, items, nil, prefs, weights)
 
 	// All 3 items should be queued: budget is 20 GB (80%-60%), items total 24 GB.
-	// CandidatesForDeletion stops after accumulating >= budget, so at minimum
+	// The run stops once it selected enough, so at minimum
 	// 2 items (16 GB) should be selected, likely all 3 (reaching 24 GB >= 20 GB).
 	var count int64
 	database.Model(&db.SunsetQueueItem{}).Where("disk_group_id = ?", group.ID).Count(&count)
@@ -853,29 +853,22 @@ func TestEvaluateSunsetMode_EscalateStep3CountsTowardSignalBatchSize(t *testing.
 		t.Fatalf("Failed to create disk group: %v", err)
 	}
 
-	// Large already-held items fill the 30GB hold-budget prefix. Snooze them
-	// so escalate steps 1–2 skip them and cannot meet the 15GB action budget.
+	// Large held items use up the 30GB hold budget, so nothing else gets a countdown.
+	// Their scores have dropped, so escalate steps 1–2 skip them and cannot meet the
+	// 15GB action budget.
+	if err := database.Model(&db.PreferenceSet{}).Where("id = 1").Update("sunset_rescore_enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
 	for _, item := range []db.SunsetQueueItem{
 		{MediaName: "HeldA", MediaType: "movie", IntegrationID: 1, ExternalID: "held-a",
-			SizeBytes: 16_000_000_000, DiskGroupID: group.ID, Trigger: db.TriggerEngine,
+			SizeBytes: 16_000_000_000, Score: 100, DiskGroupID: group.ID, Trigger: db.TriggerEngine,
 			DeletionDate: time.Now().UTC().AddDate(0, 0, 10)},
 		{MediaName: "HeldB", MediaType: "movie", IntegrationID: 1, ExternalID: "held-b",
-			SizeBytes: 16_000_000_000, DiskGroupID: group.ID, Trigger: db.TriggerEngine,
+			SizeBytes: 16_000_000_000, Score: 100, DiskGroupID: group.ID, Trigger: db.TriggerEngine,
 			DeletionDate: time.Now().UTC().AddDate(0, 0, 10)},
 	} {
 		if err := database.Create(&item).Error; err != nil {
 			t.Fatalf("create sunset hold: %v", err)
-		}
-	}
-	snoozedUntil := time.Now().UTC().Add(24 * time.Hour)
-	dgID := group.ID
-	for name, externalID := range map[string]string{"HeldA": "held-a", "HeldB": "held-b"} {
-		if err := database.Create(&db.ApprovalQueueItem{
-			MediaName: name, MediaType: "movie", Status: db.StatusRejected,
-			SnoozedUntil: &snoozedUntil, IntegrationID: 1, ExternalID: externalID,
-			DiskGroupID: &dgID,
-		}).Error; err != nil {
-			t.Fatalf("create snooze: %v", err)
 		}
 	}
 

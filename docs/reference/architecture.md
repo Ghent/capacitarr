@@ -339,7 +339,7 @@ See [notifications.md](../guides/notifications.md) for the full user-facing guid
 | Category | Events |
 |----------|--------|
 | **Engine** | `engine_start`, `engine_complete`, `engine_error`, `manual_run_triggered`, `enrichment_complete` |
-| **Settings** | `settings_changed`, `threshold_changed`, `threshold_breached`, `settings_exported`, `settings_imported` |
+| **Settings** | `settings_changed`, `threshold_changed`, `threshold_breached`, `target_not_reached`, `settings_exported`, `settings_imported` |
 | **Auth** | `login`, `password_changed`, `username_changed`, `api_key_generated` |
 | **Integration** | `integration_added`, `integration_updated`, `integration_removed`, `integration_test_failed`, `integration_recovered`, `integration_recovery_attempt` |
 | **Approval** | `approval_approved`, `approval_rejected`, `approval_unsnoozed`, `approval_bulk_unsnoozed`, `approval_orphans_recovered`, `approval_queue_cleared`, `approval_dismissed`, `approval_queue_reconciled`, `approval_returned_to_pending` |

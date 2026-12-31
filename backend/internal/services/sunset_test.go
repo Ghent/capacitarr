@@ -230,12 +230,22 @@ func TestListSunsettedKeys(t *testing.T) {
 		DiskGroupID: 1, Trigger: db.TriggerEngine, DeletionDate: time.Now().UTC().AddDate(0, 0, 30),
 	})
 
-	keys, err := svc.ListSunsettedKeys(1)
+	if err := database.Create(&db.SunsetQueueItem{
+		MediaName: "Serenity 2", MediaType: "movie", IntegrationID: 1, ExternalID: "ext-3", DiskGroupID: 1,
+		Trigger: db.TriggerEngine, Status: db.SunsetStatusSaved, DeletionDate: time.Now().UTC().AddDate(0, 0, 30),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	keys, saved, err := svc.ListSunsettedKeys(1)
 	if err != nil {
 		t.Fatalf("ListSunsettedKeys returned error: %v", err)
 	}
 	if len(keys) != 2 {
 		t.Fatalf("Expected 2 keys, got %d", len(keys))
+	}
+	if len(saved) != 1 || !saved[db.ItemKey(1, "ext-3")] {
+		t.Errorf("saved = %v, want only the saved item", saved)
 	}
 	if !keys[db.ItemKey(1, "ext-1")] {
 		t.Error("Expected Firefly identity key to be present")

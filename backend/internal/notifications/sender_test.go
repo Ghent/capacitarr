@@ -121,6 +121,7 @@ func TestHasActivity(t *testing.T) {
 		{"sunset saved", GroupDigest{SunsetSaved: 1}, true},
 		{"escalated items", GroupDigest{EscalatedItems: 1}, true},
 		{"queue full skipped", GroupDigest{QueueFullSkipped: 3}, true},
+		{"could not free enough", GroupDigest{MissingBytes: 1}, true},
 		{"no activity", GroupDigest{Evaluated: 100}, false},
 	}
 
@@ -149,6 +150,8 @@ func TestGroupDescription(t *testing.T) {
 		{"dry-run with candidates", GroupDigest{Mode: "dry-run", Candidates: 3, FreedBytes: 8388608000, Evaluated: 50}, "3 candidates"},
 		{"dry-run all clear", GroupDigest{Mode: "dry-run", Evaluated: 50}, "all within threshold"},
 		{"unknown mode", GroupDigest{Mode: "custom", Evaluated: 10}, "Evaluated 10 items"},
+		{"could not free anything", GroupDigest{Mode: "auto", Evaluated: 10, MissingBytes: 1 << 30}, "Evaluated 10 items · could not free enough, 1.0 GB more needed"},
+		{"could not free enough", GroupDigest{Mode: "approval", Candidates: 3, Evaluated: 50, MissingBytes: 1 << 30}, "for approval · could not free enough, 1.0 GB more needed"},
 	}
 
 	for _, tt := range tests {
@@ -565,5 +568,15 @@ func TestTriggerLabel(t *testing.T) {
 				t.Errorf("TriggerLabel(%q) = %q, want %q", tt.alertType, got, tt.expected)
 			}
 		})
+	}
+}
+
+func TestDigestTitle_CouldNotFreeEnough(t *testing.T) {
+	digest := CycleDigest{Groups: []GroupDigest{{Mode: ModeAuto, Candidates: 2}, {Mode: ModeAuto, MissingBytes: 1}}}
+	if got := digestTitle(digest); got != titleNotEnough {
+		t.Errorf("digestTitle() = %q, want %q", got, titleNotEnough)
+	}
+	if got := digestColor(digest.Groups); got != ColorAmber {
+		t.Errorf("digestColor() = %x, want %x", got, ColorAmber)
 	}
 }

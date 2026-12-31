@@ -453,20 +453,26 @@ func (s *SunsetService) QueueUserHold(item db.SunsetQueueItem) (bool, error) {
 	return true, nil
 }
 
-// ListSunsettedKeys returns db.ItemKey keys for O(1) lookups.
-func (s *SunsetService) ListSunsettedKeys(diskGroupID uint) (map[string]bool, error) {
+// ListSunsettedKeys returns the items in the sunset queue of a disk group, by
+// db.ItemKey. Held items will be deleted. Saved items stay, and are only shown until
+// CleanupSaved removes them.
+func (s *SunsetService) ListSunsettedKeys(diskGroupID uint) (held, saved map[string]bool, err error) {
 	var items []db.SunsetQueueItem
-	err := s.db.Select("integration_id, external_id").
-		Where("disk_group_id = ?", diskGroupID).Find(&items).Error
-	if err != nil {
-		return nil, err
+	if err := s.db.Select("integration_id, external_id, status").
+		Where("disk_group_id = ?", diskGroupID).Find(&items).Error; err != nil {
+		return nil, nil, fmt.Errorf("list sunset items: %w", err)
 	}
 
-	keys := make(map[string]bool, len(items))
+	held, saved = make(map[string]bool), make(map[string]bool)
 	for _, item := range items {
-		keys[db.ItemKey(item.IntegrationID, item.ExternalID)] = true
+		key := db.ItemKey(item.IntegrationID, item.ExternalID)
+		if item.Status == db.SunsetStatusSaved {
+			saved[key] = true
+		} else {
+			held[key] = true
+		}
 	}
-	return keys, nil
+	return held, saved, nil
 }
 
 // RefreshLabels re-applies the sunset label to all pending queue items that

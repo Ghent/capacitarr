@@ -2,6 +2,7 @@ package notifications
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"capacitarr/internal/db"
@@ -59,6 +60,7 @@ type GroupDigest struct {
 	EscalatedItems     int     `json:"escalatedItems"`
 	EscalatedBytes     int64   `json:"escalatedBytes"`
 	QueueFullSkipped   int     `json:"queueFullSkipped,omitempty"`
+	MissingBytes       int64   `json:"missingBytes,omitempty"` // Space still needed after the run
 }
 
 // TotalEvaluated returns the sum of Evaluated across all groups.
@@ -184,6 +186,7 @@ const (
 const (
 	titleCleanupComplete = "🧹 Cleanup Complete"
 	titleAllClear        = "✅ All Clear"
+	titleNotEnough       = "⚠️ Could Not Free Enough"
 )
 
 // Discord embed colors.
@@ -246,6 +249,9 @@ func ProgressBar(pct float64, width int) string {
 // digestTitle returns the appropriate title and emoji for a cycle digest
 // based on execution mode and action counts.
 func digestTitle(d CycleDigest) string {
+	if slices.ContainsFunc(d.Groups, func(g GroupDigest) bool { return g.MissingBytes > 0 }) {
+		return titleNotEnough
+	}
 	if d.TotalCandidates() == 0 {
 		return titleAllClear
 	}
@@ -289,22 +295,34 @@ func filterGroups(groups []GroupDigest, level NotificationTier) []GroupDigest {
 func hasActivity(g GroupDigest) bool {
 	return g.Deleted > 0 || g.Candidates > 0 || g.FreedBytes > 0 ||
 		g.SunsetQueued > 0 || g.SunsetExpired > 0 || g.SunsetSaved > 0 ||
-		g.EscalatedItems > 0 || g.QueueFullSkipped > 0
+		g.EscalatedItems > 0 || g.QueueFullSkipped > 0 || g.MissingBytes > 0
 }
 
-// groupDescription returns a mode-specific summary line for a group.
+const allWithinThreshold = " — all within threshold"
+
+// groupDescription returns a summary line for a group.
 func groupDescription(g GroupDigest) string {
+	text := modeDescription(g)
+	if g.MissingBytes > 0 {
+		text = fmt.Sprintf("%s · could not free enough, %s more needed",
+			strings.TrimSuffix(text, allWithinThreshold), HumanSize(g.MissingBytes))
+	}
+	return text
+}
+
+// modeDescription returns a mode-specific summary for a group.
+func modeDescription(g GroupDigest) string {
 	switch g.Mode {
 	case "auto":
 		if g.Deleted > 0 {
 			return fmt.Sprintf("Deleted %d of %d, freeing %s", g.Deleted, g.Evaluated, HumanSize(g.FreedBytes))
 		}
-		return fmt.Sprintf("Evaluated %d items — all within threshold", g.Evaluated)
+		return fmt.Sprintf("Evaluated %d items"+allWithinThreshold, g.Evaluated)
 	case "approval":
 		if g.Candidates > 0 {
 			return fmt.Sprintf("Queued %d of %d for approval", g.Candidates, g.Evaluated)
 		}
-		return fmt.Sprintf("Evaluated %d items — all within threshold", g.Evaluated)
+		return fmt.Sprintf("Evaluated %d items"+allWithinThreshold, g.Evaluated)
 	case "sunset":
 		parts := []string{}
 		if g.SunsetQueued > 0 {
@@ -320,14 +338,14 @@ func groupDescription(g GroupDigest) string {
 			parts = append(parts, fmt.Sprintf("%d force-expired (%s freed)", g.EscalatedItems, HumanSize(g.EscalatedBytes)))
 		}
 		if len(parts) == 0 {
-			return fmt.Sprintf("Evaluated %d items — all within threshold", g.Evaluated)
+			return fmt.Sprintf("Evaluated %d items"+allWithinThreshold, g.Evaluated)
 		}
 		return strings.Join(parts, " · ")
 	case ModeDryRun:
 		if g.Candidates > 0 {
 			return fmt.Sprintf("%d candidates, would free %s", g.Candidates, HumanSize(g.FreedBytes))
 		}
-		return fmt.Sprintf("Evaluated %d items — all within threshold", g.Evaluated)
+		return fmt.Sprintf("Evaluated %d items"+allWithinThreshold, g.Evaluated)
 	default:
 		return fmt.Sprintf("Evaluated %d items", g.Evaluated)
 	}
@@ -357,8 +375,8 @@ func digestColor(groups []GroupDigest) int {
 		}
 	}
 	for _, g := range groups {
-		if g.Deleted > 0 || g.SunsetExpired > 0 {
-			return ColorAmber // items removed
+		if g.Deleted > 0 || g.SunsetExpired > 0 || g.MissingBytes > 0 {
+			return ColorAmber // items removed, or not enough of them
 		}
 	}
 	return ColorGreen // healthy
