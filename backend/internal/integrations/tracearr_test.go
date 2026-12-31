@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testTracearrAPIKey = "test-key"
@@ -207,7 +208,27 @@ func (f *fakeTracearr) client(t *testing.T) *TracearrClient {
 		_ = json.NewEncoder(w).Encode(answer)
 	}))
 	t.Cleanup(srv.Close)
-	return NewTracearrClient(srv.URL, testTracearrAPIKey)
+	client := NewTracearrClient(srv.URL, testTracearrAPIKey)
+	client.interval = 0
+	return client
+}
+
+// Tracearr refuses more than 1,000 requests per minute, which would fail the whole history.
+func TestTracearrClient_GetWatchHistory_LimitsRequests(t *testing.T) {
+	client := (&fakeTracearr{total: 250}).client(t)
+	client.interval = NewTracearrClient("", "").interval
+	if perMinute := time.Minute / client.interval; perMinute != 500 {
+		t.Errorf("Expected at most 500 requests per minute, got %d", perMinute)
+	}
+
+	start := time.Now()
+	if _, err := client.GetWatchHistory(); err != nil {
+		t.Fatalf("GetWatchHistory should succeed: %v", err)
+	}
+	// One request for movies and three for episodes.
+	if took, want := time.Since(start), 3*client.interval; took < want {
+		t.Errorf("Expected 4 requests to take at least %s, took %s", want, took)
+	}
 }
 
 func TestTracearrClient_GetWatchHistory_ReadsEveryPage(t *testing.T) {

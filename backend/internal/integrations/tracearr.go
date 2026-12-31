@@ -23,7 +23,8 @@ type TracearrClient struct {
 	URL    string
 	APIKey string `json:"-"` // Tracearr Public API key (must start with trr_pub_)
 
-	history *TracearrHistory // plays from earlier runs, nil to read all of them
+	history  *TracearrHistory // plays from earlier runs
+	interval time.Duration    // least time between two history requests
 }
 
 // NewTracearrClient creates a new Tracearr API client.
@@ -31,6 +32,9 @@ func NewTracearrClient(url, apiKey string) *TracearrClient {
 	return &TracearrClient{
 		URL:    strings.TrimRight(url, "/"),
 		APIKey: apiKey,
+
+		history:  &TracearrHistory{},
+		interval: time.Minute / tracearrRequestsPerMinute,
 	}
 }
 
@@ -66,6 +70,10 @@ func (t *TracearrClient) TestConnection() error {
 // tracearrPageSize is the most plays that Tracearr returns per request.
 const tracearrPageSize = 100
 
+// tracearrRequestsPerMinute limits how fast the history is read. Tracearr refuses
+// more than 1,000 requests per minute, and one refused request fails the whole history.
+const tracearrRequestsPerMinute = 500
+
 // tracearrHistoryResponse represents the paginated response from the
 // Tracearr Public API /history endpoint.
 type tracearrHistoryResponse struct {
@@ -99,6 +107,8 @@ type TracearrHistory struct {
 	mu     sync.Mutex // held while reading, so that two runs never read the same plays at once
 	source string     // URL and API key that the plays came from
 	plays  map[MediaType]tracearrPlays
+
+	lastRequest time.Time
 }
 
 // tracearrPlays is the complete history of one media type, newest first. Runs
@@ -119,9 +129,6 @@ func (t *TracearrClient) RememberHistory(history *TracearrHistory) {
 // media whose plays are missing would look unwatched and be deleted sooner.
 func (t *TracearrClient) GetWatchHistory() ([]TracearrHistoryItem, error) {
 	history := t.history
-	if history == nil {
-		history = &TracearrHistory{}
-	}
 	history.mu.Lock()
 	defer history.mu.Unlock()
 
@@ -170,6 +177,8 @@ func (t *TracearrClient) readPlays(mediaType MediaType, known []TracearrHistoryI
 	seen := make(map[string]bool)
 
 	for page := 1; ; page++ {
+		time.Sleep(t.interval - time.Since(t.history.lastRequest))
+		t.history.lastRequest = time.Now()
 		body, err := t.doRequest(fmt.Sprintf("/api/v1/public/history?page=%d&pageSize=%d&mediaType=%s", page, tracearrPageSize, mediaType))
 		if err != nil {
 			return tracearrPlays{}, fmt.Errorf("tracearr %s history, page %d: %w", mediaType, page, err)
