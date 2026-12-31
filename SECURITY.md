@@ -70,13 +70,13 @@ Capacitarr is designed as a **self-hosted, single-instance** application for hom
   - Engine manual run: 5 attempts per 5-minute window
 - **Response body limits:** Upstream API responses are capped at 64 MiB via `io.LimitReader` to prevent denial-of-service from oversized responses
 - **Security headers:** All responses include:
-  - `Content-Security-Policy` — restricts resource loading to same-origin with per-request cryptographic nonces for inline scripts (script-src uses nonce-based allowlisting; connect-src, font-src, frame-ancestors, base-uri, form-action are same-origin)
+  - `Content-Security-Policy` — restricts resource loading to same-origin with per-request cryptographic nonces for inline scripts (script-src uses nonce-based allowlisting; font-src, frame-ancestors, base-uri, form-action are same-origin; connect-src also allows `https://plex.tv`, which "Sign in with Plex" contacts from the browser)
   - `Strict-Transport-Security` — HSTS with 2-year max-age (only when `SECURE_COOKIES=true`)
   - `X-Content-Type-Options: nosniff`
   - `X-Frame-Options: DENY`
   - `Referrer-Policy: strict-origin-when-cross-origin`
   - `Permissions-Policy: camera=(), microphone=(), geolocation=()`
-  - `Cross-Origin-Opener-Policy: same-origin`
+  - `Cross-Origin-Opener-Policy: same-origin-allow-popups` — "Sign in with Plex" has to see when its window is closed
   - `Cross-Origin-Resource-Policy: same-origin`
   - `X-Permitted-Cross-Domain-Policies: none`
 

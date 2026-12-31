@@ -42,6 +42,8 @@ func TestSecurityHeaders_CSP(t *testing.T) {
 		"frame-ancestors 'none'",
 		"base-uri 'self'",
 		"form-action 'self'",
+		// "Sign in with Plex" runs in the browser, which has to reach plex.tv
+		"connect-src 'self' https://plex.tv;",
 	}
 	for _, directive := range requiredDirectives {
 		if !strings.Contains(csp, directive) {
@@ -90,7 +92,7 @@ func TestSecurityHeaders_AllPresent(t *testing.T) {
 		"X-Frame-Options":                   "DENY",
 		"Referrer-Policy":                   "strict-origin-when-cross-origin",
 		"Permissions-Policy":                "camera=(), microphone=(), geolocation=()",
-		"Cross-Origin-Opener-Policy":        "same-origin",
+		"Cross-Origin-Opener-Policy":        "same-origin-allow-popups", // Lets "Sign in with Plex" see its window
 		"Cross-Origin-Resource-Policy":      "same-origin",
 		"X-Permitted-Cross-Domain-Policies": "none",
 	}
