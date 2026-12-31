@@ -35,9 +35,14 @@ func (f *flexString) UnmarshalJSON(data []byte) error {
 // and string-encoded numbers. APIs with loose typing (Tautulli/Python,
 // Jellystat/Node.js, Tracearr) may return numeric fields as any of these
 // representations; this type handles all of them by truncating to int64.
+// A null leaves the value unchanged, as encoding/json does for plain numbers.
 type flexInt64 int64
 
 func (f *flexInt64) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		return nil
+	}
+
 	// Use json.Number to handle integers, floats, and scientific notation.
 	var n json.Number
 	if err := json.Unmarshal(data, &n); err == nil {

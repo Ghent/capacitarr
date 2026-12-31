@@ -755,15 +755,8 @@ func (e *TracearrEnricher) Enrich(items []MediaItem) error {
 		if session.User.Username != "" {
 			agg.users[session.User.Username] = true
 		}
-		// Track the most recent session date for LastPlayed.
-		// Tracearr may return ISO 8601 timestamps; gracefully ignore
-		// unparseable or missing date fields (older Tracearr versions).
-		if session.Date != "" {
-			if t, err := time.Parse(time.RFC3339, session.Date); err == nil {
-				if t.After(agg.lastPlayed) {
-					agg.lastPlayed = t
-				}
-			}
+		if session.StartedAt.After(agg.lastPlayed) {
+			agg.lastPlayed = session.StartedAt
 		}
 	}
 

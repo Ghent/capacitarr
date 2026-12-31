@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -107,6 +108,12 @@ type IntegrationService struct {
 	diskGroups     DiskGroupManager
 	healthReporter HealthReporter
 	ruleValueCache *cache.TTLCache
+
+	// tracearrHistories keeps the plays of each Tracearr integration between runs,
+	// because every run creates new clients.
+	tracearrMu        sync.Mutex
+	tracearrHistories map[uint]*integrations.TracearrHistory
+
 	// testClients, when set, are registered by BuildIntegrationRegistry instead
 	// of factory-created HTTP clients. Tests only.
 	testClients map[uint]interface{}
@@ -879,12 +886,28 @@ func (s *IntegrationService) BuildIntegrationRegistry() (*integrations.Integrati
 			continue
 		}
 		client := integrations.CreateClient(cfg.Type, cfg.URL, cfg.APIKey)
+		if tracearr, ok := client.(*integrations.TracearrClient); ok {
+			tracearr.RememberHistory(s.tracearrHistory(cfg.ID))
+		}
 		if client != nil {
 			registry.Register(cfg.ID, client)
 		}
 	}
 
 	return registry, nil
+}
+
+// tracearrHistory returns the remembered plays of a Tracearr integration.
+func (s *IntegrationService) tracearrHistory(id uint) *integrations.TracearrHistory {
+	s.tracearrMu.Lock()
+	defer s.tracearrMu.Unlock()
+	if s.tracearrHistories[id] == nil {
+		if s.tracearrHistories == nil {
+			s.tracearrHistories = make(map[uint]*integrations.TracearrHistory)
+		}
+		s.tracearrHistories[id] = &integrations.TracearrHistory{}
+	}
+	return s.tracearrHistories[id]
 }
 
 // UpdateSyncStatus updates the sync status fields on an integration config.
