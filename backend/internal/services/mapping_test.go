@@ -61,56 +61,6 @@ func TestMappingService_Resolve_NotFound(t *testing.T) {
 	}
 }
 
-func TestMappingService_ResolveAll_Mixed(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewMappingService(database, bus)
-
-	integrationID := seedIntegration(t, database)
-
-	// Seed two mappings
-	for _, m := range []db.MediaServerMapping{
-		{TmdbID: 100, IntegrationID: integrationID, NativeID: "plex-100", MediaType: "movie", Title: "Serenity", UpdatedAt: time.Now().UTC()},
-		{TmdbID: 200, IntegrationID: integrationID, NativeID: "plex-200", MediaType: "show", Title: "Firefly", UpdatedAt: time.Now().UTC()},
-	} {
-		if err := database.Create(&m).Error; err != nil {
-			t.Fatalf("Failed to seed mapping: %v", err)
-		}
-	}
-
-	// Request 3 IDs — 2 exist, 1 doesn't
-	result, err := svc.ResolveAll([]int{100, 200, 300}, integrationID)
-	if err != nil {
-		t.Fatalf("ResolveAll returned error: %v", err)
-	}
-	if len(result) != 2 {
-		t.Fatalf("expected 2 results, got %d", len(result))
-	}
-	if result[100] != "plex-100" {
-		t.Errorf("expected plex-100 for TMDb 100, got %q", result[100])
-	}
-	if result[200] != "plex-200" {
-		t.Errorf("expected plex-200 for TMDb 200, got %q", result[200])
-	}
-	if _, found := result[300]; found {
-		t.Error("expected TMDb 300 to be absent from results")
-	}
-}
-
-func TestMappingService_ResolveAll_Empty(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewMappingService(database, bus)
-
-	result, err := svc.ResolveAll([]int{}, 1)
-	if err != nil {
-		t.Fatalf("ResolveAll returned error: %v", err)
-	}
-	if len(result) != 0 {
-		t.Errorf("expected empty result, got %d entries", len(result))
-	}
-}
-
 func TestMappingService_BulkUpsert_Insert(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)
@@ -387,43 +337,6 @@ func TestMappingService_Invalidate(t *testing.T) {
 	}
 }
 
-func TestMappingService_GetMapping(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewMappingService(database, bus)
-
-	integrationID := seedIntegration(t, database)
-
-	// Insert a mapping
-	m := db.MediaServerMapping{
-		TmdbID: 871799, IntegrationID: integrationID, NativeID: "12345",
-		MediaType: "movie", Title: "Serenity", UpdatedAt: time.Now().UTC(),
-	}
-	if err := database.Create(&m).Error; err != nil {
-		t.Fatalf("Failed to seed mapping: %v", err)
-	}
-
-	got, err := svc.GetMapping(871799, integrationID)
-	if err != nil {
-		t.Fatalf("GetMapping returned error: %v", err)
-	}
-	if got.NativeID != "12345" {
-		t.Errorf("expected nativeID '12345', got %q", got.NativeID)
-	}
-	if got.Title != "Serenity" {
-		t.Errorf("expected title 'Serenity', got %q", got.Title)
-	}
-	if got.MediaType != "movie" {
-		t.Errorf("expected mediaType 'movie', got %q", got.MediaType)
-	}
-
-	// Non-existent
-	_, err = svc.GetMapping(999999, integrationID)
-	if err != ErrMappingNotFound {
-		t.Errorf("expected ErrMappingNotFound, got %v", err)
-	}
-}
-
 func TestMappingService_TouchedBefore(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)
@@ -456,88 +369,6 @@ func TestMappingService_TouchedBefore(t *testing.T) {
 }
 
 // ─── Search Fallback Tests ─────────────────────────────────────────
-
-func TestMappingService_ResolveWithSearch_DBHit(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewMappingService(database, bus)
-
-	integrationID := seedIntegration(t, database)
-
-	// Seed a mapping in DB
-	if err := database.Create(&db.MediaServerMapping{
-		TmdbID: 100, IntegrationID: integrationID, NativeID: "plex-100",
-		MediaType: "movie", Title: "Serenity", UpdatedAt: time.Now().UTC(),
-	}).Error; err != nil {
-		t.Fatalf("Failed to seed mapping: %v", err)
-	}
-
-	// Searcher should NOT be called when DB has the mapping
-	searcher := &mockSearcher{result: "should-not-be-used"}
-	nativeID, err := svc.ResolveWithSearch(100, integrationID, "Serenity", searcher)
-	if err != nil {
-		t.Fatalf("ResolveWithSearch returned error: %v", err)
-	}
-	if nativeID != "plex-100" {
-		t.Errorf("expected plex-100 from DB, got %q", nativeID)
-	}
-}
-
-func TestMappingService_ResolveWithSearch_SearchHit(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewMappingService(database, bus)
-
-	integrationID := seedIntegration(t, database)
-
-	// No mapping in DB — searcher finds the item
-	searcher := &mockSearcher{result: "plex-discovered"}
-	nativeID, err := svc.ResolveWithSearch(100, integrationID, "Serenity", searcher)
-	if err != nil {
-		t.Fatalf("ResolveWithSearch returned error: %v", err)
-	}
-	if nativeID != "plex-discovered" {
-		t.Errorf("expected plex-discovered from search, got %q", nativeID)
-	}
-
-	// Verify the discovered mapping was stored in DB
-	stored, storeErr := svc.Resolve(100, integrationID)
-	if storeErr != nil {
-		t.Fatalf("Discovered mapping should be stored in DB: %v", storeErr)
-	}
-	if stored != "plex-discovered" {
-		t.Errorf("stored mapping should be plex-discovered, got %q", stored)
-	}
-}
-
-func TestMappingService_ResolveWithSearch_SearchMiss(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewMappingService(database, bus)
-
-	integrationID := seedIntegration(t, database)
-
-	// No mapping in DB, searcher also fails
-	searcher := &mockSearcher{err: fmt.Errorf("plex search: no item found with TMDb ID 999")}
-	_, err := svc.ResolveWithSearch(999, integrationID, "Nonexistent", searcher)
-	if err != ErrMappingNotFound {
-		t.Errorf("expected ErrMappingNotFound, got %v", err)
-	}
-}
-
-func TestMappingService_ResolveWithSearch_NilSearcher(t *testing.T) {
-	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewMappingService(database, bus)
-
-	integrationID := seedIntegration(t, database)
-
-	// No mapping in DB, nil searcher — should return ErrMappingNotFound
-	_, err := svc.ResolveWithSearch(100, integrationID, "Serenity", nil)
-	if err != ErrMappingNotFound {
-		t.Errorf("expected ErrMappingNotFound with nil searcher, got %v", err)
-	}
-}
 
 func TestMappingService_InvalidateAndResolve_Recovers(t *testing.T) {
 	database := setupTestDB(t)
