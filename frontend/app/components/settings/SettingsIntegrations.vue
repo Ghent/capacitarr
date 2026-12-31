@@ -36,6 +36,7 @@
   <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
     <UiCard
       v-for="(integration, idx) in integrations"
+      :id="`integration-${integration.id}`"
       :key="integration.id"
       v-motion
       :initial="{ opacity: 0, y: 12 }"
@@ -44,7 +45,13 @@
         y: 0,
         transition: { type: 'spring', stiffness: 260, damping: 24, delay: 80 * idx },
       }"
-      :class="['overflow-hidden transition-opacity', { 'opacity-50': !integration.enabled }]"
+      :class="[
+        'overflow-hidden transition-opacity',
+        {
+          'opacity-50': !integration.enabled,
+          'outline-2 outline-primary': String(integration.id) === linkedIntegration,
+        },
+      ]"
     >
       <UiCardHeader class="border-b border-border">
         <div class="flex items-center justify-between">
@@ -522,6 +529,9 @@ import { formatApiKeyForDisplay, isMaskedApiKey } from '~/utils/apiKeyDisplay';
 const api = useApi();
 const { t } = useI18n();
 
+// The integration that a link such as the one in the error banner points to.
+const linkedIntegration = useRoute().query.integration as string | undefined;
+
 const loading = ref(true);
 const integrations = ref<IntegrationConfig[]>([]);
 const showModal = ref(false);
@@ -834,7 +844,12 @@ async function testFormConnection() {
   }
 }
 
-onMounted(() => {
-  fetchIntegrations();
+onMounted(async () => {
+  await fetchIntegrations();
+  if (!linkedIntegration) return;
+  await nextTick();
+  document
+    .getElementById(`integration-${linkedIntegration}`)
+    ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 });
 </script>

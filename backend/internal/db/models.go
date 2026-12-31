@@ -58,6 +58,11 @@ type DiskGroup struct {
 	// and still take up space, so every run would delete more. Only DiskGroupService
 	// knows them. They are not stored, because every run reads them again.
 	RecycleBins []RecycleBin `gorm:"-" json:"recycleBins,omitempty"`
+
+	// MissingData pauses the group in the same way. Without it, media that a rule or a
+	// collection protects could be deleted. It is the same for every group. Only
+	// DiskGroupService knows it. It is not stored, because every run loads the data again.
+	MissingData []MissingData `gorm:"-" json:"missingData,omitempty"`
 }
 
 // Paused reports whether Capacitarr must not clean up the group by itself. What the
@@ -69,7 +74,7 @@ func (g DiskGroup) Paused() bool {
 
 // HasPauseReason reports whether the group is paused, or would be in another mode.
 func (g DiskGroup) HasPauseReason() bool {
-	return g.AwaitingDiskChoice || len(g.StuckDeletions) > 0 || len(g.RecycleBins) > 0
+	return g.AwaitingDiskChoice || len(g.StuckDeletions) > 0 || len(g.RecycleBins) > 0 || len(g.MissingData) > 0
 }
 
 // RecycleBin is the recycle bin of an integration.
@@ -77,6 +82,13 @@ type RecycleBin struct {
 	IntegrationID uint   `json:"integrationId"`
 	Name          string `json:"name"`    // Name of the integration
 	Unknown       bool   `json:"unknown"` // The integration did not say whether it is on
+}
+
+// MissingData is data that an integration did not provide in the last run.
+type MissingData struct {
+	IntegrationID uint   `json:"integrationId"`
+	Name          string `json:"name"` // Name of the integration
+	Kind          string `json:"kind"` // An integrations.EnrichCap* constant, or integrations.DataMedia
 }
 
 // StuckDeletion is a deletion that an app was asked for but did not confirm.

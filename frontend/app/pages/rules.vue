@@ -59,7 +59,12 @@
 <script setup lang="ts">
 import type { DiskGroup, IntegrationConfig, CustomRule, ScoringFactorWeight } from '~/types/api';
 import { toast } from 'vue-sonner';
-import { EVENT_DELETION_STUCK, EVENT_DISK_GROUP_RESUMED, EVENT_RECYCLE_BIN_ON } from '~/constants';
+import {
+  EVENT_DATA_MISSING,
+  EVENT_DELETION_STUCK,
+  EVENT_DISK_GROUP_RESUMED,
+  EVENT_RECYCLE_BIN_ON,
+} from '~/constants';
 
 const api = useApi();
 const { t } = useI18n();
@@ -97,6 +102,7 @@ const { on: sseOn } = useEventStream();
 onMounted(() => {
   sseOn(EVENT_DELETION_STUCK, refreshDiskGroups, { onUnmounted });
   sseOn(EVENT_RECYCLE_BIN_ON, refreshDiskGroups, { onUnmounted });
+  sseOn(EVENT_DATA_MISSING, refreshDiskGroups, { onUnmounted });
   sseOn(EVENT_DISK_GROUP_RESUMED, refreshDiskGroups, { onUnmounted });
 });
 

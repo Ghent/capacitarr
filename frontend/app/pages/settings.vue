@@ -87,6 +87,9 @@ import SettingsSecurity from '~/components/settings/SettingsSecurity.vue';
 import SettingsDiagnostics from '~/components/settings/SettingsDiagnostics.vue';
 import SettingsAdvanced from '~/components/settings/SettingsAdvanced.vue';
 
+// A link to one integration scrolls to its card, so the page must not jump to the top.
+definePageMeta({ scrollToTop: (to) => !to.query.integration });
+
 const VALID_TABS = [
   'general',
   'integrations',

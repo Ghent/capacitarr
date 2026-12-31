@@ -2,6 +2,7 @@ package integrations
 
 import (
 	"log/slog"
+	"slices"
 	"sort"
 )
 
@@ -14,7 +15,23 @@ const (
 	EnrichCapRequestData = "request_data"
 	// EnrichCapWatchlist identifies enrichers that provide watchlist membership data.
 	EnrichCapWatchlist = "watchlist_data"
+	// EnrichCapCollections identifies enrichers that provide collections.
+	EnrichCapCollections = "collection_data"
+	// EnrichCapLabels identifies enrichers that provide labels.
+	EnrichCapLabels = "label_data"
+	// EnrichCapAddedDates identifies enrichers that correct the date when an item was added.
+	EnrichCapAddedDates = "added_date_data"
 )
+
+// DataMedia is the MissingData kind for the media items of an app.
+const DataMedia = "media"
+
+// MissingData is a kind of data that an integration could not provide. Items then look
+// as if they had none of it, for example as if nobody had requested them.
+type MissingData struct {
+	IntegrationID uint
+	Kind          string // An EnrichCap* constant, or DataMedia
+}
 
 // ─── Enricher interfaces ────────────────────────────────────────────────────
 
@@ -23,8 +40,8 @@ const (
 // Adding a new enrichment source = one file implementing Enricher.
 //
 // New enrichers should also implement EnrichmentCapabilityProvider to declare
-// which enrichment capability they contribute to. This enables the pipeline
-// to detect when all enrichers for a capability have failed.
+// which enrichment capabilities they contribute to. Without that, media could be
+// deleted although a rule would protect it with the data of the failed enricher.
 type Enricher interface {
 	// Name returns the human-readable name for logging.
 	Name() string
@@ -37,11 +54,11 @@ type Enricher interface {
 }
 
 // EnrichmentCapabilityProvider is optionally implemented by enrichers to
-// declare which enrichment capability they contribute to. Used by the
-// pipeline to detect when all enrichers for a capability have failed or
-// produced zero matches. Use the EnrichCap* constants.
+// declare which enrichment capabilities they contribute to. Used by the
+// pipeline to report the data that is missing when they fail. Use the
+// EnrichCap* constants.
 type EnrichmentCapabilityProvider interface {
-	EnrichmentCapability() string
+	EnrichmentCapabilities() []string
 }
 
 // ZeroMatchExempt is optionally implemented by enrichers that should not
@@ -54,7 +71,13 @@ type ZeroMatchExempt interface {
 
 // EnrichmentPipeline runs a sequence of enrichers in priority order.
 type EnrichmentPipeline struct {
-	enrichers []Enricher
+	enrichers []pipelineStep
+	missing   []MissingData // What could not be loaded while building the pipeline
+}
+
+type pipelineStep struct {
+	Enricher
+	integrationID uint // 0 if the enricher uses no integration
 }
 
 // NewEnrichmentPipeline creates an empty pipeline.
@@ -62,34 +85,36 @@ func NewEnrichmentPipeline() *EnrichmentPipeline {
 	return &EnrichmentPipeline{}
 }
 
-// Add registers an enricher in the pipeline.
-func (p *EnrichmentPipeline) Add(e Enricher) {
-	p.enrichers = append(p.enrichers, e)
+// Add registers an enricher that uses no integration.
+func (p *EnrichmentPipeline) Add(e Enricher) { p.AddFrom(0, e) }
+
+// AddFrom registers an enricher with the integration that its data comes from.
+func (p *EnrichmentPipeline) AddFrom(integrationID uint, e Enricher) {
+	p.enrichers = append(p.enrichers, pipelineStep{Enricher: e, integrationID: integrationID})
 }
 
 // EnrichmentStats holds summary statistics from a pipeline run.
 type EnrichmentStats struct {
-	EnrichersRun       int      // Number of enrichers that executed successfully
-	ItemsProcessed     int      // Number of items passed to the pipeline
-	TotalMatches       int      // Estimated total matches (sum of per-item enrichment hits)
-	ZeroMatchers       []string // Enricher names that ran but produced zero matches
-	FailedEnrichers    []string // Enricher names that returned a non-nil error
-	FailedCapabilities []string // Capabilities where ALL enrichers failed or zero-matched
+	EnrichersRun       int           // Number of enrichers that executed successfully
+	ItemsProcessed     int           // Number of items passed to the pipeline
+	TotalMatches       int           // Estimated total matches (sum of per-item enrichment hits)
+	ZeroMatchers       []string      // Enricher names that ran but produced zero matches
+	Missing            []MissingData // What the failed enrichers should have provided
+	FailedCapabilities []string      // Capabilities where ALL enrichers failed
 }
 
 // Run executes all enrichers in priority order. Failures are logged but do not
 // stop the pipeline — subsequent enrichers still run. Returns enrichment stats
 // including capability-level failure detection.
 func (p *EnrichmentPipeline) Run(items []MediaItem) EnrichmentStats {
-	stats := EnrichmentStats{ItemsProcessed: len(items)}
+	stats := EnrichmentStats{ItemsProcessed: len(items), Missing: slices.Clone(p.missing)}
 
 	if len(items) == 0 || len(p.enrichers) == 0 {
 		return stats
 	}
 
 	// Sort by priority (stable sort preserves registration order for same priority)
-	sorted := make([]Enricher, len(p.enrichers))
-	copy(sorted, p.enrichers)
+	sorted := slices.Clone(p.enrichers)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		return sorted[i].Priority() < sorted[j].Priority()
 	})
@@ -104,10 +129,12 @@ func (p *EnrichmentPipeline) Run(items []MediaItem) EnrichmentStats {
 	capErrored := make(map[string]int)
 
 	for _, e := range sorted {
-		// Determine this enricher's capability (if declared)
-		var enrichCap string
-		if ecp, ok := e.(EnrichmentCapabilityProvider); ok {
-			enrichCap = ecp.EnrichmentCapability()
+		// Determine this enricher's capabilities (if declared)
+		var enrichCaps []string
+		if ecp, ok := e.Enricher.(EnrichmentCapabilityProvider); ok {
+			enrichCaps = ecp.EnrichmentCapabilities()
+		}
+		for _, enrichCap := range enrichCaps {
 			capTotal[enrichCap]++
 		}
 
@@ -120,10 +147,10 @@ func (p *EnrichmentPipeline) Run(items []MediaItem) EnrichmentStats {
 			"priority", e.Priority(), "itemCount", len(items))
 		if err := e.Enrich(items); err != nil {
 			slog.Error("Enrichment failed", "component", "enrichment",
-				"enricher", e.Name(), "error", err)
-			stats.FailedEnrichers = append(stats.FailedEnrichers, e.Name())
-			if enrichCap != "" {
+				"enricher", e.Name(), "integrationID", e.integrationID, "error", err)
+			for _, enrichCap := range enrichCaps {
 				capErrored[enrichCap]++
+				stats.Missing = append(stats.Missing, MissingData{IntegrationID: e.integrationID, Kind: enrichCap})
 			}
 			continue
 		}
@@ -140,7 +167,7 @@ func (p *EnrichmentPipeline) Run(items []MediaItem) EnrichmentStats {
 		// reconcile data from other enrichers rather than contributing new field
 		// values, so they are excluded from zero-match detection.
 		skipZeroTrack := false
-		if exempt, ok := e.(ZeroMatchExempt); ok {
+		if exempt, ok := e.Enricher.(ZeroMatchExempt); ok {
 			skipZeroTrack = exempt.SkipZeroMatchTracking()
 		}
 		if delta == 0 && !skipZeroTrack {
@@ -161,7 +188,7 @@ func (p *EnrichmentPipeline) Run(items []MediaItem) EnrichmentStats {
 	slog.Info("Enrichment pipeline complete", "component", "enrichment",
 		"enrichersRun", stats.EnrichersRun, "itemsProcessed", stats.ItemsProcessed,
 		"totalMatches", stats.TotalMatches, "zeroMatchers", len(stats.ZeroMatchers),
-		"failedEnrichers", len(stats.FailedEnrichers),
+		"missing", len(stats.Missing),
 		"failedCapabilities", len(stats.FailedCapabilities))
 
 	return stats
@@ -222,7 +249,7 @@ func BuildFullPipeline(registry *IntegrationRegistry) *EnrichmentPipeline {
 			if mapErr != nil {
 				slog.Error("Failed to build TMDb→RatingKey map from Plex",
 					"component", "enrichment", "integrationID", id, "error", mapErr)
-				continue
+				continue // The plays from Plex itself are missing then too, which the run reports
 			}
 			for key, ratingKey := range plexMap {
 				tmdbToRatingKey[key] = ratingKey
@@ -241,6 +268,9 @@ func BuildFullPipeline(registry *IntegrationRegistry) *EnrichmentPipeline {
 			if mapErr != nil {
 				slog.Error("Failed to build Jellyfin ID→TMDb ID map",
 					"component", "enrichment", "integrationID", id, "error", mapErr)
+				if hasJellystat(registry) {
+					pipeline.missing = append(pipeline.missing, MissingData{IntegrationID: id, Kind: EnrichCapWatchData})
+				}
 				continue
 			}
 			for itemID, key := range jfMap {
@@ -256,4 +286,13 @@ func BuildFullPipeline(registry *IntegrationRegistry) *EnrichmentPipeline {
 	RegisterTracearrEnrichers(pipeline, registry)
 
 	return pipeline
+}
+
+func hasJellystat(registry *IntegrationRegistry) bool {
+	for id := range registry.Connectors() {
+		if _, ok := registry.JellystatClient(id); ok {
+			return true
+		}
+	}
+	return false
 }

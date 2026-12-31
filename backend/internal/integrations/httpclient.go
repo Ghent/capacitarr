@@ -101,11 +101,8 @@ func DoAPIRequestWithHeaderMap(url string, headers map[string]string) ([]byte, e
 	slog.Debug("Integration API response", "component", "integrations", //nolint:gosec // G706: sanitizedURL is safe, status/duration are server-side values
 		"url", sanitizedURL, "status", resp.StatusCode, "duration", time.Since(start).String())
 
-	if resp.StatusCode == 401 {
-		return nil, fmt.Errorf("unauthorized: invalid API key or token")
-	}
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("unexpected status: %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		return nil, statusError(resp.StatusCode)
 	}
 
 	// Limit response body to prevent unbounded memory allocation from

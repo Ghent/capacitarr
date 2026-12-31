@@ -24,6 +24,7 @@ Every notification event has a fixed tier. A channel receives an event if its le
 | Threshold Breached | Critical | Disk usage exceeded the configured threshold for a disk group |
 | Disk Choice Needed | Critical | Cleanup is paused, or skips an app, until you choose which disk each app uses |
 | Recycle Bin On | Critical | Cleanup of a disk is paused, because an app there has its recycle bin on, or its setting could not be read |
+| Data Missing | Critical | Cleanup of all disks is paused, because a service did not provide data that a rule or a collection needs to protect media |
 | Integration Down | Critical | An integration has failed its connection test |
 | Mode Changed | Important | The execution mode was switched (e.g., dry-run → auto) |
 | Approval Activity | Important | An item was approved or rejected in the approval queue |
@@ -89,6 +90,7 @@ Instant alerts fire immediately when their trigger event occurs — they are not
 | **Threshold Breached** | Critical | Disk usage has exceeded the configured threshold for a disk group |
 | **Disk Choice Needed** | Critical | Cleanup is paused, or skips an app, until you choose which disk each app uses |
 | **Recycle Bin On** | Critical | Cleanup of a disk is paused, because an app there has its recycle bin on, or its setting could not be read |
+| **Data Missing** | Critical | Cleanup of all disks is paused, because a service did not provide data that a rule or a collection needs to protect media |
 | **Update Available** | Normal | A newer Capacitarr release was detected on GitHub |
 | **Approval Activity** | Important | An item was approved or rejected in the approval queue |
 | **Integration Down** | Critical | An integration has failed its connection test |

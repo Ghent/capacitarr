@@ -3,8 +3,27 @@ package integrations
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 )
+
+// statusError is an unexpected HTTP status as the answer to a GET request.
+type statusError int
+
+func (e statusError) Error() string {
+	if e == http.StatusUnauthorized {
+		return "unauthorized: invalid API key or token"
+	}
+	return fmt.Sprintf("unexpected status: %d", int(e))
+}
+
+// isRefused reports whether a service answered that it does not have what was asked for,
+// or not for this user. Asking again will not help, unlike with other errors.
+func isRefused(err error) bool {
+	var status statusError
+	return errors.As(err, &status) &&
+		(status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound)
+}
 
 // NotFoundError represents a 404 HTTP response from a media server.
 type NotFoundError struct {

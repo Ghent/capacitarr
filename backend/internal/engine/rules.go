@@ -18,6 +18,30 @@ const (
 	opNotContain = "!contains"
 )
 
+// RequiredData returns the kinds of data from other services that decide whether a rule
+// matches (integrations.EnrichCap* constants). If one is missing, the rule may miss media.
+//
+// Add every new field of matchesRuleWithValue that an enricher fills in.
+func RequiredData(rule db.CustomRule) []string {
+	switch strings.ToLower(rule.Field) {
+	case "playcount", "lastplayed":
+		return []string{integrations.EnrichCapWatchData}
+	case "timeinlibrary":
+		return []string{integrations.EnrichCapAddedDates}
+	case "requested", "requestcount", "requestedby":
+		return []string{integrations.EnrichCapRequestData}
+	case "watchedbyreq":
+		return []string{integrations.EnrichCapRequestData, integrations.EnrichCapWatchData}
+	case "watchlist":
+		return []string{integrations.EnrichCapWatchlist}
+	case "collection", "incollection":
+		return []string{integrations.EnrichCapCollections}
+	case "label", "haslabel":
+		return []string{integrations.EnrichCapLabels}
+	}
+	return nil
+}
+
 // ApplyRulesExported is the exported version of applyRules for use by other packages
 // (e.g. RulesService.GetRuleImpact). Returns (isAbsolutelyProtected, scoreModifier, reasonString, ruleFactors).
 func ApplyRulesExported(item integrations.MediaItem, rules []db.CustomRule) (bool, float64, string, []ScoreFactor) {

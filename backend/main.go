@@ -451,7 +451,7 @@ func main() {
 			h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 			h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 			h.Set("X-Permitted-Cross-Domain-Policies", "none")
-			h.Set("Cross-Origin-Opener-Policy", "same-origin")
+			h.Set("Cross-Origin-Opener-Policy", routes.OpenerPolicy)
 			h.Set("Cross-Origin-Resource-Policy", "same-origin")
 
 			// Content-Security-Policy — single source of truth in routes.BuildCSP().

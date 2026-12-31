@@ -100,6 +100,7 @@ func (s *DiskGroupService) ResumeCleanup(groupID uint) error {
 func (s *DiskGroupService) addPauses(group *db.DiskGroup) {
 	group.StuckDeletions = s.stuck.of(group.ID)
 	group.RecycleBins = s.bins.of(group.ID)
+	group.MissingData = s.missing.all()
 }
 
 // publishResumed does nothing if the group is still paused for another reason.

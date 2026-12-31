@@ -45,7 +45,7 @@
                 {{ $t('rules.chooseDisks') }}
               </UiBadge>
             </NuxtLink>
-            <NuxtLink v-if="group.stuckDeletions?.length || group.recycleBins?.length" to="/rules">
+            <NuxtLink v-if="isPaused" to="/rules">
               <UiBadge variant="destructive" class="text-[10px] px-1.5 py-0">
                 {{ $t(group.mode === MODE_DRY_RUN ? 'dashboard.onlyDryRun' : 'dashboard.paused') }}
               </UiBadge>
@@ -179,6 +179,13 @@ const isStale = computed(() => !!props.group.staleSince);
 /** Whether cleanup waits until the user has chosen which disk each app uses. */
 const needsDiskChoice = computed(
   () => props.group.awaitingDiskChoice || (props.group.undecided?.length ?? 0) > 0,
+);
+
+/** Whether cleanup is paused for a reason that the Rules page explains. */
+const isPaused = computed(() =>
+  [props.group.stuckDeletions, props.group.recycleBins, props.group.missingData].some(
+    (reasons) => (reasons?.length ?? 0) > 0,
+  ),
 );
 
 /** Human-readable "X ago" string for when the group went stale. */

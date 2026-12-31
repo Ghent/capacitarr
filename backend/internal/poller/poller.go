@@ -318,8 +318,14 @@ func (p *Poller) prepareContext() (*pollContext, bool) {
 		})
 	}
 
+	missing := slices.Concat(fetched.missing, enrichStats.Missing)
+	needed := services.NeededData(missing, rules, configs)
+	// Without any media, nobody asked for its data, and nothing can be deleted anyway.
+	if len(fetched.allItems) > 0 {
+		p.reg.DiskGroup.SetMissingData(needed)
+	}
 	// Queued deletions are checked against this data
-	p.reg.Preview.SetLibrary(fetched.allItems)
+	p.reg.Preview.SetLibrary(services.Library{Items: fetched.allItems, Missing: missing, Incomplete: len(needed) > 0})
 
 	// Populate persistent media server ID mapping table
 	if fetched.registry != nil && p.reg.Mapping != nil {

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,7 +11,7 @@ import (
 
 type fakeLibrary []integrations.MediaItem
 
-func (l fakeLibrary) Library() ([]integrations.MediaItem, error) { return l, nil }
+func (l fakeLibrary) Library() (Library, error) { return Library{Items: l}, nil }
 
 func TestFindProtection(t *testing.T) {
 	keep := []string{"keep"}
@@ -74,16 +75,87 @@ func TestFindProtection(t *testing.T) {
 	}
 }
 
-func TestPreviewService_LibraryOutlastsRuleChanges(t *testing.T) {
-	s := NewPreviewService(setupTestDB(t), newTestBus(t))
-	s.SetLibrary([]integrations.MediaItem{{IntegrationID: 1, ExternalID: "1", Labels: []string{"keep"}}})
-	s.InvalidatePreviewCache("rule_created")
+type incompleteLibrary Library
 
-	// A media server is offline, so the label is missing.
-	s.addToLibrary([]integrations.MediaItem{{IntegrationID: 1, ExternalID: "1"}, {IntegrationID: 1, ExternalID: "2"}})
+func (l incompleteLibrary) Library() (Library, error) { return Library(l), nil }
 
-	library, err := s.Library()
-	if err != nil || len(library) != 2 || len(library[0].Labels) != 1 {
-		t.Errorf("library = %+v, %v; want the item with its label and the new one", library, err)
+// If a rule may protect the item with data that is missing, it must not be deleted.
+func TestFindProtection_MissingData(t *testing.T) {
+	database := setupTestDB(t)
+	radarr, sonarr := seedIntegration(t, database), seedIntegration(t, database)
+	rules := NewRulesService(database, newTestBus(t))
+	if _, err := rules.Create(db.CustomRule{
+		IntegrationID: &radarr, Field: "requested", Operator: "==", Value: "true", Effect: effectAlwaysKeep, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name        string
+		missing     string
+		incomplete  bool
+		integration uint
+		group       string
+		wantErr     bool
+	}{
+		{name: "the rule needs it", missing: integrations.EnrichCapRequestData, incomplete: true, integration: radarr, wantErr: true},
+		{name: "the rule is newer than the data", missing: integrations.EnrichCapRequestData, integration: radarr, wantErr: true},
+		{name: "the rule is for another app", missing: integrations.EnrichCapRequestData, incomplete: true, integration: sonarr},
+		{name: "no rule needs it", missing: integrations.EnrichCapLabels, integration: radarr},
+		{name: "another item of the collection may be protected", missing: integrations.EnrichCapRequestData, integration: sonarr, group: "Crew", wantErr: true},
+		{name: "the items of the collection are unknown", missing: integrations.EnrichCapCollections, incomplete: true, integration: sonarr, group: "Crew", wantErr: true},
+		{name: "the collections of another server are unknown", missing: integrations.EnrichCapCollections, integration: sonarr, group: "Crew"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			checker := NewProtectionChecker(rules, incompleteLibrary{
+				Items:      []integrations.MediaItem{{IntegrationID: tt.integration, ExternalID: "1", Collections: []string{"Crew"}}},
+				Missing:    []integrations.MissingData{{IntegrationID: 9, Kind: tt.missing}},
+				Incomplete: tt.incomplete,
+			})
+			protection, err := checker.FindProtection(tt.integration, "1", tt.group)
+			if protection != nil || (err != nil) != tt.wantErr {
+				t.Errorf("got %+v, %v; want an error: %v", protection, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPreviewService_SetLibraryKeepsCompleteData(t *testing.T) {
+	seerr := []integrations.MissingData{{IntegrationID: 9, Kind: integrations.EnrichCapRequestData}}
+	requested := Library{Items: []integrations.MediaItem{{IntegrationID: 1, ExternalID: "1", IsRequested: true}, {IntegrationID: 2, ExternalID: "2"}}}
+	unknown := Library{Items: []integrations.MediaItem{{IntegrationID: 1, ExternalID: "1"}}, Missing: seerr, Incomplete: true}
+	newer := Library{Items: []integrations.MediaItem{{IntegrationID: 1, ExternalID: "3"}}}
+
+	for _, tt := range []struct {
+		name string
+		sets []Library
+		want []string // IDs of the items
+	}{
+		{"complete data is replaced by newer data", []Library{requested, newer}, []string{"3"}},
+		{"complete data outlasts incomplete data", []Library{requested, unknown}, []string{"1", "2"}},
+		{"incomplete data is better than none", []Library{unknown}, []string{"1"}},
+		{"incomplete data is replaced", []Library{unknown, newer}, []string{"3"}},
+		{"data that nothing needs may be missing", []Library{requested, {Items: newer.Items, Missing: seerr}}, []string{"3"}},
+		{"the media of an app that is down stays", []Library{requested, {
+			Items: newer.Items, Missing: []integrations.MissingData{{IntegrationID: 2, Kind: integrations.DataMedia}},
+		}}, []string{"3", "2"}},
+		{"the media of an app that is down goes if it lacks data", []Library{{Items: requested.Items, Missing: seerr}, {
+			Items: newer.Items, Missing: []integrations.MissingData{{IntegrationID: 2, Kind: integrations.DataMedia}},
+		}}, []string{"3"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewPreviewService(setupTestDB(t), newTestBus(t))
+			for _, library := range tt.sets {
+				s.SetLibrary(library)
+				s.InvalidatePreviewCache("rule_created") // Only affects the preview
+			}
+			library, err := s.Library()
+			got := make([]string, 0, len(library.Items))
+			for _, item := range library.Items {
+				got = append(got, item.ExternalID)
+			}
+			if err != nil || !slices.Equal(got, tt.want) {
+				t.Errorf("items = %v (error %v), want %v", got, err, tt.want)
+			}
+		})
 	}
 }

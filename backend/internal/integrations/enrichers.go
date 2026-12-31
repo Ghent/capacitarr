@@ -61,8 +61,10 @@ func (e *BulkWatchEnricher) Name() string { return e.name }
 // Priority implements Enricher.
 func (e *BulkWatchEnricher) Priority() int { return e.priority }
 
-// EnrichmentCapability implements EnrichmentCapabilityProvider.
-func (e *BulkWatchEnricher) EnrichmentCapability() string { return EnrichCapWatchData }
+// EnrichmentCapabilities implements EnrichmentCapabilityProvider.
+func (e *BulkWatchEnricher) EnrichmentCapabilities() []string {
+	return []string{EnrichCapWatchData, EnrichCapAddedDates}
+}
 
 // Enrich implements Enricher by fetching bulk watch data and merging by TMDb ID.
 func (e *BulkWatchEnricher) Enrich(items []MediaItem) error {
@@ -132,8 +134,8 @@ func (e *TautulliEnricher) Name() string { return "Tautulli Watch History" }
 // Priority implements Enricher. Priority 10 is highest for watch data.
 func (e *TautulliEnricher) Priority() int { return 10 }
 
-// EnrichmentCapability implements EnrichmentCapabilityProvider.
-func (e *TautulliEnricher) EnrichmentCapability() string { return EnrichCapWatchData }
+// EnrichmentCapabilities implements EnrichmentCapabilityProvider.
+func (e *TautulliEnricher) EnrichmentCapabilities() []string { return []string{EnrichCapWatchData} }
 
 // Enrich implements Enricher by fetching all Tautulli history in bulk and
 // aggregating by rating key.
@@ -254,8 +256,8 @@ func (e *JellystatEnricher) Name() string { return "Jellystat Watch History" }
 // Priority implements Enricher. Priority 10 is highest for watch data.
 func (e *JellystatEnricher) Priority() int { return 10 }
 
-// EnrichmentCapability implements EnrichmentCapabilityProvider.
-func (e *JellystatEnricher) EnrichmentCapability() string { return EnrichCapWatchData }
+// EnrichmentCapabilities implements EnrichmentCapabilityProvider.
+func (e *JellystatEnricher) EnrichmentCapabilities() []string { return []string{EnrichCapWatchData} }
 
 // Enrich implements Enricher by fetching bulk watch stats from Jellystat and
 // matching items by TMDb ID.
@@ -322,8 +324,8 @@ func (e *RequestEnricher) Name() string { return "Seerr Request Data" }
 // Priority implements Enricher.
 func (e *RequestEnricher) Priority() int { return 30 }
 
-// EnrichmentCapability implements EnrichmentCapabilityProvider.
-func (e *RequestEnricher) EnrichmentCapability() string { return EnrichCapRequestData }
+// EnrichmentCapabilities implements EnrichmentCapabilityProvider.
+func (e *RequestEnricher) EnrichmentCapabilities() []string { return []string{EnrichCapRequestData} }
 
 // Enrich implements Enricher by matching items to media requests via TMDb ID.
 // Aggregates multiple requests per TMDb ID so RequestCount reflects the true
@@ -386,8 +388,8 @@ func (e *WatchlistEnricher) Name() string { return e.name }
 // Priority implements Enricher.
 func (e *WatchlistEnricher) Priority() int { return e.priority }
 
-// EnrichmentCapability implements EnrichmentCapabilityProvider.
-func (e *WatchlistEnricher) EnrichmentCapability() string { return EnrichCapWatchlist }
+// EnrichmentCapabilities implements EnrichmentCapabilityProvider.
+func (e *WatchlistEnricher) EnrichmentCapabilities() []string { return []string{EnrichCapWatchlist} }
 
 // Enrich implements Enricher by applying watchlist flags to items via TMDb ID matching.
 func (e *WatchlistEnricher) Enrich(items []MediaItem) error {
@@ -446,6 +448,9 @@ func (e *CollectionEnricher) Name() string { return e.name }
 
 // Priority implements Enricher.
 func (e *CollectionEnricher) Priority() int { return e.priority }
+
+// EnrichmentCapabilities implements EnrichmentCapabilityProvider.
+func (e *CollectionEnricher) EnrichmentCapabilities() []string { return []string{EnrichCapCollections} }
 
 // Enrich implements Enricher by fetching collection memberships and merging by TMDb ID.
 // Merges collections from this source with any existing collections (e.g., Radarr's native
@@ -525,6 +530,9 @@ func (e *LabelEnricher) Name() string { return e.name }
 
 // Priority implements Enricher.
 func (e *LabelEnricher) Priority() int { return e.priority }
+
+// EnrichmentCapabilities implements EnrichmentCapabilityProvider.
+func (e *LabelEnricher) EnrichmentCapabilities() []string { return []string{EnrichCapLabels} }
 
 // Enrich implements Enricher by fetching label memberships and merging by TMDb ID.
 // Merges labels from this source with any existing labels, deduplicating by name.
@@ -626,29 +634,29 @@ func BuildEnrichmentPipeline(registry *IntegrationRegistry) *EnrichmentPipeline 
 	// Tautulli is registered via factory; we need to detect it.
 	// Since the registry stores clients by interface, we iterate connectors
 	// and check for *TautulliClient.
-	for _, client := range registry.WatchProviders() {
+	for id, client := range registry.WatchProviders() {
 		// WatchDataProviders get bulk enrichers at priority 20 (after Tautulli)
-		pipeline.Add(NewBulkWatchEnricher("Bulk Watch Data", 20, client))
+		pipeline.AddFrom(id, NewBulkWatchEnricher("Bulk Watch Data", 20, client))
 	}
 
 	// Request enrichers (priority 30)
-	for _, provider := range registry.RequestProviders() {
-		pipeline.Add(NewRequestEnricher(provider))
+	for id, provider := range registry.RequestProviders() {
+		pipeline.AddFrom(id, NewRequestEnricher(provider))
 	}
 
 	// Watchlist enrichers (priority 40)
-	for _, provider := range registry.WatchlistProviders() {
-		pipeline.Add(NewWatchlistEnricher("Watchlist/Favorites", 40, provider))
+	for id, provider := range registry.WatchlistProviders() {
+		pipeline.AddFrom(id, NewWatchlistEnricher("Watchlist/Favorites", 40, provider))
 	}
 
 	// Collection enrichers (priority 50 — after watch data, before cross-reference)
 	for id, provider := range registry.CollectionDataProviders() {
-		pipeline.Add(NewCollectionEnricher("Collection Data", 50, id, provider))
+		pipeline.AddFrom(id, NewCollectionEnricher("Collection Data", 50, id, provider))
 	}
 
 	// Label enrichers (priority 55 — after collections, before cross-reference)
 	for id, provider := range registry.LabelDataProviders() {
-		pipeline.Add(NewLabelEnricher("Label Data", 55, id, provider))
+		pipeline.AddFrom(id, NewLabelEnricher("Label Data", 55, id, provider))
 	}
 
 	// Cross-reference enricher always added last (priority 100)
@@ -666,7 +674,7 @@ func BuildEnrichmentPipeline(registry *IntegrationRegistry) *EnrichmentPipeline 
 func RegisterTautulliEnrichers(pipeline *EnrichmentPipeline, registry *IntegrationRegistry, tmdbToRatingKey map[TMDbKey]string) {
 	for id := range registry.Connectors() {
 		if tautulli, ok := registry.TautulliClient(id); ok {
-			pipeline.Add(NewTautulliEnricher(tautulli, tmdbToRatingKey))
+			pipeline.AddFrom(id, NewTautulliEnricher(tautulli, tmdbToRatingKey))
 			slog.Debug("Added TautulliEnricher to pipeline", "component", "enrichment",
 				"integrationID", id, "tmdbMappings", len(tmdbToRatingKey))
 		}
@@ -682,7 +690,7 @@ func RegisterTautulliEnrichers(pipeline *EnrichmentPipeline, registry *Integrati
 func RegisterJellystatEnrichers(pipeline *EnrichmentPipeline, registry *IntegrationRegistry, jellyfinIDToTMDbKey map[string]TMDbKey) {
 	for id := range registry.Connectors() {
 		if jellystat, ok := registry.JellystatClient(id); ok {
-			pipeline.Add(NewJellystatEnricher(jellystat, jellyfinIDToTMDbKey))
+			pipeline.AddFrom(id, NewJellystatEnricher(jellystat, jellyfinIDToTMDbKey))
 			slog.Debug("Added JellystatEnricher to pipeline", "component", "enrichment",
 				"integrationID", id, "jellyfinMappings", len(jellyfinIDToTMDbKey))
 		}
@@ -713,8 +721,8 @@ func (e *TracearrEnricher) Name() string { return "Tracearr Watch History" }
 // Priority implements Enricher. Priority 10 is highest for watch data.
 func (e *TracearrEnricher) Priority() int { return 10 }
 
-// EnrichmentCapability implements EnrichmentCapabilityProvider.
-func (e *TracearrEnricher) EnrichmentCapability() string { return EnrichCapWatchData }
+// EnrichmentCapabilities implements EnrichmentCapabilityProvider.
+func (e *TracearrEnricher) EnrichmentCapabilities() []string { return []string{EnrichCapWatchData} }
 
 // Enrich implements Enricher by fetching session history from Tracearr's Public
 // API and aggregating play counts per title. Matches *arr items by normalized
@@ -808,7 +816,7 @@ var _ Enricher = (*TracearrEnricher)(nil)
 func RegisterTracearrEnrichers(pipeline *EnrichmentPipeline, registry *IntegrationRegistry) {
 	for id := range registry.Connectors() {
 		if tracearr, ok := registry.TracearrClient(id); ok {
-			pipeline.Add(NewTracearrEnricher(tracearr))
+			pipeline.AddFrom(id, NewTracearrEnricher(tracearr))
 			slog.Debug("Added TracearrEnricher to pipeline", "component", "enrichment",
 				"integrationID", id)
 		}

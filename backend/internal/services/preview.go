@@ -109,7 +109,7 @@ type PreviewService struct {
 	// Library data of the last run. Unlike the preview, it outlasts a change of the
 	// rules, because queued deletions are checked against the new rules with it.
 	libraryMu sync.RWMutex
-	library   []integrations.MediaItem
+	library   Library
 
 	// Cache invalidation subscriber
 	invalidCh chan events.Event
@@ -247,46 +247,58 @@ func (s *PreviewService) SetPreviewCache(items []integrations.MediaItem, prefs d
 	})
 }
 
-// SetLibrary replaces the library that queued deletions are checked against. An engine
-// run calls it before it queues anything.
-func (s *PreviewService) SetLibrary(items []integrations.MediaItem) {
-	s.libraryMu.Lock()
-	defer s.libraryMu.Unlock()
-	s.library = slices.Clone(items)
+// Library is the media that queued deletions are checked against.
+type Library struct {
+	Items   []integrations.MediaItem
+	Missing []integrations.MissingData // What the integrations could not provide
+	// Incomplete is true if a rule or a collection needed the missing data to protect media.
+	Incomplete bool
 }
 
-// addToLibrary adds the items that the library does not have yet.
-func (s *PreviewService) addToLibrary(items []integrations.MediaItem) {
+// SetLibrary replaces the library that queued deletions are checked against. An engine
+// run calls it before it queues anything.
+//
+// It keeps the old library if that is complete and the new one is not. Otherwise, media
+// would lose its protection while an integration is down. The media of an app that did
+// not answer also stays, unless it already lacked data. The new library could not tell.
+func (s *PreviewService) SetLibrary(library Library) {
 	s.libraryMu.Lock()
 	defer s.libraryMu.Unlock()
-	known := make(map[string]bool, len(s.library))
-	for _, item := range s.library {
-		known[db.ItemKey(item.IntegrationID, item.ExternalID)] = true
+	if library.Incomplete && len(s.library.Items) > 0 && !s.library.Incomplete {
+		return
 	}
-	// Library hands out the old slice, so do not append to it.
-	merged := slices.Clone(s.library)
-	for _, item := range items {
-		if !known[db.ItemKey(item.IntegrationID, item.ExternalID)] {
-			merged = append(merged, item)
+	library.Items = slices.Clone(library.Items)
+	hadAllData := !slices.ContainsFunc(s.library.Missing, func(m integrations.MissingData) bool { return m.Kind != integrations.DataMedia })
+	for _, old := range s.library.Items {
+		appIsDown := slices.Contains(library.Missing, integrations.MissingData{IntegrationID: old.IntegrationID, Kind: integrations.DataMedia})
+		if appIsDown && hadAllData {
+			library.Items = append(library.Items, old)
 		}
 	}
-	s.library = merged
+	s.library = library
+}
+
+// clearLibrary makes the next check load the library again.
+func (s *PreviewService) clearLibrary() {
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
+	s.library = Library{}
 }
 
 // Library returns the library data of the last run, and loads it if there is none. The
 // caller must not change it.
-func (s *PreviewService) Library() ([]integrations.MediaItem, error) {
-	if library := s.currentLibrary(); library != nil {
+func (s *PreviewService) Library() (Library, error) {
+	if library := s.currentLibrary(); library.Items != nil {
 		return library, nil
 	}
 	// A preview restored from the database lacks the shows of its seasons.
 	if _, err := s.GetPreview(true); err != nil {
-		return nil, err
+		return Library{}, err
 	}
 	return s.currentLibrary(), nil
 }
 
-func (s *PreviewService) currentLibrary() []integrations.MediaItem {
+func (s *PreviewService) currentLibrary() Library {
 	s.libraryMu.RLock()
 	defer s.libraryMu.RUnlock()
 	return s.library
@@ -392,7 +404,7 @@ func (s *PreviewService) runInvalidationListener() {
 		case events.IntegrationAddedEvent:
 			s.InvalidatePreviewCache("integration_added")
 		case events.IntegrationUpdatedEvent:
-			s.SetLibrary(nil) // Its IDs may mean other items now
+			s.clearLibrary() // Its IDs may mean other items now
 			s.InvalidatePreviewCache("integration_updated")
 		case events.IntegrationRemovedEvent:
 			s.InvalidatePreviewCache("integration_removed")
@@ -433,11 +445,11 @@ func (s *PreviewService) buildPreviewFromScratch() (*PreviewResult, error) {
 
 	// Fetch media items from all MediaSources via the registry
 	var allItems []integrations.MediaItem
-	complete := true
+	var missing []integrations.MissingData
 	for id, source := range registry.MediaSources() {
 		items, fetchErr := source.GetMediaItems()
 		if fetchErr != nil {
-			complete = false
+			missing = append(missing, integrations.MissingData{IntegrationID: id, Kind: integrations.DataMedia})
 			continue
 		}
 		for i := range items {
@@ -509,13 +521,8 @@ func (s *PreviewService) buildPreviewFromScratch() (*PreviewResult, error) {
 		evalCtx.FailedEnrichmentCapabilities = failedCaps
 	}
 
-	// Without the data of every service, a rule may not match an item that it protects.
-	// The data from the last run is better then.
-	if complete && len(enrichStats.FailedCapabilities) == 0 {
-		s.SetLibrary(allItems)
-	} else {
-		s.addToLibrary(allItems)
-	}
+	missing = append(missing, enrichStats.Missing...)
+	s.SetLibrary(Library{Items: allItems, Missing: missing, Incomplete: len(NeededData(missing, rules, enabledCfgs)) > 0})
 
 	return s.buildPreview(allItems, prefs, weights, rules, evalCtx), nil
 }
