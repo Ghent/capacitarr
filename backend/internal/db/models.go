@@ -53,13 +53,30 @@ type DiskGroup struct {
 	// so it may still be deleting. Only DiskGroupService knows them. They are not
 	// stored, because after a restart Capacitarr starts over with current data.
 	StuckDeletions []StuckDeletion `gorm:"-" json:"stuckDeletions,omitempty"`
+
+	// RecycleBins pause the group in the same way. Deleted files would be moved there
+	// and still take up space, so every run would delete more. Only DiskGroupService
+	// knows them. They are not stored, because every run reads them again.
+	RecycleBins []RecycleBin `gorm:"-" json:"recycleBins,omitempty"`
 }
 
 // Paused reports whether Capacitarr must not clean up the group by itself. What the
 // user deletes or approves is still deleted. A group in dry-run mode is never paused,
 // because a dry run deletes nothing.
 func (g DiskGroup) Paused() bool {
-	return g.Mode != ModeDryRun && (g.AwaitingDiskChoice || len(g.StuckDeletions) > 0)
+	return g.Mode != ModeDryRun && g.HasPauseReason()
+}
+
+// HasPauseReason reports whether the group is paused, or would be in another mode.
+func (g DiskGroup) HasPauseReason() bool {
+	return g.AwaitingDiskChoice || len(g.StuckDeletions) > 0 || len(g.RecycleBins) > 0
+}
+
+// RecycleBin is the recycle bin of an integration.
+type RecycleBin struct {
+	IntegrationID uint   `json:"integrationId"`
+	Name          string `json:"name"`    // Name of the integration
+	Unknown       bool   `json:"unknown"` // The integration did not say whether it is on
 }
 
 // StuckDeletion is a deletion that an app was asked for but did not confirm.

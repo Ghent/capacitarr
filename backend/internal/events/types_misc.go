@@ -2,6 +2,7 @@ package events
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -124,8 +125,32 @@ func (e DeletionStuckEvent) EventMessage() string {
 	return fmt.Sprintf("Cleanup paused for %s: it is unclear whether the files of %q were deleted", e.MountPath, e.MediaName)
 }
 
+// RecycleBinOnEvent is published when cleanup of a disk group is paused, because an
+// integration there moves deleted files to a recycle bin, or may do so.
+type RecycleBinOnEvent struct {
+	DiskGroupID uint     `json:"diskGroupId"`
+	MountPath   string   `json:"mountPath"`
+	On          []string `json:"on"`      // Names of the integrations with a recycle bin
+	Unknown     []string `json:"unknown"` // Names of those whose setting could not be read
+}
+
+// EventType implements Event.
+func (e RecycleBinOnEvent) EventType() string { return "recycle_bin_on" }
+
+// EventMessage implements Event.
+func (e RecycleBinOnEvent) EventMessage() string {
+	var reasons []string
+	if len(e.On) > 0 {
+		reasons = append(reasons, "the recycle bin is on in "+strings.Join(e.On, ", "))
+	}
+	if len(e.Unknown) > 0 {
+		reasons = append(reasons, "the recycle bin setting could not be read from "+strings.Join(e.Unknown, ", "))
+	}
+	return fmt.Sprintf("Nothing is cleaned up automatically at %s: %s", e.MountPath, strings.Join(reasons, ", and "))
+}
+
 // DiskGroupResumedEvent is published when cleanup of a disk group continues after
-// DeletionStuckEvent.
+// DeletionStuckEvent or RecycleBinOnEvent.
 type DiskGroupResumedEvent struct {
 	DiskGroupID uint   `json:"diskGroupId"`
 	MountPath   string `json:"mountPath"`

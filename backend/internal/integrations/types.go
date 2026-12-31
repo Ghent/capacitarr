@@ -71,6 +71,13 @@ type DiskReporter interface {
 	GetRootFolders() ([]string, error)
 }
 
+// RecycleBinReporter is implemented by integrations that can move deleted files to a
+// recycle bin, where they still take up space.
+type RecycleBinReporter interface {
+	// UsesRecycleBin reports whether the app has its recycle bin on.
+	UsesRecycleBin() (bool, error)
+}
+
 // DeleteOptions carries per-call configuration for media deletion.
 // Passed explicitly to DeleteMediaItem so the interface contract is clear
 // about what behaviour is configurable.

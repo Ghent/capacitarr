@@ -1,6 +1,7 @@
 package poller
 
 import (
+	"cmp"
 	"log/slog"
 	"maps"
 	"slices"
@@ -134,4 +135,32 @@ func usedMounts(fetched fetchResult, integrationID uint, mediaMounts []string) m
 		}
 	}
 	return used
+}
+
+// recycleBinsOn returns the recycle bins of the integrations that use a disk, sorted by
+// integration.
+func recycleBinsOn(diskID db.DiskID, pctx *pollContext, layout db.DiskLayout) []db.RecycleBin {
+	users := make(map[uint]bool)
+	for id := range pctx.assigned.readings[diskID] {
+		users[id] = true
+	}
+	// An integration has no reading if its disks could not be read in this run, but its
+	// items can still be deleted if the user chose its disk.
+	for _, item := range pctx.fetched.allItems {
+		if _, hasBin := pctx.fetched.recycleBins[item.IntegrationID]; hasBin && !users[item.IntegrationID] {
+			if disk, ok := layout.DiskOf(item.IntegrationID, item.Path); ok && disk == diskID {
+				users[item.IntegrationID] = true
+			}
+		}
+	}
+
+	var bins []db.RecycleBin
+	for _, config := range pctx.configs {
+		if bin, ok := pctx.fetched.recycleBins[config.ID]; ok && users[config.ID] {
+			bin.Name = config.Name
+			bins = append(bins, bin)
+		}
+	}
+	slices.SortFunc(bins, func(a, b db.RecycleBin) int { return cmp.Compare(a.IntegrationID, b.IntegrationID) })
+	return bins
 }

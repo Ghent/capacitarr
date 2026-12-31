@@ -1,6 +1,9 @@
 package integrations
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestArrExtractPosterURL(t *testing.T) {
 	const testBaseURL = "https://radarr.example.com:7878"
@@ -143,3 +146,34 @@ func TestResolveArrImageURL(t *testing.T) {
 		})
 	}
 }
+
+func TestArrFetchUsesRecycleBin(t *testing.T) {
+	for _, tt := range []struct {
+		name, body string
+		err        error
+		want       bool
+		wantErr    bool
+	}{
+		{"off", `{"id":1,"recycleBin":"","recycleBinCleanupDays":7}`, nil, false, false},
+		{"blank counts as off in the apps", `{"recycleBin":"  "}`, nil, false, false},
+		{"on", `{"recycleBin":"/data/bin","recycleBinCleanupDays":0}`, nil, true, false},
+		{"field is missing", `{"id":1}`, nil, false, true},
+		{"not JSON", `<html>`, nil, false, true},
+		{"request fails", "", errors.New("unexpected status: 500"), false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := arrFetchUsesRecycleBin(func(endpoint string) ([]byte, error) {
+				if endpoint != "/api/v1/config/mediamanagement" {
+					t.Errorf("requested %s", endpoint)
+				}
+				return []byte(tt.body), tt.err
+			}, "/api/v1")
+			if got != tt.want || (err != nil) != tt.wantErr {
+				t.Errorf("got %v, %v; want %v (error: %v)", got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}
+
+// Each app that deletes files must say whether it has a recycle bin.
+var _ = []RecycleBinReporter{(*SonarrClient)(nil), (*RadarrClient)(nil), (*LidarrClient)(nil), (*ReadarrClient)(nil)}

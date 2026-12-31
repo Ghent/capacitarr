@@ -325,6 +325,14 @@ func writeDiskGroup(line lineWriter, g DiskGroupWithIntegrations, labels map[uin
 	if g.AwaitingDiskChoice {
 		line("  Paused: waiting for a disk choice")
 	}
+	for _, bin := range g.RecycleBins {
+		// The report must not contain the name that the user gave the integration.
+		reason := "the recycle bin is on"
+		if bin.Unknown {
+			reason = "the recycle bin setting could not be read"
+		}
+		line("  Paused: %s in %s", reason, labels[bin.IntegrationID])
+	}
 	line("  Used: %s of %s", reportBytes(g.UsedBytes), reportBytes(g.TotalBytes))
 	if g.TotalBytesOverride != nil && *g.TotalBytesOverride > 0 {
 		line("  Total size override: %s", reportBytes(*g.TotalBytesOverride))

@@ -47,6 +47,11 @@ func (b *arrBaseClient) GetRootFolders() ([]string, error) {
 	return arrFetchRootFolders(b.doRequest, b.APIPrefix)
 }
 
+// UsesRecycleBin implements RecycleBinReporter.
+func (b *arrBaseClient) UsesRecycleBin() (bool, error) {
+	return arrFetchUsesRecycleBin(b.doRequest, b.APIPrefix)
+}
+
 // GetQualityProfiles returns all quality profiles configured in the *arr server.
 func (b *arrBaseClient) GetQualityProfiles() ([]NameValue, error) {
 	return arrFetchQualityProfiles(b.doRequest, b.APIPrefix)

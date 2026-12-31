@@ -3108,6 +3108,14 @@ components:
             while there are any. They are forgotten when Capacitarr restarts
           items:
             $ref: "#/components/schemas/StuckDeletion"
+        recycleBins:
+          type: array
+          description: >-
+            Recycle bins of the integrations on this disk, as of the last run.
+            Automatic cleanup is paused while there are any, because deleted
+            files would still take up space
+          items:
+            $ref: "#/components/schemas/RecycleBin"
         integrations:
           type: array
           items:
@@ -3126,6 +3134,21 @@ components:
           type: string
           format: date-time
       required: [id, mountPath, diskNumber, totalBytes, usedBytes, thresholdPct, targetPct, mode, awaitingDiskChoice]
+
+    RecycleBin:
+      type: object
+      properties:
+        integrationId:
+          type: integer
+        name:
+          type: string
+          description: Name of the integration
+          example: Radarr
+        unknown:
+          type: boolean
+          description: >-
+            True if the integration did not say whether its recycle bin is on
+      required: [integrationId, name, unknown]
 
     StuckDeletion:
       type: object

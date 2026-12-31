@@ -1844,6 +1844,8 @@ export interface components {
             awaitingDiskChoice: boolean;
             /** @description Deletions that an app has not confirmed. Automatic cleanup is paused while there are any. They are forgotten when Capacitarr restarts */
             stuckDeletions?: components["schemas"]["StuckDeletion"][];
+            /** @description Recycle bins of the integrations on this disk, as of the last run. Automatic cleanup is paused while there are any, because deleted files would still take up space */
+            recycleBins?: components["schemas"]["RecycleBin"][];
             integrations?: components["schemas"]["DiskGroupIntegration"][];
             /** @description Integrations at this mount path without a disk. Nothing is cleaned up for them until the user chooses one */
             undecided?: components["schemas"]["DiskGroupIntegration"][];
@@ -1851,6 +1853,16 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+        };
+        RecycleBin: {
+            integrationId: number;
+            /**
+             * @description Name of the integration
+             * @example Radarr
+             */
+            name: string;
+            /** @description True if the integration did not say whether its recycle bin is on */
+            unknown: boolean;
         };
         StuckDeletion: {
             id: number;

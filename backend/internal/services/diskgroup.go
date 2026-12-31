@@ -50,6 +50,7 @@ type DiskGroupService struct {
 	db              *gorm.DB
 	bus             *events.EventBus
 	stuck           stuckDeletions
+	bins            recycleBins
 	settings        SettingsReader            // optional; wired via SetSettingsReader()
 	deletionClearer DeletionQueueGroupClearer // optional; wired via SetDeletionClearer()
 	sunsetExiter    SunsetGroupExiter         // optional; wired via SetSunsetExiter()
@@ -107,7 +108,7 @@ func (s *DiskGroupService) List() ([]db.DiskGroup, error) {
 		return nil, fmt.Errorf("failed to fetch disk groups: %w", err)
 	}
 	for i := range groups {
-		groups[i].StuckDeletions = s.stuck.of(groups[i].ID)
+		s.addPauses(&groups[i])
 	}
 	return groups, nil
 }
@@ -169,7 +170,7 @@ func (s *DiskGroupService) GetByID(id uint) (*db.DiskGroup, error) {
 	if err != nil {
 		return nil, err
 	}
-	group.StuckDeletions = s.stuck.of(id)
+	s.addPauses(group)
 	return group, nil
 }
 
@@ -312,7 +313,7 @@ func (s *DiskGroupService) Upsert(disk integrations.DiskSpace, number int) (*db.
 		}
 	}
 
-	group.StuckDeletions = s.stuck.of(group.ID)
+	s.addPauses(&group)
 	return &group, nil
 }
 
@@ -377,7 +378,7 @@ func (s *DiskGroupService) UpdateThresholds(groupID uint, threshold, target floa
 		TargetPct:    target,
 	})
 
-	group.StuckDeletions = s.stuck.of(group.ID)
+	s.addPauses(group)
 	return group, nil
 }
 

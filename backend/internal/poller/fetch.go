@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"capacitarr/internal/db"
 	"capacitarr/internal/integrations"
 	"capacitarr/internal/services"
 )
@@ -16,6 +17,7 @@ type fetchResult struct {
 	rootFolders    map[uint][]string                          // integration → its root folders
 	mounts         map[uint]map[string]integrations.DiskSpace // integration → mount path → disk space
 	unmeasured     map[uint]bool                              // integrations whose disks could not be read
+	recycleBins    map[uint]db.RecycleBin                     // integrations that have, or may have, a recycle bin
 	registry       *integrations.IntegrationRegistry
 	pipeline       *integrations.EnrichmentPipeline
 	anyDiskSuccess bool // true if at least one disk reporter returned data without error
@@ -36,6 +38,8 @@ type diskFetchResult struct {
 	disks     []integrations.DiskSpace
 	folderErr error
 	diskErr   error
+	bin       bool // The app moves deleted files to a recycle bin
+	binErr    error
 }
 
 // fetchAllIntegrations builds an IntegrationRegistry, fetches media items from
@@ -56,6 +60,7 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 		rootFolders: make(map[uint][]string),
 		mounts:      make(map[uint]map[string]integrations.DiskSpace),
 		unmeasured:  make(map[uint]bool),
+		recycleBins: make(map[uint]db.RecycleBin),
 	}
 
 	// Build the capability-based registry using factory pattern
@@ -113,6 +118,7 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 		}(id, source)
 	}
 	mediaWg.Wait()
+	mediaLoaded := make(map[uint]bool)
 
 	// Process media results sequentially
 	for _, mr := range mediaResults {
@@ -165,6 +171,7 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 		}
 
 		result.allItems = append(result.allItems, items...)
+		mediaLoaded[mr.id] = true
 
 		// Update media stats via service
 		var totalSize int64
@@ -225,6 +232,7 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 						id:        id,
 						folderErr: fmt.Errorf("panic in disk fetch: %v", r),
 						diskErr:   fmt.Errorf("panic in disk fetch: %v", r),
+						binErr:    fmt.Errorf("panic in disk fetch: %v", r),
 					})
 					diskMu.Unlock()
 				}
@@ -238,6 +246,9 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 				folderErr: folderErr,
 				diskErr:   diskErr,
 			}
+			if app, ok := reporter.(integrations.RecycleBinReporter); ok {
+				dr.bin, dr.binErr = app.UsesRecycleBin()
+			}
 			diskMu.Lock()
 			diskResults = append(diskResults, dr)
 			diskMu.Unlock()
@@ -247,6 +258,15 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 
 	// Process disk results sequentially
 	for _, dr := range diskResults {
+		if dr.binErr != nil {
+			slog.Error("Failed to read the recycle bin setting", "component", "poller",
+				"integrationID", dr.id, "error", dr.binErr)
+		}
+		// Without its media, nothing can be deleted through the app. It is probably
+		// offline and must not hold back the others.
+		if unknown := dr.binErr != nil; dr.bin || (unknown && mediaLoaded[dr.id]) {
+			result.recycleBins[dr.id] = db.RecycleBin{IntegrationID: dr.id, Unknown: unknown}
+		}
 		if dr.folderErr != nil {
 			slog.Error("Root folder fetch failed", "component", "poller",
 				"integrationID", dr.id, "error", dr.folderErr)

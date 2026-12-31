@@ -27,6 +27,13 @@ func setupLab(t *testing.T, scenarioName, mode string) (*Poller, *services.Regis
 		t.Fatal(err)
 	}
 	lab := scenario.Build()
+	p, reg := connectLab(t, lab, mode)
+	return p, reg, lab
+}
+
+// connectLab is setupLab for a lab that is not predefined.
+func connectLab(t *testing.T, lab *testlab.Lab, mode string) (*Poller, *services.Registry) {
+	t.Helper()
 	url := labtest.Start(t, lab)
 
 	database, reg := setupPollerTestDB(t)
@@ -54,7 +61,7 @@ func setupLab(t *testing.T, scenarioName, mode string) (*Poller, *services.Regis
 	reg.Deletion.SetTestPace(rate.NewLimiter(rate.Inf, 1), 0)
 	reg.Deletion.Start()
 	t.Cleanup(reg.Deletion.Stop)
-	return New(reg), reg, lab
+	return New(reg), reg
 }
 
 // onlyDiskGroup polls and returns the one disk group that exists afterwards.

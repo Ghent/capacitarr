@@ -3,6 +3,7 @@ package integrations
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -133,6 +134,26 @@ func arrFetchRootFolders(doReq doRequestFunc, apiPrefix string) ([]string, error
 		paths[i] = f.Path
 	}
 	return paths, nil
+}
+
+// arrFetchUsesRecycleBin reports whether a recycle bin folder is set. A missing field
+// is an error, because then nobody knows.
+func arrFetchUsesRecycleBin(doReq doRequestFunc, apiPrefix string) (bool, error) {
+	body, err := doReq(apiPrefix + "/config/mediamanagement")
+	if err != nil {
+		return false, err
+	}
+
+	var config struct {
+		RecycleBin *string `json:"recycleBin"`
+	}
+	if err := json.Unmarshal(body, &config); err != nil {
+		return false, fmt.Errorf("failed to parse media management settings: %w", err)
+	}
+	if config.RecycleBin == nil {
+		return false, errors.New("the media management settings have no recycle bin field")
+	}
+	return strings.TrimSpace(*config.RecycleBin) != "", nil
 }
 
 // arrFetchQualityProfiles fetches quality profiles as NameValue pairs from any *arr service.
