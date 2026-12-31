@@ -291,7 +291,7 @@ func (s *NotificationDispatchService) handle(event events.Event) {
 		s.dispatchAlert(notifications.Alert{
 			Type:  notifications.AlertError,
 			Title: "⚠️ Cleanup Paused — " + e.MountPath,
-			Message: e.EventMessage() + ".\nFiles in a recycle bin still take up space. Turn it off in the app to continue. " +
+			Message: e.EventMessage() + ".\nFiles in a recycle bin still take up space. Empty it, then turn it off in the app to continue. " +
 				"Deletions are then permanent, also when the app replaces a file with an upgrade.",
 		}, eventKindError)
 
