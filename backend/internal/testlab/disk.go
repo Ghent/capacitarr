@@ -36,12 +36,20 @@ func (d *Disk) Space() (total, free int64) {
 
 // store panics if the files do not fit, because the scenario is then wrong.
 func (d *Disk) store(bytes int64) {
+	if !d.tryStore(bytes) {
+		panic(fmt.Sprintf("testlab: %d bytes do not fit on the disk", bytes))
+	}
+}
+
+// tryStore reports whether the files fit, and stores them if they do.
+func (d *Disk) tryStore(bytes int64) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.used+bytes > d.total {
-		panic(fmt.Sprintf("testlab: %d bytes do not fit on a disk with %d of %d bytes used", bytes, d.used, d.total))
+		return false
 	}
 	d.used += bytes
+	return true
 }
 
 func (d *Disk) remove(bytes int64) {

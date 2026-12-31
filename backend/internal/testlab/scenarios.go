@@ -48,6 +48,11 @@ func Scenarios() []Scenario {
 			Summary: "Like nested-paths, but both paths are on one disk, which is 90% full.",
 			Build:   nestedSharedDisk,
 		},
+		{
+			Name:    "recycle-bin",
+			Summary: "Like shared-disk, but Radarr moves deleted files to a recycle bin on the same disk, which frees nothing. See #180.",
+			Build:   recycleBin,
+		},
 	}
 }
 
@@ -75,6 +80,12 @@ func sharedDisk() *Lab {
 			RootFolders: []string{"/media/tv"},
 		}, sampleShows()...)},
 	)
+}
+
+func recycleBin() *Lab {
+	lab := sharedDisk()
+	lab.SetRecycleBin("radarr", "/media/.recycle")
+	return lab
 }
 
 func differentDisks() *Lab {
