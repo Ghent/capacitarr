@@ -410,7 +410,7 @@ func (s *DiskGroupService) onDiskGroupModeChange(group db.DiskGroup, oldMode, ne
 
 	// After in-flight jobs are cancelled: return approved → pending, then
 	// dismiss engine-queued pending/rejected. User-initiated and active
-	// snoozes stay (spec §7.1).
+	// snoozes stay.
 	if oldMode == db.ModeApproval && s.approvalExiter != nil {
 		dismissed, exitErr := s.approvalExiter.Exit(group.ID)
 		if exitErr != nil {

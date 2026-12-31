@@ -376,7 +376,7 @@ func main() {
 
 	slog.Info("Event subscribers started", "component", "main", "subscribers", "activity_persister, notification_dispatch, preview_cache_invalidation")
 
-	// Start the background deletion worker (replaces old init() goroutine)
+	// Start the background deletion worker
 	reg.Deletion.Start()
 
 	// Recover any approvals that were orphaned by a previous shutdown
@@ -402,7 +402,6 @@ func main() {
 
 	// Start integration health monitor — probes all integrations with independent
 	// scheduling (2min for healthy, linear backoff up to 60s for failing).
-	// Replaces both the old RecoveryService and the startup self-test.
 	reg.Health.Start()
 
 	// Initialize Echo instance

@@ -46,32 +46,25 @@ func (s *DeletionService) executeDryRun(job deleteJob, factorsJSON []byte, delet
 	})
 	s.publishProgress()
 
-	// Return approval queue items to pending after dry-delete so the user
-	// can approve again when deletions are actually enabled.
-	s.returnApproval(job)
-
-	// Kill switch / simulate must not consume a sunset hold. Unclaim expired_at
-	// so status stays pending and labels/posters remain (spec §6.3).
-	if job.SunsetQueueItemID != 0 && s.sunsetCleaner != nil {
-		if err := s.sunsetCleaner.UnclaimExpired(job.SunsetQueueItemID); err != nil {
-			slog.Error("Failed to unclaim sunset item after simulated delete",
-				"component", "services", "sunsetItemID", job.SunsetQueueItemID, "error", err)
-		}
-	}
+	// A dry run must not use up the approval or the sunset hold.
+	s.settle(job)
 
 	slog.Info("Dry-Delete completed", "component", "services",
 		"media", job.Item.Title, "action", "Dry-Delete", "freed", job.Item.SizeBytes)
 }
 
-// returnApproval makes the approval of a job that deleted nothing pending again.
-func (s *DeletionService) returnApproval(job deleteJob) {
-	if job.ApprovalEntryID == 0 || s.approvalReturner == nil {
-		return
-	}
-	if err := s.approvalReturner.ReturnToPending(job.ApprovalEntryID); err != nil {
-		slog.Error("Failed to return an item to the approval queue",
-			"component", "services", "entryID", job.ApprovalEntryID, "error", err)
-	}
+// failJob ends a job that did not delete its media because of an error.
+func (s *DeletionService) failJob(job deleteJob, reason string) {
+	s.failed.Add(1)
+	s.batchFailed.Add(1)
+	s.settle(job)
+	s.bus.Publish(events.DeletionFailedEvent{
+		MediaName:     job.Item.Title,
+		MediaType:     string(job.Item.Type),
+		IntegrationID: job.Item.IntegrationID,
+		Error:         reason,
+	})
+	s.publishProgress()
 }
 
 // executeDeletion performs the actual media file deletion via the integration
@@ -82,10 +75,7 @@ func (s *DeletionService) executeDeletion(job deleteJob, factorsJSON []byte) {
 		slog.Error("Deletion job has nil client — cannot perform actual deletion",
 			"component", "services", "media", job.Item.Title,
 			"enqueuedMode", job.EnqueuedMode, "forceDryRun", job.ForceDryRun)
-		s.failed.Add(1)
-		s.batchFailed.Add(1)
-		s.settleHold(job)
-		s.publishProgress()
+		s.failJob(job, "no connection to the app")
 		return
 	}
 	logEntry := db.AuditLogEntry{
@@ -108,10 +98,7 @@ func (s *DeletionService) executeDeletion(job deleteJob, factorsJSON []byte) {
 	if intentErr != nil {
 		slog.Error("Failed to write pending delete audit — aborting live delete",
 			"component", "services", "media", job.Item.Title, "error", intentErr)
-		s.failed.Add(1)
-		s.batchFailed.Add(1)
-		s.settleHold(job)
-		s.publishProgress()
+		s.failJob(job, fmt.Sprintf("write audit log: %v", intentErr))
 		return
 	}
 
@@ -128,16 +115,13 @@ func (s *DeletionService) executeDeletion(job deleteJob, factorsJSON []byte) {
 	case errors.Is(err, integrations.ErrDeletionStuck) && job.DiskGroupID != nil:
 		s.failed.Add(1)
 		s.batchFailed.Add(1)
+		// The app may still delete the media, so CheckStuck decides about the approval.
 		s.settleHold(job)
 		s.pauseForStuck(job, intentID, err)
 		s.publishProgress()
 		return
 	default:
 		slog.Error("Deletion failed", "component", "services", "item", job.Item.Title, "error", err)
-		s.failed.Add(1)
-		s.batchFailed.Add(1)
-		s.settleHold(job)
-
 		// Without a disk group there is nothing to pause, but the result is unknown too.
 		if !errors.Is(err, integrations.ErrDeletionStuck) {
 			if failErr := s.auditLog.LogFailed(intentID); failErr != nil {
@@ -147,8 +131,7 @@ func (s *DeletionService) executeDeletion(job deleteJob, factorsJSON []byte) {
 			}
 		}
 
-		s.publishFailed(job, err)
-		s.publishProgress()
+		s.failJob(job, err.Error())
 		return
 	}
 
@@ -164,15 +147,6 @@ func (s *DeletionService) deleteOptions(job deleteJob) integrations.DeleteOption
 		StallTimeout:       s.stallTimeout,
 		Cancel:             s.stopCh,
 	}
-}
-
-func (s *DeletionService) publishFailed(job deleteJob, err error) {
-	s.bus.Publish(events.DeletionFailedEvent{
-		MediaName:     job.Item.Title,
-		MediaType:     string(job.Item.Type),
-		IntegrationID: job.Item.IntegrationID,
-		Error:         err.Error(),
-	})
 }
 
 func (s *DeletionService) reportNotRemoved(job deleteJob, err error) {

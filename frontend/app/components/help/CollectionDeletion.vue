@@ -104,6 +104,7 @@
       <ul class="list-disc pl-5 space-y-1">
         <li>{{ $t('help.collectionDeletion.safetyKeep') }}</li>
         <li>{{ $t('help.collectionDeletion.safetySnooze') }}</li>
+        <li>{{ $t('help.collectionDeletion.safetyDisks') }}</li>
         <li>{{ $t('help.collectionDeletion.safetyApproval') }}</li>
       </ul>
     </div>

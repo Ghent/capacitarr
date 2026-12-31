@@ -190,7 +190,7 @@ func safetyBackupSections(s ImportSections) ExportSections {
 }
 
 // =============================================================================
-// Import Preview (Phase 3)
+// Import Preview
 // =============================================================================
 
 // RuleResolution describes the match result for a single rule during import preview.

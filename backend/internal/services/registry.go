@@ -147,7 +147,6 @@ func NewRegistry(database *gorm.DB, bus *events.EventBus, cfg *config.Config) *R
 	// Wire IntegrationService's cross-service dependency on DiskGroupService
 	reg.Integration.SetDiskGroupService(diskGroupSvc)
 
-	// Create IntegrationHealthService — replaces RecoveryService.
 	// Health service depends on IntegrationService for DB operations.
 	// IntegrationService depends on health service (via HealthReporter interface)
 	// only for SyncAll connection result reporting.

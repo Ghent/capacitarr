@@ -19,9 +19,7 @@ import (
 var ErrMappingNotFound = errors.New("mapping not found")
 
 // MappingService manages persistent TMDb ID → media server native ID mappings.
-// Replaces the ephemeral in-memory maps previously built by
-// IntegrationRegistry.BuildTMDbToNativeIDMaps(). Mappings are populated during
-// engine poll cycles and consumed by PosterOverlayService and SunsetService for
+// Mappings are populated during engine poll cycles and consumed by PosterOverlayService and SunsetService for
 // label and poster operations.
 type MappingService struct {
 	db *gorm.DB

@@ -20,7 +20,8 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - Dry-run and the other presets must be able to select the same candidates for the same library, weights, and rules. Preview is not dry-run: preview scores the library for the UI, while dry-run admits only after the group is at its evaluate threshold.
 - Hold identity is `(disk_group_id, integration_id, external_id)`, never title plus type. This covers approval and sunset holds, snoozes, and queued deletions. Use `db.ItemKey` within one disk group and `db.HoldKey` across groups.
 - Save an approval before queueing its deletion, so nothing is deleted without a saved approval. If queueing fails, set the item back to pending. `RecoverOrphans` resets approved items at startup.
-- Approval reconcile and below-threshold clearing must keep `user_initiated` holds and active snoozes. Engine-queued pending/rejected items may be dismissed.
+- An approved item stays approved until its deletion ends. If the media was not deleted, the item goes back to pending (`DeletionService.settle`). A stuck deletion keeps its approval, because the app may still delete the media. An engine run must not add an item again while it is approved, or it could be approved twice.
+- Approval reconcile and below-threshold clearing must keep `user_initiated` holds and active snoozes. Engine-queued pending/rejected items may be dismissed. Both happen after all disk groups were evaluated (`Orchestrator.SettleApprovals`), because a run on one disk can add items to the queue of another.
 - An integration can be on several disk groups. Resolve an item's group with `DiskGroupService.ResolveForItem`, which looks up its path in the library, never from the integration alone.
 - Manual delete follows the group's authorization: approval creates a `user_initiated` hold, sunset creates a sunset hold, auto deletes live, dry-run simulates.
 - Reaping a disk group dismisses all of its approval holds.
@@ -51,6 +52,7 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - Backups name integrations by type and name. `BackupService` restores disk choices only if every integration at the path matches, and never guesses. Otherwise it skips the path, because thresholds could end up on the wrong disk.
 - Use `DiskID.String()` when a message names a disk, because the path alone may mean several.
 - A show that has season items is never a candidate, even if its seasons are protected or snoozed. Remove such shows before scoring or selecting anything. To delete whole shows, the seasons are removed instead ("show level only", or a linked sunset group). Match seasons to shows by ID, because titles are not unique.
+- Collection members can be on several disks. The collection is deleted only if every one of those disks is in the same mode as the disk being cleaned and none is paused. Otherwise the whole collection is skipped, never just some members. Each member is queued under its own disk group, and only sizes on the disk being cleaned count toward its target.
 - Approval and sunset stay in separate tables. Do not add a fifth mode pill.
 
 ## Database changes
@@ -110,7 +112,7 @@ Keep these rules when extending `backend/internal/testlab/`:
 ## Frontend composition
 
 1. Pages orchestrate. They do not contain icon/color/label switches or ECharts option builders.
-2. Shared domain maps live in `utils/` (see `diskGroupMode.ts`). New mode or event-type maps go there, not into a page.
+2. Shared domain maps live in `utils/` (see `diskGroupMode.ts`). New mode or event-type maps go there, not into a page. A new backend event type belongs in `ACTIVITY_FEED_EVENT_TYPES`, or in `BACKGROUND_EVENT_TYPES` if it only tells pages to refresh. A test fails if it is in neither.
 3. Feature cards are presentational. They consume composables; they do not register app-lifetime SSE.
 4. Fetch errors go through the error policy below. `console.warn` alone is not an error strategy.
 5. REST calls go through `useApi()` (`GET` / `POST` / `PUT` / `PATCH` / `DELETE` over generated OpenAPI paths). Login, migration, connection health, and EventSource stay on raw ofetch. Do not cast REST responses with `as` — fix the spec instead. SSE payloads may still be cast.

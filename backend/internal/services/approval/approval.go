@@ -206,21 +206,28 @@ func (s *ApprovalService) Dismiss(entryID uint) error {
 // whereIdentity matches the hold identity. IS also matches a NULL disk group.
 const whereIdentity = "disk_group_id IS ? AND integration_id = ? AND external_id = ?"
 
+// unfinished holds the statuses of an item that must not be added again.
+var unfinished = []string{db.StatusPending, db.StatusApproved}
+
 // UpsertPending creates or updates a pending approval queue item.
-// If a pending entry with the same hold identity already exists, it is updated.
-// Returns true if a new entry was created, false if updated.
+// If a pending entry with the same hold identity already exists, it is updated. If the
+// item is already approved, nothing changes, because its deletion is still queued.
+// Returns true if a new entry was created.
 func (s *ApprovalService) UpsertPending(item db.ApprovalQueueItem) (bool, error) {
 	item.Status = db.StatusPending
 	now := time.Now().UTC()
 
 	var existing db.ApprovalQueueItem
 	err := s.db.Where(whereIdentity, item.DiskGroupID, item.IntegrationID, item.ExternalID).
-		Where("status = ?", db.StatusPending).First(&existing).Error
+		Where("status IN ?", unfinished).First(&existing).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, fmt.Errorf("failed to look up pending entry: %w", err)
 	}
 
 	if err == nil {
+		if existing.Status == db.StatusApproved {
+			return false, nil
+		}
 		// Update existing pending entry
 		if err := s.db.Model(&existing).Updates(map[string]any{
 			"media_name":    item.MediaName,
@@ -247,8 +254,8 @@ func (s *ApprovalService) UpsertPending(item db.ApprovalQueueItem) (bool, error)
 }
 
 // BulkUpsertPending creates or updates multiple pending approval queue items in a
-// single transaction. Items are matched on the hold identity with status='pending'.
-// Returns the number of items created and updated.
+// single transaction, matched on the hold identity. Like UpsertPending, it leaves
+// approved items alone. Returns the number of items created and updated.
 func (s *ApprovalService) BulkUpsertPending(items []db.ApprovalQueueItem) (created int, updated int, err error) {
 	if len(items) == 0 {
 		return 0, 0, nil
@@ -257,11 +264,11 @@ func (s *ApprovalService) BulkUpsertPending(items []db.ApprovalQueueItem) (creat
 	now := time.Now().UTC()
 
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		// Step 1: Load existing pending entries for all identities in one query.
+		// Step 1: Load existing entries for all identities in one query.
 		// SQLite doesn't support row-value IN clauses, so we build an OR chain.
 		// For typical batch sizes (10-100 items), this is efficient and avoids N+1.
 		var existing []db.ApprovalQueueItem
-		query := tx.Where("status = ?", db.StatusPending)
+		query := tx.Where("status IN ?", unfinished)
 
 		orConditions := tx.Where("1 = 0") // start with false
 		for _, item := range items {
@@ -270,13 +277,19 @@ func (s *ApprovalService) BulkUpsertPending(items []db.ApprovalQueueItem) (creat
 		query = query.Where(orConditions)
 
 		if err := query.Find(&existing).Error; err != nil {
-			return fmt.Errorf("failed to load existing pending entries: %w", err)
+			return fmt.Errorf("failed to load existing entries: %w", err)
 		}
 
 		// Build lookup map: hold identity → existing entry ID
 		existingMap := make(map[string]uint, len(existing))
+		approved := make(map[string]bool)
 		for _, e := range existing {
-			existingMap[db.HoldKey(e.DiskGroupID, e.IntegrationID, e.ExternalID)] = e.ID
+			key := db.HoldKey(e.DiskGroupID, e.IntegrationID, e.ExternalID)
+			if e.Status == db.StatusApproved {
+				approved[key] = true
+				continue
+			}
+			existingMap[key] = e.ID
 		}
 
 		// Step 2: Partition items into creates and updates
@@ -285,6 +298,9 @@ func (s *ApprovalService) BulkUpsertPending(items []db.ApprovalQueueItem) (creat
 		for i := range items {
 			items[i].Status = db.StatusPending
 			key := db.HoldKey(items[i].DiskGroupID, items[i].IntegrationID, items[i].ExternalID)
+			if approved[key] {
+				continue
+			}
 			if _, exists := existingMap[key]; exists {
 				toUpdate = append(toUpdate, items[i])
 			} else {
@@ -663,7 +679,7 @@ func (s *ApprovalService) ReconcileQueue(diskGroupID uint, neededKeys map[string
 
 	// Collect IDs of stale engine items (not in this cycle's admitted set).
 	// user_initiated is already excluded by ListPendingForDiskGroup; skip
-	// again here so a later query change cannot dismiss a user hold (spec §4.1).
+	// again here so a later query change cannot dismiss a user hold.
 	var staleIDs []uint
 	for _, item := range pending {
 		if item.UserInitiated {
@@ -696,7 +712,7 @@ func (s *ApprovalService) ReconcileQueue(diskGroupID uint, neededKeys map[string
 }
 
 // Exit dismisses engine-queued approval holds for one disk group when leaving
-// approval mode (spec §7.1). Approved rows return to pending first so they are
+// approval mode. Approved rows return to pending first so they are
 // not stuck after the deletion-queue clear, then engine-queued pending/rejected
 // are deleted. user_initiated and active snoozes are kept.
 func (s *ApprovalService) Exit(diskGroupID uint) (int, error) {
@@ -764,24 +780,16 @@ func (s *ApprovalService) RecoverOrphans() (int, error) {
 	return count, nil
 }
 
-// ReturnToPending resets an approved approval queue item back to pending status.
-// This is called by the DeletionService when a dry-deleted item originated from
-// the approval queue, creating the intentional loop: approve → dry-delete →
-// return to pending. The user can then approve again when deletions are enabled.
+// ReturnToPending makes an approved item pending again, because its deletion ended
+// without deleting it: it was a dry run, it failed, or it was cancelled. The user can
+// then approve it again. It does nothing if the item is not approved anymore, for
+// example because the user snoozed it or the disk group left approval mode.
 func (s *ApprovalService) ReturnToPending(entryID uint) error {
-	entry, err := loadEntry(s.db, entryID)
+	entry, err := s.transition(entryID, db.StatusApproved, map[string]any{"status": db.StatusPending})
+	if errors.Is(err, ErrApprovalNotFound) || errors.Is(err, ErrApprovalNotPending) {
+		return nil
+	}
 	if err != nil {
-		return err
-	}
-
-	if entry.Status != db.StatusApproved {
-		return fmt.Errorf("cannot return to pending: entry %d is in %q status, expected %q", entryID, entry.Status, db.StatusApproved)
-	}
-
-	if err := s.db.Model(&entry).Updates(map[string]any{
-		"status":     db.StatusPending,
-		"updated_at": time.Now().UTC(),
-	}).Error; err != nil {
 		return fmt.Errorf("failed to return entry %d to pending: %w", entryID, err)
 	}
 
@@ -791,7 +799,7 @@ func (s *ApprovalService) ReturnToPending(entryID uint) error {
 		MediaType: entry.MediaType,
 	})
 
-	slog.Info("Returned dry-deleted approval item to pending",
+	slog.Info("Returned approval item to pending",
 		"component", "services", "entryID", entryID, "media", entry.MediaName)
 
 	return nil

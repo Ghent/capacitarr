@@ -278,10 +278,8 @@ func (t *TautulliClient) GetShowWatchHistory(ratingKey string) (*TautulliWatchDa
 const tautulliHistoryPageSize = 1000
 
 // getAllHistory fetches the complete watch history from Tautulli in paginated
-// chunks. This replaces the previous per-item GetWatchHistory() pattern which
-// made N individual API calls (one per media item with a TMDb→RatingKey mapping).
-// With 500+ items that was 500+ sequential HTTP requests; this bulk approach
-// reduces it to ceil(totalRecords / 1000) calls — typically 1–20.
+// chunks. That takes 1–20 requests for a typical server, instead of one for each
+// media item.
 //
 // Returns all history entries for in-memory aggregation by the TautulliEnricher.
 func (t *TautulliClient) getAllHistory() ([]tautulliHistoryEntry, error) {

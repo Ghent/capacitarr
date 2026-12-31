@@ -6,11 +6,35 @@ package orchestrator
 // single-threaded.
 type RunAccumulator struct {
 	Groups map[uint]*GroupAccumulator
+
+	// dispatched holds the items that were handed on in this run, by db.ItemKey. A
+	// collection on several disks comes up once for each of them.
+	dispatched map[string]bool
+	approvals  map[uint]*approvalPlan
+}
+
+// approvalPlan is what a run found out about the approval queue of a disk group.
+type approvalPlan struct {
+	needed         map[string]bool // Items the user should decide about, by db.ItemKey
+	evaluated      bool            // False if the queue must be left alone
+	belowThreshold bool
 }
 
 // NewRunAccumulator creates a RunAccumulator with an initialized map.
 func NewRunAccumulator() *RunAccumulator {
-	return &RunAccumulator{Groups: make(map[uint]*GroupAccumulator)}
+	return &RunAccumulator{
+		Groups:     make(map[uint]*GroupAccumulator),
+		dispatched: make(map[string]bool),
+		approvals:  make(map[uint]*approvalPlan),
+	}
+}
+
+// approvalsOf returns the plan for a disk group, creating it if needed.
+func (a *RunAccumulator) approvalsOf(groupID uint) *approvalPlan {
+	if a.approvals[groupID] == nil {
+		a.approvals[groupID] = &approvalPlan{needed: make(map[string]bool)}
+	}
+	return a.approvals[groupID]
 }
 
 // GetOrCreate returns the accumulator for a disk group, creating it if needed.

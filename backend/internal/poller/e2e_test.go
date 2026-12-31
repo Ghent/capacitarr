@@ -167,9 +167,8 @@ func e2eMovie(title, externalID string, size int64, collections ...string) integ
 }
 
 // TestPoller_AutoModeE2E is the single integration test for the live deletion
-// path. Auto-mode evaluate tests historically passed a nil registry so
-// dispatchByMode no-oped; this test registers a real fake *arr and goes
-// through poll() → QueueFromEngine → the deletion worker.
+// path. It registers a fake *arr and goes through poll() → QueueFromEngine → the
+// deletion worker.
 func TestPoller_AutoModeE2E(t *testing.T) {
 	t.Run("overThreshold_autoQueuesAndDeletes", func(t *testing.T) {
 		fx := setupPollerE2E(t, false, []integrations.MediaItem{

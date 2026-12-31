@@ -9,8 +9,8 @@ import (
 )
 
 // ─── Performance benchmarks ─────────────────────────────────────────────────
-// Phase 8 acceptance criteria: analytics aggregation with 10K+ items must
-// complete within 1 second. These benchmarks verify that threshold.
+// Analytics aggregation with 10K+ items must complete within 1 second. These
+// benchmarks verify that threshold.
 
 // generateLargeDataset creates N media items with deterministic diversity of
 // quality profiles, genres, years, and enrichment data. Uses index-based
@@ -109,8 +109,8 @@ func BenchmarkAnalytics_AllEndpoints_10K(b *testing.B) {
 	}
 }
 
-// TestAnalytics_Performance_10K verifies the acceptance criteria:
-// all analytics aggregations complete within 1 second for 10K items.
+// TestAnalytics_Performance_10K verifies that all analytics aggregations complete
+// within 1 second for 10K items.
 func TestAnalytics_Performance_10K(t *testing.T) {
 	items := generateLargeDataset(10_000)
 	watchAnalytics := NewWatchAnalyticsService(&mockPreviewSource{items: items})

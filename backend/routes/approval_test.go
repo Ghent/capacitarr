@@ -141,6 +141,42 @@ func TestApproveQueueItem(t *testing.T) {
 	}
 }
 
+// Only one deletion of an item can be queued at a time. The refused approval must
+// stay pending, so that the user can try again.
+func TestApproveQueueItem_AlreadyBeingDeleted(t *testing.T) {
+	database := testutil.SetupTestDB(t)
+	e := testutil.SetupTestServer(t, database)
+
+	ic := db.IntegrationConfig{
+		Type: "radarr", Name: "Test", URL: "http://localhost:7878", APIKey: "key",
+	}
+	database.Create(&ic)
+
+	var second db.ApprovalQueueItem
+	for i, want := range []int{http.StatusOK, http.StatusConflict} {
+		second = db.ApprovalQueueItem{
+			MediaName: "Serenity", MediaType: "movie",
+			SizeBytes: 5000000, IntegrationID: ic.ID, ExternalID: "42", Status: db.StatusPending,
+			UserInitiated: true, // only a manual delete can have no disk group
+		}
+		if err := database.Create(&second).Error; err != nil {
+			t.Fatal(err)
+		}
+		req := testutil.AuthenticatedRequest(t,
+			http.MethodPost, fmt.Sprintf("/api/approval-queue/%d/approve", second.ID), nil)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("approval %d: got %d, want %d: %s", i+1, rec.Code, want, rec.Body.String())
+		}
+	}
+
+	database.First(&second, second.ID)
+	if second.Status != db.StatusPending {
+		t.Errorf("refused approval is %q, want %q", second.Status, db.StatusPending)
+	}
+}
+
 func TestApproveQueueItem_DeletionsDisabled(t *testing.T) {
 	database := testutil.SetupTestDB(t)
 	e := testutil.SetupTestServer(t, database)

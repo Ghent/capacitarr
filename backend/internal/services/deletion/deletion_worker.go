@@ -258,14 +258,12 @@ func (s *DeletionService) processJob(job deleteJob) {
 	protection, err := s.findProtection(job)
 	if err != nil {
 		s.failUnchecked(job, "check protection rules", err)
-		s.returnApproval(job)
 		return
 	}
 	if protection != nil {
 		// Show the rule in the audit log instead of the old score.
 		job.Score, job.Factors = 0, protection.Factors
 		s.finishCancelled(job, marshalFactors(job), "protected by a rule: "+protection.Reason)
-		s.returnApproval(job)
 		return
 	}
 
@@ -310,16 +308,7 @@ func (s *DeletionService) findProtection(job deleteJob) (*Protection, error) {
 func (s *DeletionService) failUnchecked(job deleteJob, check string, err error) {
 	slog.Error("Failed a safety check — not deleting", "component", "services",
 		"check", check, "media", job.Item.Title, "sunsetItemID", job.SunsetQueueItemID, "error", err)
-	s.failed.Add(1)
-	s.batchFailed.Add(1)
-	s.settleHold(job)
-	s.bus.Publish(events.DeletionFailedEvent{
-		MediaName:     job.Item.Title,
-		MediaType:     string(job.Item.Type),
-		IntegrationID: job.Item.IntegrationID,
-		Error:         fmt.Sprintf("%s: %v", check, err),
-	})
-	s.publishProgress()
+	s.failJob(job, fmt.Sprintf("%s: %v", check, err))
 }
 
 // reasonCancelled is the reason of a job that the user cancelled.
@@ -329,7 +318,7 @@ const reasonCancelled = "job was cancelled"
 func (s *DeletionService) finishCancelled(job deleteJob, factorsJSON []byte, reason string) {
 	s.processed.Add(1)
 	s.batchSucceeded.Add(1)
-	s.settleHold(job)
+	s.settle(job)
 	s.recordCancelled(job, factorsJSON, reason)
 	s.publishProgress()
 }
@@ -393,7 +382,7 @@ func (s *DeletionService) drainRecovering() {
 			abandoned := slices.Collect(maps.Values(s.inFlight))
 			s.queuedMu.Unlock()
 			for _, job := range abandoned {
-				s.settleHold(job)
+				s.settle(job)
 				s.clearInFlight(job)
 			}
 			s.poke()
@@ -415,16 +404,7 @@ func (s *DeletionService) recoverJob(job deleteJob, countedBefore int64) {
 	if s.processed.Load()+s.failed.Load() != countedBefore {
 		return
 	}
-	s.failed.Add(1)
-	s.batchFailed.Add(1)
-	s.settleHold(job)
-	s.bus.Publish(events.DeletionFailedEvent{
-		MediaName:     job.Item.Title,
-		MediaType:     string(job.Item.Type),
-		IntegrationID: job.Item.IntegrationID,
-		Error:         fmt.Sprintf("internal error: %v", r),
-	})
-	s.publishProgress()
+	s.failJob(job, fmt.Sprintf("internal error: %v", r))
 }
 
 // publishProgress publishes a DeletionProgressEvent with the current batch

@@ -76,9 +76,6 @@ func (s *healthState) nextBackoff() time.Duration {
 
 // IntegrationHealthService monitors integration connectivity, tracks health
 // state, and publishes notification events with consecutive-failure gating.
-// It replaces RecoveryService and absorbs all health-related concerns that
-// were previously scattered across the poller, startup self-test, and
-// IntegrationService.
 type IntegrationHealthService struct {
 	integrationSvc *IntegrationService
 	bus            *events.EventBus
@@ -103,12 +100,11 @@ func NewIntegrationHealthService(integrationSvc *IntegrationService, bus *events
 	}
 }
 
-// Start seeds state from DB, runs an initial health check of all integrations
-// (replacing the startup self-test), then begins the background ticker.
+// Start seeds state from DB, runs an initial health check of all integrations,
+// then begins the background ticker.
 func (h *IntegrationHealthService) Start() {
 	h.seed()
 
-	// Initial health check of all integrations (replaces startup self-test).
 	h.checkAll()
 
 	if !h.started.CompareAndSwap(false, true) {
@@ -623,8 +619,7 @@ func (h *IntegrationHealthService) UnhealthyTypes() []string {
 }
 
 // HealthStatus returns the API-facing health snapshot for GET /integrations/health.
-// Returns entries for ALL tracked integrations (healthy and failing), unlike the
-// old RecoveryService which only returned failing ones.
+// Returns entries for ALL tracked integrations (healthy and failing).
 func (h *IntegrationHealthService) HealthStatus() []IntegrationHealthEntry {
 	h.mu.Lock()
 	defer h.mu.Unlock()

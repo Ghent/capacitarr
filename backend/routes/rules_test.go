@@ -193,10 +193,6 @@ func TestCreateProtection_ValidWithEffect(t *testing.T) {
 	}
 }
 
-// TestCreateProtection_ValidWithLegacyTypeIntensity was removed because the
-// deprecated type/intensity fields were removed in the Phase 0 schema rewrite.
-// The effect field is now always required.
-
 func TestCreateProtection_MissingRequiredFields(t *testing.T) {
 	database := testutil.SetupTestDB(t)
 	e := testutil.SetupTestServer(t, database)

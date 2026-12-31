@@ -25,7 +25,7 @@ type ThresholdChangedEvent struct {
 }
 
 // DiskGroupModeChangedEvent is published when a disk group's execution
-// preset changes. Important-tier; per-group (spec §7 / §10.3).
+// preset changes. Important-tier; per-group.
 type DiskGroupModeChangedEvent struct {
 	DiskGroupID uint   `json:"diskGroupId"`
 	MountPath   string `json:"mountPath"`

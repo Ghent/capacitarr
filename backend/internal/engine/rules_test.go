@@ -624,9 +624,6 @@ func TestApplyRules_WeightFactorsHaveNilRuleID(t *testing.T) {
 	}
 }
 
-// TestLegacyEffect removed — legacyEffect() and the deprecated Type/Intensity
-// fields were removed in the service-layer-event-bus refactor.
-
 func TestMatchesRule_LastPlayed(t *testing.T) {
 	recentPlay := time.Now().Add(-5 * 24 * time.Hour) // 5 days ago
 	oldPlay := time.Now().Add(-90 * 24 * time.Hour)   // 90 days ago
@@ -926,8 +923,3 @@ func TestMatchesRule_CollectionMatchedValue(t *testing.T) {
 		t.Errorf("Expected matchedValue '(no collections)', got %q", matchedValue)
 	}
 }
-
-// TestApplyRules_LegacyFallback was removed because the deprecated type/intensity
-// fields were removed in the Phase 0 schema rewrite. Rules now require the
-// effect field (always_keep, prefer_keep, lean_keep, lean_remove, prefer_remove,
-// always_remove). Legacy type/intensity fallback logic no longer exists.

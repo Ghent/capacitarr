@@ -71,6 +71,9 @@ func RegisterApprovalRoutes(g *echo.Group, reg *services.Registry) {
 				slog.Error("Approval refused", "component", "api", "error", err)
 				return apiError(c, http.StatusConflict, "The item's disk group no longer exists. Dismiss this entry instead.")
 			}
+			if errors.Is(err, services.ErrDeletionBusy) {
+				return apiError(c, http.StatusConflict, "This item is already being deleted. Try again when that has finished.")
+			}
 			slog.Error("Approval execution failed", "error", err)
 			return apiError(c, http.StatusInternalServerError, "Failed to approve entry")
 		}

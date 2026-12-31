@@ -93,7 +93,8 @@ test\:ci:
 	docker run --rm --pull missing -v $(CURDIR)/backend:/app $(GO_CACHE_VOLS) -w /app \
 		golang:1.26.12 sh -c "cd /app && go test -race -v ./... -count=1"
 	@echo "→ [test:frontend] vitest (Docker: node:24-alpine)..."
-	docker run --rm --pull missing -e CI=true -v $(CURDIR)/frontend:/app -v /app/node_modules $(NODE_CACHE_VOLS) -w /app \
+	# A test compares the event types with the backend, which it reads from ../backend.
+	docker run --rm --pull missing -e CI=true -v $(CURDIR)/frontend:/app -v $(CURDIR)/backend/internal/events:/backend/internal/events:ro -v /app/node_modules $(NODE_CACHE_VOLS) -w /app \
 		node:24-alpine sh -c "\
 			npm install -g pnpm@10.32.1 --silent && \
 			pnpm install --frozen-lockfile && \

@@ -2,9 +2,9 @@ package orchestrator
 
 import "capacitarr/internal/db"
 
-// DiskGroupPolicy is the §2–§3 binding of a disk-group mode onto the
-// shared machine. Storage stays threshold_pct / sunset_pct / target_pct;
-// these names are the model.
+// DiskGroupPolicy says what a disk group's thresholds mean in its mode. For
+// example, threshold_pct starts a cleanup, but in sunset mode it is the critical
+// level.
 type DiskGroupPolicy struct {
 	Mode            string
 	EvaluateAt      float64
