@@ -10,7 +10,7 @@
     class="mb-6"
   >
     <UiCardHeader>
-      <div class="flex items-center justify-between">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <UiCardTitle>{{ $t('rules.customRules') }}</UiCardTitle>
           <UiCardDescription class="mt-1">
@@ -20,7 +20,7 @@
             {{ $t('rules.orderDisclaimer') }}
           </p>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <UiButton variant="outline" size="sm" @click="goToBackupRestore">
             <component :is="ArchiveIcon" class="w-3.5 h-3.5" />
             {{ $t('rules.backupRestore') }}

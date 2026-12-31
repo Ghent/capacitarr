@@ -17,32 +17,35 @@
 
     <!-- Tabs -->
     <UiTabs v-model="activeTab" class="w-full">
-      <UiTabsList class="mb-6">
-        <UiTabsTrigger value="general">
-          {{ $t('settings.general') }}
-        </UiTabsTrigger>
-        <UiTabsTrigger value="integrations">
-          {{ $t('settings.integrations') }}
-        </UiTabsTrigger>
-        <UiTabsTrigger value="notifications">
-          {{ $t('settings.notifications') }}
-        </UiTabsTrigger>
-        <UiTabsTrigger value="backup">
-          {{ $t('settings.backupRestore') }}
-        </UiTabsTrigger>
-        <UiTabsTrigger value="security">
-          {{ $t('settings.security') }}
-        </UiTabsTrigger>
-        <UiTabsTrigger value="diagnostics">
-          {{ $t('settings.diagnostics') }}
-        </UiTabsTrigger>
-        <UiTabsTrigger
-          value="advanced"
-          class="border-destructive/40 bg-destructive/5 text-destructive hover:bg-destructive/10 data-[state=active]:bg-destructive data-[state=active]:text-white data-[state=active]:border-destructive"
-        >
-          {{ $t('settings.advanced') }}
-        </UiTabsTrigger>
-      </UiTabsList>
+      <!-- Too wide for a phone, so the row scrolls instead of the page. -->
+      <div ref="tabRow" class="mb-6 overflow-x-auto">
+        <UiTabsList>
+          <UiTabsTrigger value="general">
+            {{ $t('settings.general') }}
+          </UiTabsTrigger>
+          <UiTabsTrigger value="integrations">
+            {{ $t('settings.integrations') }}
+          </UiTabsTrigger>
+          <UiTabsTrigger value="notifications">
+            {{ $t('settings.notifications') }}
+          </UiTabsTrigger>
+          <UiTabsTrigger value="backup">
+            {{ $t('settings.backupRestore') }}
+          </UiTabsTrigger>
+          <UiTabsTrigger value="security">
+            {{ $t('settings.security') }}
+          </UiTabsTrigger>
+          <UiTabsTrigger value="diagnostics">
+            {{ $t('settings.diagnostics') }}
+          </UiTabsTrigger>
+          <UiTabsTrigger
+            value="advanced"
+            class="border-destructive/40 bg-destructive/5 text-destructive hover:bg-destructive/10 data-[state=active]:bg-destructive data-[state=active]:text-white data-[state=active]:border-destructive"
+          >
+            {{ $t('settings.advanced') }}
+          </UiTabsTrigger>
+        </UiTabsList>
+      </div>
 
       <UiTabsContent value="general" class="space-y-6">
         <SettingsGeneral />
@@ -109,4 +112,14 @@ const activeTab = ref<SettingsTab>(
 watch(activeTab, (tab) => {
   router.replace({ query: { ...route.query, tab } });
 });
+
+// Keep the selected tab visible if the row scrolls.
+const tabRow = useTemplateRef<HTMLElement>('tabRow');
+function showActiveTab() {
+  tabRow.value
+    ?.querySelector('[role="tab"][data-state="active"]')
+    ?.scrollIntoView({ block: 'nearest', inline: 'center' });
+}
+onMounted(showActiveTab);
+watch(activeTab, showActiveTab, { flush: 'post' });
 </script>

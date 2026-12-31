@@ -82,7 +82,7 @@ function rescheduleByDays(itemId: number, currentDate: string, addDays: number) 
     class="mb-6"
   >
     <UiCardHeader>
-      <div class="flex items-center justify-between">
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <UiCardTitle class="flex items-center gap-2">
             <HourglassIcon class="w-4.5 h-4.5" />
