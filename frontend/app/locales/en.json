@@ -851,6 +851,7 @@
   "help.collectionDeletion.safetyTitle": "Safety features:",
   "help.collectionDeletion.safetyKeep": "If any movie in a collection has an \"always keep\" rule, the entire collection is protected — nothing gets deleted.",
   "help.collectionDeletion.safetySnooze": "If any movie in a collection is snoozed, the entire collection is skipped for that cycle.",
+  "help.collectionDeletion.safetyDisks": "If a collection is spread over several disks, it is only deleted if all of those disks use the same mode and none of them is paused. Otherwise the entire collection is skipped.",
   "help.collectionDeletion.safetyApproval": "In approval mode, collection members appear grouped together. You can approve or reject the entire group at once.",
   "help.collectionDeletion.beforeTitle": "Before you enable this:",
   "help.collectionDeletion.beforeDryRun": "Start with dry-run mode to see what would be deleted without actually removing anything.",

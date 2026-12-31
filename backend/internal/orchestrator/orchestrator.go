@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 	"time"
 
@@ -106,17 +107,18 @@ func (o *Orchestrator) sunsetDepsFor(ectx *evaluationContext) services.SunsetDep
 // Used by expandCollections and dispatchByMode to carry context through the pipeline.
 type processItem struct {
 	item            integrations.MediaItem
+	diskGroupID     uint // The group the item is on, which can differ within a collection
 	score           float64
 	factors         []engine.ScoreFactor
 	collectionGroup string // non-empty if part of a collection
 }
 
-// evaluationContext bundles all per-cycle state needed by the sub-functions
-// extracted from the original god function. Passed by pointer to avoid copying.
+// evaluationContext bundles the state of evaluating one disk group.
 type evaluationContext struct {
 	group      db.DiskGroup
+	acc        *RunAccumulator
 	groupAcc   *GroupAccumulator
-	layout     db.DiskLayout
+	disks      Disks
 	allItems   []integrations.MediaItem
 	registry   *integrations.IntegrationRegistry
 	runStatsID uint
@@ -130,10 +132,14 @@ type evaluationContext struct {
 	sunsettedKeys          map[string]bool
 	expandedCollections    map[string]bool
 	integrationConfigCache map[uint]*db.IntegrationConfig
+	otherGroups            map[uint]bool // Result of mayDeleteFrom, by disk group ID
 
 	// Set when QueueFromEngine hits the in-memory cap. dispatchFiltered
 	// stops sending more items for this disk group.
 	queueFull bool
+	// escalating is set while items are deleted without a countdown, because the
+	// disk is critically full.
+	escalating bool
 	// skipSunsetAdmit is set when ListSunsettedKeys fails. New holds are
 	// skipped; escalate still runs. Step 3 also skips (held set unknown).
 	skipSunsetAdmit bool
@@ -148,9 +154,9 @@ type evaluationContext struct {
 // (score → filter → expand → dispatchByMode). Returns the number of items
 // handed to the executor this cycle (live / dry-run jobs, plus sunset
 // escalate releases). The acc accumulator collects per-run metrics across
-// multiple disk group evaluations. layout holds every disk in this run, so that
-// an item counts toward one group only.
-func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup, layout db.DiskLayout, allItems []integrations.MediaItem, registry *integrations.IntegrationRegistry, runStatsID uint, prefs db.PreferenceSet, weights map[string]int, rules []db.CustomRule, evalCtx *engine.EvaluationContext) int {
+// multiple disk group evaluations. disks holds every disk in this run, so that
+// an item counts toward one group only. Call SettleApprovals after the last group.
+func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup, disks Disks, allItems []integrations.MediaItem, registry *integrations.IntegrationRegistry, runStatsID uint, prefs db.PreferenceSet, weights map[string]int, rules []db.CustomRule, evalCtx *engine.EvaluationContext) int {
 	effectiveTotal := group.EffectiveTotalBytes()
 	if effectiveTotal == 0 {
 		slog.Warn("Disk group effective total is 0, skipping evaluation",
@@ -187,8 +193,9 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 	// Build the shared evaluation context for sub-functions.
 	ectx := &evaluationContext{
 		group:                  group,
+		acc:                    acc,
 		groupAcc:               groupAcc,
-		layout:                 layout,
+		disks:                  disks,
 		allItems:               withoutShowsThatHaveSeasons(allItems),
 		registry:               registry,
 		runStatsID:             runStatsID,
@@ -198,6 +205,8 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 		evalCtx:                evalCtx,
 		expandedCollections:    make(map[string]bool),
 		integrationConfigCache: make(map[uint]*db.IntegrationConfig),
+		otherGroups:            make(map[uint]bool),
+		snoozedKeys:            make(map[string]bool),
 		sunsettedKeys:          make(map[string]bool),
 	}
 
@@ -219,13 +228,8 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 		// Below evaluateAt: approval clears engine-queued holds. Sunset
 		// keeps existing holds (household promise). Dry-run / auto no-op.
 		if group.Mode != db.ModeSunset {
-			if cleared, err := o.approval.ClearQueueForDiskGroup(group.ID); err != nil {
-				slog.Error("Failed to clear approval queue for disk group",
-					"component", "poller", "diskGroupID", group.ID, "error", err)
-			} else if cleared > 0 {
-				slog.Info("Approval queue cleared for disk group (below threshold)",
-					"component", "poller", "mount", group.MountPath, "cleared", cleared)
-			}
+			plan := acc.approvalsOf(group.ID)
+			plan.evaluated, plan.belowThreshold = true, true
 		}
 
 		return review.Queued
@@ -244,19 +248,10 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 		})
 	}
 
-	if group.Mode != db.ModeSunset && !o.loadSnoozedKeys(ectx) {
-		return 0
-	}
-
 	if group.Mode == db.ModeSunset {
-		sunsettedKeys, keysErr := o.sunset.ListSunsettedKeys(group.ID)
-		if keysErr != nil {
-			slog.Error("Failed to load sunsetted keys, skipping new sunset queueing",
-				"component", "poller", "mount", group.MountPath, "error", keysErr)
-			ectx.skipSunsetAdmit = true
-		} else {
-			ectx.sunsettedKeys = sunsettedKeys
-		}
+		ectx.skipSunsetAdmit = !o.loadSunsettedKeys(ectx, group)
+	} else if !o.loadSnoozedKeys(ectx, group) {
+		return 0
 	}
 
 	// Score and select candidates within the byte budget (action budget
@@ -309,19 +304,32 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 	return deletionsQueued
 }
 
-// loadSnoozedKeys loads the snoozed items. It fails closed: a lookup error must not
-// queue deletions that the user has snoozed.
-func (o *Orchestrator) loadSnoozedKeys(ectx *evaluationContext) bool {
-	keys, err := o.approval.ListSnoozedKeys(ectx.group.ID)
+// loadSnoozedKeys loads the snoozed items of a disk group. It fails closed: a lookup
+// error must not queue deletions that the user has snoozed.
+func (o *Orchestrator) loadSnoozedKeys(ectx *evaluationContext, group db.DiskGroup) bool {
+	keys, err := o.approval.ListSnoozedKeys(group.ID)
 	if err != nil {
-		slog.Error("Failed to load snoozed keys, aborting disk-group evaluation",
-			"component", "poller", "mount", ectx.group.MountPath, "error", err)
+		slog.Error("Failed to load snoozed keys, not deleting from the disk group",
+			"component", "poller", "mount", group.MountPath, "error", err)
 		o.bus.Publish(events.EngineErrorEvent{
-			Error: fmt.Sprintf("failed to load snoozed keys for %s: %v", ectx.group.DiskID(), err),
+			Error: fmt.Sprintf("failed to load snoozed keys for %s: %v", group.DiskID(), err),
 		})
 		return false
 	}
-	ectx.snoozedKeys = keys
+	maps.Copy(ectx.snoozedKeys, keys)
+	return true
+}
+
+// loadSunsettedKeys loads the items of a disk group that already have a sunset hold.
+// Without them, an item could get a second one.
+func (o *Orchestrator) loadSunsettedKeys(ectx *evaluationContext, group db.DiskGroup) bool {
+	keys, err := o.sunset.ListSunsettedKeys(group.ID)
+	if err != nil {
+		slog.Error("Failed to load sunsetted keys, skipping new sunset queueing",
+			"component", "poller", "mount", group.MountPath, "error", err)
+		return false
+	}
+	maps.Copy(ectx.sunsettedKeys, keys)
 	return true
 }
 
@@ -329,7 +337,7 @@ func (o *Orchestrator) loadSnoozedKeys(ectx *evaluationContext) bool {
 // queues those whose countdown is over. It returns false if the group must be left
 // alone in this run.
 func (o *Orchestrator) reviewSunset(ectx *evaluationContext, allItems []integrations.MediaItem) (services.SunsetReview, bool) {
-	if !o.loadSnoozedKeys(ectx) {
+	if !o.loadSnoozedKeys(ectx, ectx.group) {
 		return services.SunsetReview{}, false
 	}
 	// The user can hold a whole show, so shows with seasons are needed here.
@@ -355,7 +363,7 @@ func (o *Orchestrator) reviewSunset(ectx *evaluationContext, allItems []integrat
 func itemsOnDisk(ectx *evaluationContext, items []integrations.MediaItem) []integrations.MediaItem {
 	var onDisk []integrations.MediaItem
 	for _, item := range items {
-		if disk, ok := ectx.layout.DiskOf(item.IntegrationID, item.Path); ok && disk == ectx.group.DiskID() {
+		if disk, ok := ectx.disks.Layout.DiskOf(item.IntegrationID, item.Path); ok && disk == ectx.group.DiskID() {
 			onDisk = append(onDisk, item)
 		}
 	}
@@ -454,6 +462,7 @@ type skipStats struct {
 	zeroScore           int
 	snoozed             int
 	collectionProtected int
+	collectionOtherDisk int
 }
 
 // filterCandidates applies snooze-skip and zero-score removal. Returns the
@@ -482,13 +491,32 @@ func filterCandidates(candidates []engine.EvaluatedItem, snoozedKeys map[string]
 	return filtered, stats
 }
 
+// mayDeleteFrom reports whether this run may delete items from a disk group, because
+// they are in a collection with an item that it selected. Another group must allow the
+// same as the one that is cleaned: it has the same mode and is not paused. An
+// escalation deletes without a countdown, which only the full disk itself justifies.
+func (o *Orchestrator) mayDeleteFrom(ectx *evaluationContext, group db.DiskGroup) bool {
+	if group.ID == ectx.group.ID {
+		return true
+	}
+	if ectx.escalating || group.Mode != ectx.group.Mode || group.Paused() || !PolicyFor(group).OK {
+		return false
+	}
+	if _, checked := ectx.otherGroups[group.ID]; !checked {
+		ectx.otherGroups[group.ID] = o.loadSnoozedKeys(ectx, group) &&
+			(group.Mode != db.ModeSunset || o.loadSunsettedKeys(ectx, group))
+	}
+	return ectx.otherGroups[group.ID]
+}
+
 // expandCollections resolves collection membership for a single candidate.
 // When collection deletion is enabled, the trigger item is expanded into all
 // collection members. Returns the items to process and whether the candidate
-// was skipped (due to protection or snooze on a member, or because its
-// collection settings could not be loaded).
+// was skipped (due to protection or snooze on a member, because a member is on a
+// disk that this run may not delete from, or because its collection settings could
+// not be loaded).
 func (o *Orchestrator) expandCollections(ectx *evaluationContext, ev engine.EvaluatedItem, stats *skipStats) ([]processItem, bool) {
-	items := []processItem{{item: ev.Item, score: ev.Score, factors: ev.Factors}}
+	items := []processItem{{item: ev.Item, diskGroupID: ectx.group.ID, score: ev.Score, factors: ev.Factors}}
 
 	// Find collections where the source integration has collectionDeletion ON.
 	var enabledCollections []string
@@ -584,6 +612,19 @@ func (o *Orchestrator) expandCollections(ectx *evaluationContext, ev engine.Eval
 
 	collectionGroupName := strings.Join(resolvedCollections, ", ")
 
+	// Without this, the mode and the pause of the other disk would be ignored.
+	diskGroupIDs := make([]uint, len(allMembers))
+	for i, member := range allMembers {
+		group, ok := ectx.disks.groupOf(member)
+		if !ok || !o.mayDeleteFrom(ectx, group) {
+			slog.Info("Collection skipped — this run may not delete from the disk of a member", "component", "poller",
+				"trigger", ev.Item.Title, "collection", collectionGroupName, "member", member.Title, "path", member.Path)
+			stats.collectionOtherDisk++
+			return nil, true
+		}
+		diskGroupIDs[i] = group.ID
+	}
+
 	// Check if any member is protected by always_keep rules
 	for _, member := range allMembers {
 		isProtected, _, _, _ := engine.ApplyRulesExported(member, ectx.rules)
@@ -608,9 +649,10 @@ func (o *Orchestrator) expandCollections(ectx *evaluationContext, ev engine.Eval
 
 	// Expand: replace the single trigger item with all collection members
 	expanded := make([]processItem, 0, len(allMembers))
-	for _, member := range allMembers {
+	for i, member := range allMembers {
 		expanded = append(expanded, processItem{
 			item:            member,
+			diskGroupID:     diskGroupIDs[i],
 			score:           ev.Score,
 			factors:         ev.Factors,
 			collectionGroup: collectionGroupName,
@@ -626,8 +668,7 @@ func (o *Orchestrator) expandCollections(ectx *evaluationContext, ev engine.Eval
 
 // dispatchByMode routes a single processItem through the appropriate execution
 // mode (auto, approval, dry-run, sunset). Returns (deletionsQueued, bytesFreed).
-// Auto / approval / dry-run arms are unchanged; sunset is a new hold sink.
-func (o *Orchestrator) dispatchByMode(ectx *evaluationContext, pi processItem, pendingBatch *[]db.ApprovalQueueItem, neededKeys map[string]bool, sunsetBatch *[]db.SunsetQueueItem) (int, int64) {
+func (o *Orchestrator) dispatchByMode(ectx *evaluationContext, pi processItem, pendingBatch *[]db.ApprovalQueueItem, sunsetBatch *[]db.SunsetQueueItem) (int, int64) {
 	switch ectx.group.Mode {
 	case db.ModeAuto:
 		deleter, err := ectx.registry.Deleter(pi.item.IntegrationID)
@@ -648,7 +689,7 @@ func (o *Orchestrator) dispatchByMode(ectx *evaluationContext, pi processItem, p
 			Score:              pi.score,
 			Factors:            pi.factors,
 			RunStatsID:         ectx.runStatsID,
-			DiskGroupID:        ectx.group.ID,
+			DiskGroupID:        pi.diskGroupID,
 			CollectionGroup:    pi.collectionGroup,
 			AddImportExclusion: addImportExclusion,
 		}); err != nil {
@@ -668,7 +709,7 @@ func (o *Orchestrator) dispatchByMode(ectx *evaluationContext, pi processItem, p
 			slog.Error("Failed to marshal score factors", "component", "poller", "error", marshalErr)
 			factorsJSON = []byte("[]")
 		}
-		diskGroupID := ectx.group.ID
+		diskGroupID := pi.diskGroupID
 		*pendingBatch = append(*pendingBatch, db.ApprovalQueueItem{
 			MediaName:       pi.item.Title,
 			MediaType:       string(pi.item.Type),
@@ -683,7 +724,7 @@ func (o *Orchestrator) dispatchByMode(ectx *evaluationContext, pi processItem, p
 			CollectionGroup: pi.collectionGroup,
 		})
 
-		neededKeys[db.ItemKey(pi.item.IntegrationID, pi.item.ExternalID)] = true
+		ectx.acc.approvalsOf(pi.diskGroupID).needed[db.ItemKey(pi.item.IntegrationID, pi.item.ExternalID)] = true
 		ectx.groupAcc.Candidates++
 		ectx.groupAcc.FreedBytes += pi.item.SizeBytes
 
@@ -718,7 +759,7 @@ func (o *Orchestrator) dispatchByMode(ectx *evaluationContext, pi processItem, p
 			Score:           pi.score,
 			ScoreDetails:    string(factorsJSON),
 			PosterURL:       pi.item.PosterURL,
-			DiskGroupID:     ectx.group.ID,
+			DiskGroupID:     pi.diskGroupID,
 			CollectionGroup: pi.collectionGroup,
 			Trigger:         db.TriggerEngine,
 			DeletionDate:    time.Now().UTC().AddDate(0, 0, ectx.prefs.SunsetDays),
@@ -738,7 +779,7 @@ func (o *Orchestrator) dispatchByMode(ectx *evaluationContext, pi processItem, p
 			Score:           pi.score,
 			Factors:         pi.factors,
 			RunStatsID:      ectx.runStatsID,
-			DiskGroupID:     ectx.group.ID,
+			DiskGroupID:     pi.diskGroupID,
 			CollectionGroup: pi.collectionGroup,
 			ForceDryRun:     true,
 		}); err != nil {
@@ -777,27 +818,38 @@ func (o *Orchestrator) flushSunsetBatch(ectx *evaluationContext, sunsetBatch []d
 		"mount", ectx.group.MountPath, "count", created)
 }
 
-// reconcileQueue flushes the pending approval batch and reconciles stale items.
-func (o *Orchestrator) reconcileQueue(ectx *evaluationContext, pendingBatch []db.ApprovalQueueItem, neededKeys map[string]bool) {
-	if len(pendingBatch) > 0 {
-		created, updated, batchErr := o.approval.BulkUpsertPending(pendingBatch)
-		if batchErr != nil {
-			slog.Error("Failed to batch upsert approval queue items", "component", "poller",
-				"mount", ectx.group.MountPath, "batchSize", len(pendingBatch), "error", batchErr)
-		} else {
-			slog.Info("Batch upserted approval queue items", "component", "poller",
-				"mount", ectx.group.MountPath, "created", created, "updated", updated)
-		}
+// flushPendingBatch writes the approval batch. No-op when empty.
+func (o *Orchestrator) flushPendingBatch(ectx *evaluationContext, pendingBatch []db.ApprovalQueueItem) {
+	if len(pendingBatch) == 0 {
+		return
 	}
+	created, updated, err := o.approval.BulkUpsertPending(pendingBatch)
+	if err != nil {
+		slog.Error("Failed to batch upsert approval queue items", "component", "poller",
+			"mount", ectx.group.MountPath, "batchSize", len(pendingBatch), "error", err)
+		return
+	}
+	slog.Info("Batch upserted approval queue items", "component", "poller",
+		"mount", ectx.group.MountPath, "created", created, "updated", updated)
+}
 
-	// Per-cycle queue reconciliation: dismiss stale pending items.
-	if ectx.group.Mode == db.ModeApproval {
-		if dismissed, reconcileErr := o.approval.ReconcileQueue(ectx.group.ID, neededKeys); reconcileErr != nil {
-			slog.Error("Failed to reconcile approval queue", "component", "poller",
-				"mount", ectx.group.MountPath, "error", reconcileErr)
-		} else if dismissed > 0 {
-			slog.Info("Approval queue reconciled", "component", "poller",
-				"mount", ectx.group.MountPath, "dismissed", dismissed)
+// SettleApprovals removes the approval items that this run did not select again. Call
+// it once, after every disk group was evaluated, because a collection can add items to
+// the queue of another group.
+func (o *Orchestrator) SettleApprovals(acc *RunAccumulator) {
+	for groupID, plan := range acc.approvals {
+		if !plan.evaluated {
+			continue
+		}
+		var err error
+		if plan.belowThreshold && len(plan.needed) == 0 {
+			_, err = o.approval.ClearQueueForDiskGroup(groupID)
+		} else {
+			_, err = o.approval.ReconcileQueue(groupID, plan.needed)
+		}
+		if err != nil {
+			slog.Error("Failed to remove outdated approval items", "component", "poller",
+				"diskGroupID", groupID, "error", err)
 		}
 	}
 }
@@ -809,7 +861,6 @@ func (o *Orchestrator) dispatchFiltered(ectx *evaluationContext, filtered []engi
 	var deletionsQueued int
 	var pendingBatch []db.ApprovalQueueItem
 	var sunsetBatch []db.SunsetQueueItem
-	neededKeys := make(map[string]bool)
 
 	for i, ev := range filtered {
 		if ectx.queueFull {
@@ -840,15 +891,24 @@ func (o *Orchestrator) dispatchFiltered(ectx *evaluationContext, filtered []engi
 				ectx.groupAcc.QueueFullSkipped += len(itemsToProcess) - j
 				break
 			}
-			queued, freed := o.dispatchByMode(ectx, pi, &pendingBatch, neededKeys, &sunsetBatch)
+			key := db.ItemKey(pi.item.IntegrationID, pi.item.ExternalID)
+			queued, freed := 0, pi.item.SizeBytes
+			if !ectx.acc.dispatched[key] {
+				queued, freed = o.dispatchByMode(ectx, pi, &pendingBatch, &sunsetBatch)
+				ectx.acc.dispatched[key] = freed > 0
+			}
 			deletionsQueued += queued
-			bytesFreed += freed
+			if pi.diskGroupID == ectx.group.ID {
+				bytesFreed += freed
+			}
 		}
 	}
 
-	// Flush sunset holds, then approval batch / reconcile.
 	o.flushSunsetBatch(ectx, sunsetBatch)
-	o.reconcileQueue(ectx, pendingBatch, neededKeys)
+	o.flushPendingBatch(ectx, pendingBatch)
+	if ectx.group.Mode == db.ModeApproval {
+		ectx.acc.approvalsOf(ectx.group.ID).evaluated = true
+	}
 
 	// Diagnostic summary
 	if len(filtered) > 0 && deletionsQueued == 0 && ectx.groupAcc.Candidates == 0 {
@@ -859,6 +919,7 @@ func (o *Orchestrator) dispatchFiltered(ectx *evaluationContext, filtered []engi
 			"skippedZeroScore", stats.zeroScore,
 			"skippedSnoozed", stats.snoozed,
 			"skippedCollectionProtected", stats.collectionProtected,
+			"skippedCollectionOtherDisk", stats.collectionOtherDisk,
 			"bytesFreedSoFar", bytesFreed)
 	}
 
@@ -877,6 +938,7 @@ func (o *Orchestrator) dispatchSunsetEscalateLive(ectx *evaluationContext, remai
 
 	filtered, stats := filterCandidates(ectx.scoredCandidates, ectx.snoozedKeys)
 	ectx.expandedCollections = make(map[string]bool)
+	ectx.escalating = true
 
 	var bytesFreed int64
 	var queued int
@@ -928,8 +990,7 @@ func (o *Orchestrator) dispatchSunsetEscalateLive(ectx *evaluationContext, remai
 }
 
 // queueSunsetEscalateLive enqueues one unheld candidate as a live engine
-// delete without flipping the group to auto. Auto / approval / dry-run
-// dispatch arms are unchanged.
+// delete without flipping the group to auto.
 func (o *Orchestrator) queueSunsetEscalateLive(ectx *evaluationContext, pi processItem) (int, int64) {
 	if ectx.registry == nil {
 		return 0, 0

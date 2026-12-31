@@ -75,7 +75,7 @@ func newOrchestrator(reg *services.Registry) *orchestrator.Orchestrator {
 // Start begins the continuous polling loop. Call Stop() to terminate.
 //
 // The poller subscribes to the EventBus to receive:
-//   - ManualRunTriggeredEvent: immediate engine run (replaces the old RunNowCh)
+//   - ManualRunTriggeredEvent: immediate engine run
 //   - SettingsChangedEvent: reset the poll timer to pick up interval changes
 func (p *Poller) Start() {
 	if !p.started.CompareAndSwap(false, true) {
@@ -134,7 +134,7 @@ func (p *Poller) Stop() {
 }
 
 // getPollInterval reads PollIntervalSeconds from the database preference set.
-// Falls back to 300s (5 min) if not set, and enforces a 30s minimum.
+// Falls back to 300s (5 min) if it is not set or below 60s.
 func (p *Poller) getPollInterval() time.Duration {
 	prefs, err := p.reg.Settings.GetPreferences()
 	if err != nil {
@@ -356,8 +356,8 @@ func (p *Poller) prepareContext() (*pollContext, bool) {
 	}, true
 }
 
-// processDisks iterates over the discovered disks that hold media, upserts disk
-// groups, records history snapshots, and runs per-group evaluation.
+// processDisks upserts the disk groups of the discovered disks that hold media, records
+// history snapshots, and then evaluates each group.
 // Returns the total deletions queued.
 func (p *Poller) processDisks(pctx *pollContext) int {
 	assigned := pctx.assigned
@@ -369,8 +369,8 @@ func (p *Poller) processDisks(pctx *pollContext) int {
 	slog.Info("Processing disk groups", "component", "poller",
 		"mediaDisks", len(mediaDisks))
 
-	var totalDeletionsQueued int
 	anyThresholdBreached := false
+	groups := make([]db.DiskGroup, 0, len(assigned.disks))
 	layout := db.DiskLayout{Disks: slices.Collect(maps.Keys(mediaDisks)), Choices: pctx.choices, Unmeasured: pctx.fetched.unmeasured}
 	for diskID, disk := range assigned.disks {
 		mountPath := diskID.MountPath
@@ -382,7 +382,7 @@ func (p *Poller) processDisks(pctx *pollContext) int {
 			usedPct = float64(usedBytes) / float64(effectiveTotal) * 100
 		}
 
-		slog.Info("Evaluating disk group", "component", "poller",
+		slog.Info("Measured disk group", "component", "poller",
 			"mount", mountPath,
 			"diskNumber", diskID.Number,
 			"totalBytes", disk.TotalBytes,
@@ -438,9 +438,17 @@ func (p *Poller) processDisks(pctx *pollContext) int {
 				"mount", mountPath, "error", err)
 		}
 
-		// Evaluate and trigger cleanup if threshold breached
-		totalDeletionsQueued += p.evaluateDiskGroup(pctx.acc, *group, layout, pctx.fetched.allItems, pctx.fetched.registry, pctx.runStatsID, pctx.prefs, pctx.weights, pctx.rules, pctx.evalCtx)
+		groups = append(groups, *group)
 	}
+
+	// Evaluate only now, because a collection can be on several disks. Whether it may
+	// be deleted depends on the current state of all of them.
+	var totalDeletionsQueued int
+	disks := orchestrator.Disks{Layout: layout, Groups: groups}
+	for _, group := range groups {
+		totalDeletionsQueued += p.orch.EvaluateDiskGroup(pctx.acc, group, disks, pctx.fetched.allItems, pctx.fetched.registry, pctx.runStatsID, pctx.prefs, pctx.weights, pctx.rules, pctx.evalCtx)
+	}
+	p.orch.SettleApprovals(pctx.acc)
 
 	for _, u := range assigned.undecided {
 		if err := p.reg.DiskGroup.RequestDiskFor(u.MountPath, u.IntegrationID); err != nil {
@@ -575,10 +583,8 @@ func (p *Poller) finalizeCycle(pctx *pollContext, totalDeletionsQueued int) {
 // populateMediaServerMappings extracts TMDb→NativeID mappings from all media
 // server integrations and persists them via MappingService.BulkUpsert(). Title
 // and media type are cross-referenced from the *arr-sourced allItems to enrich
-// the mapping records for targeted search fallback (Phase 2).
-//
-// This runs once per poll cycle, replacing the per-request full-library-scan
-// pattern that previously existed in 8 separate call sites.
+// the mapping records, which MappingService uses to search for items without one.
+// This runs once per poll cycle.
 func (p *Poller) populateMediaServerMappings(registry *integrations.IntegrationRegistry, allItems []integrations.MediaItem) {
 	// Build title/type index from *arr items for enriching mapping records
 	type itemInfo struct {
@@ -595,10 +601,6 @@ func (p *Poller) populateMediaServerMappings(registry *integrations.IntegrationR
 		}
 	}
 
-	// Get TMDb→NativeID maps from all media server integrations.
-	// This calls the existing per-client map builders (GetTMDbToRatingKeyMap,
-	// GetTMDbToItemIDMap) which will be removed in Phase 4 when the mapping
-	// table becomes the sole source of truth.
 	rawMaps := registry.BuildTMDbToNativeIDMaps()
 
 	cycleStart := time.Now().UTC()

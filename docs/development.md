@@ -51,6 +51,7 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - Backups name integrations by type and name. `BackupService` restores disk choices only if every integration at the path matches, and never guesses. Otherwise it skips the path, because thresholds could end up on the wrong disk.
 - Use `DiskID.String()` when a message names a disk, because the path alone may mean several.
 - A show that has season items is never a candidate, even if its seasons are protected or snoozed. Remove such shows before scoring or selecting anything. To delete whole shows, the seasons are removed instead ("show level only", or a linked sunset group). Match seasons to shows by ID, because titles are not unique.
+- Collection members can be on several disks. The collection is deleted only if every one of those disks is in the same mode as the disk being cleaned and none is paused. Otherwise the whole collection is skipped, never just some members. Each member is queued under its own disk group, and only sizes on the disk being cleaned count toward its target.
 - Approval and sunset stay in separate tables. Do not add a fifth mode pill.
 
 ## Database changes
