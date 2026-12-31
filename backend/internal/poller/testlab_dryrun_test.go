@@ -5,6 +5,7 @@ import (
 
 	"capacitarr/internal/db"
 	"capacitarr/internal/services"
+	"capacitarr/internal/services/approval"
 	"capacitarr/internal/testlab"
 )
 
@@ -37,6 +38,37 @@ func TestLab_DryRunWorksWhileTheDisksAreUnknown(t *testing.T) {
 	}
 	if got := actions(t, reg)[db.ActionDryDelete]; got != simulated {
 		t.Errorf("%d simulated deletions, want still %d", got, simulated)
+	}
+}
+
+// If a run cannot update which apps use a disk, a manual delete must still follow the
+// mode of that disk, and not the default for new ones (#205).
+func TestLab_ManualDeleteIsSimulatedAfterAFailedLinkUpdate(t *testing.T) {
+	p, reg, lab := setupLab(t, "shared-disk", db.ModeDryRun)
+	group := onlyDiskGroup(t, p, reg)
+	waitForEmptyQueue(t, reg)
+	simulated := actions(t, reg)[db.ActionDryDelete]
+	if err := reg.DB.Model(&db.PreferenceSet{}).Where("id = 1").Update("default_disk_group_mode", db.ModeAuto).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	const deleted = 99 // An integration that was deleted during the run
+	radarr := integrationNamed(t, reg, "radarr").ID
+	if err := reg.DiskGroup.SyncIntegrationLinks(group.ID, []uint{deleted, radarr}); err == nil {
+		t.Fatal("the update did not fail, so this test proves nothing")
+	}
+	result, err := reg.Deletion.QueueManual([]approval.ManualDeleteRequest{{
+		MediaName: "Serenity", MediaType: "movie", IntegrationID: radarr, ExternalID: "1",
+	}}, reg.Approval)
+	if err != nil || result.Queued != 1 {
+		t.Fatalf("QueueManual = %+v, %v", result, err)
+	}
+	waitForEmptyQueue(t, reg)
+	if changes := lab.Requests(testlab.Changes); len(changes) != 0 {
+		t.Errorf("deleted from a disk in dry-run mode: %+v", changes)
+	}
+	if got := actions(t, reg)[db.ActionDryDelete]; got != simulated+1 {
+		t.Errorf("%d simulated deletions, want %d", got, simulated+1)
 	}
 }
 

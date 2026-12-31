@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -378,6 +379,33 @@ func TestDiskGroupService_SyncIntegrationLinks(t *testing.T) {
 	}
 	if groups, _ = svc.ListWithIntegrations(); len(groups[0].Integrations) != 2 {
 		t.Errorf("integrations = %+v, want the offline one too", groups[0].Integrations)
+	}
+}
+
+// An integration can be deleted while a run measures its disk. The links of the others
+// must stay then, because an item without a disk group gets the default mode (#205).
+func TestDiskGroupService_SyncIntegrationLinks_FailureKeepsTheLinks(t *testing.T) {
+	const deleted = 99
+	for _, integrationIDs := range [][]uint{{deleted, 1, 2}, {1, deleted, 2}, {1, 2, deleted}} {
+		t.Run(fmt.Sprint(integrationIDs), func(t *testing.T) {
+			database := setupTestDB(t)
+			svc := NewDiskGroupService(database, newTestBus(t))
+			mustCreate(t, database, &db.DiskGroup{MountPath: "/mnt/media", TotalBytes: 1000, UsedBytes: 500})
+			mustCreate(t, database, &db.IntegrationConfig{Name: "Firefly Sonarr", Type: "sonarr", URL: "http://localhost:8989", APIKey: "key1"})
+			mustCreate(t, database, &db.IntegrationConfig{Name: "Serenity Radarr", Type: "radarr", URL: "http://localhost:7878", APIKey: "key2"})
+			if err := svc.SyncIntegrationLinks(1, []uint{1, 2}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := svc.SyncIntegrationLinks(1, integrationIDs); err == nil {
+				t.Error("no error, although an integration does not exist")
+			}
+			for _, id := range []uint{1, 2} {
+				if group, err := svc.ResolveForItem(id, "1"); err != nil || group == nil {
+					t.Errorf("disk group of integration %d = %v (error %v), want the one from before", id, group, err)
+				}
+			}
+		})
 	}
 }
 
