@@ -177,7 +177,7 @@ func (s *DeletionService) QueueFromSunset(item *db.SunsetQueueItem, runStatsID u
 	}
 
 	// 4. Construct MediaItem from sunset data. IntegrationID must match
-	// QueueFromApproval so the executor can attribute the job (spec §5).
+	// QueueFromApproval so the executor can attribute the job.
 	mediaItem := integrations.MediaItem{
 		Title:         item.MediaName,
 		Type:          integrations.MediaType(item.MediaType),
@@ -275,7 +275,7 @@ func (s *DeletionService) QueueManual(items []approval.ManualDeleteRequest, appr
 			continue
 		}
 
-		// 2b. Sunset: user-initiated hold, not a live delete (spec §6.2).
+		// 2b. Sunset: user-initiated hold, not a live delete.
 		if resolvedMode == db.ModeSunset {
 			if s.sunsetHolds == nil || diskGroupID == nil {
 				slog.Error("Failed to queue manual sunset hold — missing hold creator or disk group",

@@ -897,8 +897,7 @@ export interface paths {
          * @description Approves a pending approval queue item, moving it to "approved"
          *     status and queuing the associated media item for background deletion.
          *
-         *     Requires that deletions are enabled in settings. If deletions are
-         *     disabled, the request is rejected with a `409 Conflict` response.
+         *     If deletions are disabled in settings, the deletion is only simulated.
          */
         post: operations["approveQueueItem"];
         delete?: never;
@@ -4728,7 +4727,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Conflict — deletions are disabled in settings, or the item's disk group no longer exists */
+            /** @description Conflict — the item is already being deleted, or its disk group no longer exists */
             409: {
                 headers: {
                     [name: string]: unknown;

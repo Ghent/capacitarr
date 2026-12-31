@@ -1351,29 +1351,58 @@ func TestApprovalService_ReturnToPending(t *testing.T) {
 	}
 }
 
-func TestApprovalService_ReturnToPending_NotApproved(t *testing.T) {
+// The user can snooze an item, or change the mode, while its deletion is still queued.
+func TestApprovalService_ReturnToPending_LeavesOtherItemsAlone(t *testing.T) {
 	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewApprovalService(database, bus)
+	svc := NewApprovalService(database, newTestBus(t))
+	item := seedPendingItem(t, database, seedIntegration(t, database))
+	if _, err := svc.Reject(item.ID, 24); err != nil {
+		t.Fatal(err)
+	}
 
-	intID := seedIntegration(t, database)
-	item := seedPendingItem(t, database, intID)
+	for _, id := range []uint{item.ID, 99999} {
+		if err := svc.ReturnToPending(id); err != nil {
+			t.Errorf("ReturnToPending(%d): %v", id, err)
+		}
+	}
 
-	// Item is still pending — ReturnToPending should fail
-	err := svc.ReturnToPending(item.ID)
-	if err == nil {
-		t.Fatal("expected error when returning non-approved item to pending")
+	var reloaded db.ApprovalQueueItem
+	if err := database.First(&reloaded, item.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Status != db.StatusRejected || reloaded.SnoozedUntil == nil {
+		t.Errorf("the snooze is gone: %+v", reloaded)
 	}
 }
 
-func TestApprovalService_ReturnToPending_NotFound(t *testing.T) {
+// An approved item waits for its deletion. A run or a manual delete must not list it
+// a second time.
+func TestApprovalService_DoesNotAddApprovedItemsAgain(t *testing.T) {
 	database := setupTestDB(t)
-	bus := newTestBus(t)
-	svc := NewApprovalService(database, bus)
+	svc := NewApprovalService(database, newTestBus(t))
+	item := seedPendingItem(t, database, seedIntegration(t, database))
+	if _, err := svc.Approve(item.ID); err != nil {
+		t.Fatal(err)
+	}
 
-	err := svc.ReturnToPending(99999)
-	if err == nil {
-		t.Fatal("expected error for non-existent entry")
+	again := db.ApprovalQueueItem{
+		MediaName: item.MediaName, MediaType: item.MediaType, SizeBytes: item.SizeBytes,
+		IntegrationID: item.IntegrationID, ExternalID: item.ExternalID, DiskGroupID: item.DiskGroupID,
+		Score: item.Score + 1,
+	}
+	if created, updated, err := svc.BulkUpsertPending([]db.ApprovalQueueItem{again}); err != nil || created+updated != 0 {
+		t.Errorf("BulkUpsertPending = %d created, %d updated (error %v), want none", created, updated, err)
+	}
+	if created, err := svc.UpsertPending(again); err != nil || created {
+		t.Errorf("UpsertPending = %v (error %v), want false", created, err)
+	}
+
+	var rows []db.ApprovalQueueItem
+	if err := database.Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Status != db.StatusApproved || rows[0].Score != item.Score {
+		t.Errorf("queue = %+v, want only the approved item, unchanged", rows)
 	}
 }
 

@@ -47,10 +47,17 @@ func (s *DeletionService) CheckStuck() {
 	s.queuedMu.Lock()
 	jobs := s.stuck
 	s.stuck = make(map[uint]stuckJob, len(entries))
-	for _, entry := range entries { // The others were ended by the user
+	for _, entry := range entries {
 		s.stuck[entry.ID] = jobs[entry.ID]
 	}
 	s.queuedMu.Unlock()
+
+	// The user ended the others, so nobody waits for their result anymore.
+	for id, stuck := range jobs {
+		if _, waiting := s.stuck[id]; !waiting {
+			s.returnApproval(stuck.job)
+		}
+	}
 
 	for _, entry := range entries {
 		client, err := s.clients.GetDeleter(entry.IntegrationID)

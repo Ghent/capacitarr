@@ -54,7 +54,6 @@ type DeleteJobSummary struct {
 }
 
 // DeletionService manages the background deletion worker and queue.
-// It replaces the old init()-based goroutine and package-level globals.
 //
 // Grace period: When items enter the queue, a configurable grace period timer
 // starts (default 30 seconds). The timer resets on any queue mutation

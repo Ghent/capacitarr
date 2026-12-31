@@ -20,7 +20,8 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - Dry-run and the other presets must be able to select the same candidates for the same library, weights, and rules. Preview is not dry-run: preview scores the library for the UI, while dry-run admits only after the group is at its evaluate threshold.
 - Hold identity is `(disk_group_id, integration_id, external_id)`, never title plus type. This covers approval and sunset holds, snoozes, and queued deletions. Use `db.ItemKey` within one disk group and `db.HoldKey` across groups.
 - Save an approval before queueing its deletion, so nothing is deleted without a saved approval. If queueing fails, set the item back to pending. `RecoverOrphans` resets approved items at startup.
-- Approval reconcile and below-threshold clearing must keep `user_initiated` holds and active snoozes. Engine-queued pending/rejected items may be dismissed.
+- An approved item stays approved until its deletion ends. If the media was not deleted, the item goes back to pending (`DeletionService.settle`). A stuck deletion keeps its approval, because the app may still delete the media. An engine run must not add an item again while it is approved, or it could be approved twice.
+- Approval reconcile and below-threshold clearing must keep `user_initiated` holds and active snoozes. Engine-queued pending/rejected items may be dismissed. Both happen after all disk groups were evaluated (`Orchestrator.SettleApprovals`), because a run on one disk can add items to the queue of another.
 - An integration can be on several disk groups. Resolve an item's group with `DiskGroupService.ResolveForItem`, which looks up its path in the library, never from the integration alone.
 - Manual delete follows the group's authorization: approval creates a `user_initiated` hold, sunset creates a sunset hold, auto deletes live, dry-run simulates.
 - Reaping a disk group dismisses all of its approval holds.

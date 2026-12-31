@@ -33,8 +33,8 @@ var ErrDeletionBusy = errors.New("an earlier deletion of this item is still fini
 //   - the cancelled job is in flight;
 //   - the user cancelled this very item and the new job is from the engine, whose
 //     run may have started before that; or
-//   - the new job is for a sunset hold whose claim the earlier job will not settle,
-//     which would leave the hold stuck.
+//   - the new job is for a sunset hold or an approval that the earlier job will not
+//     settle, which would leave the hold or the approval stuck.
 func (s *DeletionService) enqueue(job deleteJob) error {
 	key := job.key()
 
@@ -47,6 +47,9 @@ func (s *DeletionService) enqueue(job deleteJob) error {
 		busy := cancelled && cause == cancelItem && job.Trigger == db.TriggerEngine
 		if job.SunsetQueueItemID != 0 {
 			busy = cancelled || existing.SunsetQueueItemID != job.SunsetQueueItemID
+		}
+		if job.ApprovalEntryID != 0 && !cancelled {
+			busy = existing.ApprovalEntryID != job.ApprovalEntryID
 		}
 		if cancelled && !busy {
 			s.queuedItems[i] = job
@@ -61,13 +64,16 @@ func (s *DeletionService) enqueue(job deleteJob) error {
 		case cancelled:
 			// The worker never sees the replaced job, so finish it here.
 			s.settleHoldAs(existing, cause)
+			if existing.ApprovalEntryID != job.ApprovalEntryID {
+				s.returnApproval(existing)
+			}
 			s.recordCancelled(existing, marshalFactors(existing), "replaced by a new deletion after it was cancelled")
 			s.announceQueued(job, queueSize)
 		}
 		return nil
 	}
 	if existing, ok := s.inFlight[key]; ok {
-		busy := job.SunsetQueueItemID != 0 || s.isJobCancelled(existing)
+		busy := job.SunsetQueueItemID != 0 || job.ApprovalEntryID != 0 || s.isJobCancelled(existing)
 		s.queuedMu.Unlock()
 		if busy {
 			return s.refuseBusy(job)
@@ -404,6 +410,25 @@ func (s *DeletionService) dismissHolds(jobs ...deleteJob) {
 	if err := s.sunsetCleaner.CancelHolds(ids); err != nil {
 		slog.Error("Failed to remove sunset holds of cancelled deletions",
 			"component", "services", "sunsetItemIDs", ids, "error", err)
+	}
+}
+
+// settle releases what a job that did not delete its media was made from: its sunset
+// hold and its approval. Every such job must end with it, or the item is stuck. Only
+// on shutdown, approvals are left to RecoverOrphans.
+func (s *DeletionService) settle(job deleteJob) {
+	s.settleHold(job)
+	s.returnApproval(job)
+}
+
+// returnApproval makes the approval of a job pending again.
+func (s *DeletionService) returnApproval(job deleteJob) {
+	if job.ApprovalEntryID == 0 || s.approvalReturner == nil {
+		return
+	}
+	if err := s.approvalReturner.ReturnToPending(job.ApprovalEntryID); err != nil {
+		slog.Error("Failed to return an item to the approval queue",
+			"component", "services", "entryID", job.ApprovalEntryID, "error", err)
 	}
 }
 

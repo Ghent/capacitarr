@@ -97,6 +97,40 @@ func TestEnqueue_AfterCancelledJob(t *testing.T) {
 	}
 }
 
+// Only the job that belongs to an approval settles it. If the approval were accepted
+// without such a job, it would stay approved forever.
+func TestEnqueue_ApprovalNeedsItsOwnJob(t *testing.T) {
+	approvalJob := func(entryID uint) deleteJob {
+		job := requeueJob(db.TriggerApproval, &mockIntegration{})
+		job.ApprovalEntryID = entryID
+		return job
+	}
+	tests := []struct {
+		name  string
+		first deleteJob
+		want  error
+	}{
+		{"same approval", approvalJob(1), nil},
+		{"another approval", approvalJob(2), ErrDeletionBusy},
+		{"deleted by the user", requeueJob(db.TriggerUser, &mockIntegration{}), ErrDeletionBusy},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, _ := newRequeueService(t)
+			if err := svc.enqueue(tt.first); err != nil {
+				t.Fatalf("enqueue: %v", err)
+			}
+			if err := svc.enqueue(approvalJob(1)); !errors.Is(err, tt.want) {
+				t.Errorf("enqueue while queued = %v, want %v", err, tt.want)
+			}
+			svc.dequeueJob()
+			if err := svc.enqueue(approvalJob(1)); !errors.Is(err, ErrDeletionBusy) {
+				t.Errorf("enqueue while running = %v, want ErrDeletionBusy", err)
+			}
+		})
+	}
+}
+
 // A replaced job is not processed, so its new job must still be cancellable.
 func TestEnqueue_ReplacementCanBeCancelled(t *testing.T) {
 	groupID := requeueGroupID
