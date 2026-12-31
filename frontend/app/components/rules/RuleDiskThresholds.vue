@@ -433,8 +433,8 @@
           </div>
 
           <!-- Mode selector + Save button row -->
-          <div class="flex items-center justify-between gap-3">
-            <div class="flex items-center gap-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-1.5">
               <UiButton
                 v-for="m in diskGroupModes"
                 :key="m.value"
@@ -454,7 +454,7 @@
                 {{ m.label }}
               </UiButton>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="ml-auto flex items-center gap-2">
               <p v-if="thresholdValidation(dg.id, dg)" class="text-xs text-red-500">
                 {{ thresholdValidation(dg.id, dg) }}
               </p>
