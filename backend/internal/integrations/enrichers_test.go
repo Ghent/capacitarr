@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 )
@@ -45,8 +46,8 @@ func TestCollectionEnricher_EnrichesItemsWithNoExistingCollections(t *testing.T)
 	if len(items[0].Collections) != 1 || items[0].Collections[0] != "Firefly Collection" {
 		t.Errorf("Expected [Firefly Collection], got %v", items[0].Collections)
 	}
-	if items[0].CollectionSources["Firefly Collection"] != 42 {
-		t.Errorf("Expected source 42 for Firefly Collection, got %d", items[0].CollectionSources["Firefly Collection"])
+	if !slices.Equal(items[0].CollectionSources["Firefly Collection"], []uint{42}) {
+		t.Errorf("Expected source 42 for Firefly Collection, got %v", items[0].CollectionSources["Firefly Collection"])
 	}
 
 	// Item 1: should have collection from provider
@@ -74,7 +75,7 @@ func TestCollectionEnricher_MergesWithExistingCollections(t *testing.T) {
 			Type:              MediaTypeMovie,
 			TMDbID:            100,
 			Collections:       []string{"Firefly Collection"},
-			CollectionSources: map[string]uint{"Firefly Collection": 1},
+			CollectionSources: map[string][]uint{"Firefly Collection": {1}},
 		},
 	}
 
@@ -88,16 +89,16 @@ func TestCollectionEnricher_MergesWithExistingCollections(t *testing.T) {
 	}
 
 	// Original source preserved
-	if items[0].CollectionSources["Firefly Collection"] != 1 {
-		t.Errorf("Expected original source 1 for Firefly Collection, got %d", items[0].CollectionSources["Firefly Collection"])
+	if !slices.Equal(items[0].CollectionSources["Firefly Collection"], []uint{1}) {
+		t.Errorf("Expected original source 1 for Firefly Collection, got %v", items[0].CollectionSources["Firefly Collection"])
 	}
 
 	// New sources attributed to provider integration
-	if items[0].CollectionSources["Plex Sci-Fi"] != 99 {
-		t.Errorf("Expected source 99 for Plex Sci-Fi, got %d", items[0].CollectionSources["Plex Sci-Fi"])
+	if !slices.Equal(items[0].CollectionSources["Plex Sci-Fi"], []uint{99}) {
+		t.Errorf("Expected source 99 for Plex Sci-Fi, got %v", items[0].CollectionSources["Plex Sci-Fi"])
 	}
-	if items[0].CollectionSources["Plex Classics"] != 99 {
-		t.Errorf("Expected source 99 for Plex Classics, got %d", items[0].CollectionSources["Plex Classics"])
+	if !slices.Equal(items[0].CollectionSources["Plex Classics"], []uint{99}) {
+		t.Errorf("Expected source 99 for Plex Classics, got %v", items[0].CollectionSources["Plex Classics"])
 	}
 }
 
@@ -115,7 +116,7 @@ func TestCollectionEnricher_DeduplicatesCollectionNames(t *testing.T) {
 			Type:              MediaTypeMovie,
 			TMDbID:            100,
 			Collections:       []string{"Firefly Collection"},
-			CollectionSources: map[string]uint{"Firefly Collection": 1},
+			CollectionSources: map[string][]uint{"Firefly Collection": {1}},
 		},
 	}
 
@@ -129,10 +130,9 @@ func TestCollectionEnricher_DeduplicatesCollectionNames(t *testing.T) {
 		t.Fatalf("Expected 2 collections (deduped), got %d: %v", len(items[0].Collections), items[0].Collections)
 	}
 
-	// Source for shared name should be overwritten by enricher (last writer wins)
-	if items[0].CollectionSources["Firefly Collection"] != 99 {
-		t.Errorf("Expected source 99 for shared Firefly Collection (last writer wins), got %d",
-			items[0].CollectionSources["Firefly Collection"])
+	// Each source has its own setting for deleting collections, so none may get lost
+	if got := items[0].CollectionSources["Firefly Collection"]; !slices.Equal(got, []uint{1, 99}) {
+		t.Errorf("Expected sources [1 99] for shared Firefly Collection, got %v", got)
 	}
 }
 
@@ -217,8 +217,8 @@ func TestCollectionEnricher_InitializesCollectionSourcesMap(t *testing.T) {
 	if items[0].CollectionSources == nil {
 		t.Fatal("Expected CollectionSources to be initialized")
 	}
-	if items[0].CollectionSources["Firefly Collection"] != 42 {
-		t.Errorf("Expected source 42, got %d", items[0].CollectionSources["Firefly Collection"])
+	if !slices.Equal(items[0].CollectionSources["Firefly Collection"], []uint{42}) {
+		t.Errorf("Expected source 42, got %v", items[0].CollectionSources["Firefly Collection"])
 	}
 }
 

@@ -132,14 +132,8 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 		healthSvc.ReportSuccess(mr.id)
 		items := mr.items
 		for i := range items {
-			items[i].IntegrationID = mr.id
+			items[i].SetIntegration(mr.id)
 			items[i].Path = normalizePath(items[i].Path)
-			if len(items[i].Collections) > 0 {
-				items[i].CollectionSources = make(map[string]uint, len(items[i].Collections))
-				for _, col := range items[i].Collections {
-					items[i].CollectionSources[col] = mr.id
-				}
-			}
 		}
 
 		// When ShowLevelOnly is effectively enabled for this integration,

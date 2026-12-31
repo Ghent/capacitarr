@@ -289,7 +289,7 @@ func (r *RadarrClient) ResolveCollectionMembers(item MediaItem) ([]MediaItem, er
 			Tags:              tagNames,
 			AddedAt:           addedAt,
 			Collections:       []string{m.Collection.Name},
-			CollectionSources: map[string]uint{m.Collection.Name: item.IntegrationID},
+			CollectionSources: map[string][]uint{m.Collection.Name: {item.IntegrationID}},
 		})
 	}
 

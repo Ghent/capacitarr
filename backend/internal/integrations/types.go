@@ -1,6 +1,9 @@
 package integrations
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // IntegrationType represents the type of service integration
 type IntegrationType string
@@ -259,17 +262,41 @@ type MediaItem struct {
 	Tags []string `json:"tags,omitempty"`
 
 	// Enrichment data (from Tautulli, Overseerr, etc.)
-	IsRequested        bool            `json:"isRequested,omitempty"`    // Seerr: was this item user-requested?
-	RequestedBy        string          `json:"requestedBy,omitempty"`    // Seerr: who requested it
-	RequestCount       int             `json:"requestCount,omitempty"`   // Seerr: number of requests
-	TMDbID             int             `json:"tmdbId,omitempty"`         // TMDb ID for cross-referencing Seerr
-	Language           string          `json:"language,omitempty"`       // Original language from *arr
-	Collections        []string        `json:"collections,omitempty"`    // Collection membership (from *arr native + media server enrichment)
-	CollectionSources  map[string]uint `json:"-"`                        // Internal: collection name → source integration ID (not serialized)
-	Labels             []string        `json:"labels,omitempty"`         // Media server labels/tags (from Plex Labels + Jellyfin/Emby Tags)
-	WatchedByUsers     []string        `json:"watchedByUsers,omitempty"` // Users who watched (from Tautulli)
-	WatchedByRequestor bool            `json:"watchedByRequestor"`       // Cross-ref: requestor watched it
-	OnWatchlist        bool            `json:"onWatchlist,omitempty"`    // Item is on a user's watchlist or favorited
+	IsRequested        bool              `json:"isRequested,omitempty"`    // Seerr: was this item user-requested?
+	RequestedBy        string            `json:"requestedBy,omitempty"`    // Seerr: who requested it
+	RequestCount       int               `json:"requestCount,omitempty"`   // Seerr: number of requests
+	TMDbID             int               `json:"tmdbId,omitempty"`         // TMDb ID for cross-referencing Seerr
+	Language           string            `json:"language,omitempty"`       // Original language from *arr
+	Collections        []string          `json:"collections,omitempty"`    // Collection membership (from *arr native + media server enrichment)
+	CollectionSources  map[string][]uint `json:"-"`                        // Internal: collection name → all integrations that have the item in one with this name (not serialized)
+	Labels             []string          `json:"labels,omitempty"`         // Media server labels/tags (from Plex Labels + Jellyfin/Emby Tags)
+	WatchedByUsers     []string          `json:"watchedByUsers,omitempty"` // Users who watched (from Tautulli)
+	WatchedByRequestor bool              `json:"watchedByRequestor"`       // Cross-ref: requestor watched it
+	OnWatchlist        bool              `json:"onWatchlist,omitempty"`    // Item is on a user's watchlist or favorited
+}
+
+// SetIntegration records which integration an item comes from. The collections that it
+// already has are from there too.
+func (m *MediaItem) SetIntegration(id uint) {
+	m.IntegrationID = id
+	for _, name := range m.Collections {
+		m.addCollection(name, id)
+	}
+}
+
+// addCollection records that an integration has the item in a collection. Several can
+// have one with the same name, and each has its own setting for deleting collections.
+func (m *MediaItem) addCollection(name string, integrationID uint) {
+	if !slices.Contains(m.Collections, name) {
+		m.Collections = append(m.Collections, name)
+	}
+	if slices.Contains(m.CollectionSources[name], integrationID) {
+		return
+	}
+	if m.CollectionSources == nil {
+		m.CollectionSources = make(map[string][]uint)
+	}
+	m.CollectionSources[name] = append(m.CollectionSources[name], integrationID)
 }
 
 // MediaType represents different forms of media content

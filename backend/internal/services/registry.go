@@ -133,7 +133,7 @@ func NewRegistry(database *gorm.DB, bus *events.EventBus, cfg *config.Config) *R
 			mapping:       reg.Mapping,
 		},
 		SunsetHolds: sunsetSvc,
-		Protection:  NewProtectionChecker(reg.Rules, previewSvc),
+		Protection:  NewProtectionChecker(reg.Rules, previewSvc, integrationSvc),
 	})
 
 	// Wire SettingsService's cross-service dependency on DeletionService

@@ -35,8 +35,11 @@ func (a arrStub) ResolveCollectionMembers(item integrations.MediaItem) ([]integr
 	return a.collections[item.Collections[0]], nil
 }
 
-func inCollections(item integrations.MediaItem, sources map[string]uint, names ...string) integrations.MediaItem {
-	item.Collections, item.CollectionSources = names, sources
+func inCollections(item integrations.MediaItem, sources map[string][]uint, names ...string) integrations.MediaItem {
+	item.Collections, item.CollectionSources = names, make(map[string][]uint)
+	for _, name := range names {
+		item.CollectionSources[name] = sources[name]
+	}
 	return item
 }
 
@@ -65,7 +68,7 @@ func deletedFrom(t *testing.T, arr arrStub, snoozed string, rules []db.CustomRul
 // A collection is kept as a whole if one of its items must stay. Its other items must
 // not be deleted either, not even as part of another collection.
 func TestEvaluateDiskGroup_KeepsItemsOfAKeptCollection(t *testing.T) {
-	sources := map[string]uint{"Kept": mediaServerID, "Other": mediaServerID}
+	sources := map[string][]uint{"Kept": {mediaServerID}, "Other": {mediaServerID}}
 	kept := []integrations.MediaItem{
 		inCollections(sizedMovie("In both", "both", 7), sources, "Kept", "Other"),
 		inCollections(sizedMovie("Snoozed", "snoozed", 1), sources, "Kept"),
@@ -100,7 +103,7 @@ func TestEvaluateDiskGroup_KeepsItemsOfAKeptCollection(t *testing.T) {
 // If a movie is in two collections and only one may be deleted as a whole, exactly
 // that one must go.
 func TestEvaluateDiskGroup_DeletesTheRightCollection(t *testing.T) {
-	sources := map[string]uint{"Off": collectionOff, "On": mediaServerID}
+	sources := map[string][]uint{"Off": {collectionOff}, "On": {mediaServerID}}
 	shared := inCollections(sizedMovie("Shared", "shared", 9), sources, "Off", "On")
 	inOff := inCollections(sizedMovie("In off", "in-off", 2), sources, "Off")
 	inOn := inCollections(sizedMovie("In on", "in-on", 3), sources, "On")
@@ -111,10 +114,38 @@ func TestEvaluateDiskGroup_DeletesTheRightCollection(t *testing.T) {
 	}
 }
 
+// Servers can have collections with the same name, but the user turns collection deletion
+// on for each of them (#209).
+func TestEvaluateDiskGroup_IgnoresServersThatAreOff(t *testing.T) {
+	const name = "Serenity Collection"
+	in := func(title string, size int64, servers ...uint) integrations.MediaItem {
+		return inCollections(sizedMovie(title, title, size), map[string][]uint{name: servers}, name)
+	}
+	for _, tt := range []struct {
+		name  string
+		items []integrations.MediaItem
+		want  []string
+	}{
+		{"another server is off", []integrations.MediaItem{in("On", 12, mediaServerID), in("Off", 3, collectionOff)}, []string{"On"}},
+		{"in both", []integrations.MediaItem{in("On", 12, mediaServerID), in("Both", 3, mediaServerID, collectionOff), in("Off", 2, collectionOff)}, []string{"Both", "On"}},
+		{"in both, and it comes up first", []integrations.MediaItem{in("Both", 12, mediaServerID, collectionOff), in("On", 3, mediaServerID), in("Off", 2, collectionOff)}, []string{"Both", "On"}},
+		{"not in the app's own collection", []integrations.MediaItem{in("On", 12, mediaServerID), in("On 2", 3, mediaServerID)}, []string{"On", "On 2"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// The app has a collection with this name too, but it is not one of the sources.
+			arr := arrStub{collections: map[string][]integrations.MediaItem{name: {tt.items[0], sizedMovie("Of the app", "of-the-app", 1)}}}
+			items := append(slices.Clone(tt.items), sizedMovie("Of the app", "of-the-app", 1))
+			if got := deletedFrom(t, arr, "", nil, items...); !slices.Equal(got, tt.want) {
+				t.Errorf("deleted %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // The *arr apps do not know who watched a movie, so rules must be checked with the
 // data from the library.
 func TestEvaluateDiskGroup_ChecksRulesWithLibraryData(t *testing.T) {
-	sources := map[string]uint{"Serenity Collection": arrID}
+	sources := map[string][]uint{"Serenity Collection": {arrID}}
 	first := inCollections(sizedMovie("Serenity", "1", 12), sources, "Serenity Collection")
 	second := inCollections(sizedMovie("Serenity 2", "2", 3), sources, "Serenity Collection")
 	arr := arrStub{collections: map[string][]integrations.MediaItem{"Serenity Collection": {first, second}}}
