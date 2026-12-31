@@ -39,6 +39,7 @@ import {
   EVENT_DELETION_SUCCESS,
   EVENT_DISK_CHOICE_NEEDED,
   EVENT_DELETION_STUCK,
+  EVENT_RECYCLE_BIN_ON,
   EVENT_ITEM_NOT_REMOVED,
   EVENT_DISK_CHOICES_SAVED,
   EVENT_ENGINE_COMPLETE,
@@ -86,6 +87,7 @@ export function eventIcon(eventType: string): Component {
     case EVENT_THRESHOLD_BREACHED:
     case EVENT_DISK_CHOICE_NEEDED:
     case EVENT_DELETION_STUCK:
+    case EVENT_RECYCLE_BIN_ON:
     case EVENT_ITEM_NOT_REMOVED:
       return AlertCircleIcon;
     case EVENT_SETTINGS_CHANGED:
@@ -177,6 +179,7 @@ export function eventIconClass(eventType: string): string {
     case EVENT_THRESHOLD_BREACHED:
     case EVENT_DISK_CHOICE_NEEDED:
     case EVENT_DELETION_STUCK:
+    case EVENT_RECYCLE_BIN_ON:
     case EVENT_ITEM_NOT_REMOVED:
     case EVENT_DATA_RESET:
     case EVENT_NOTIFICATION_CHANNEL_REMOVED:

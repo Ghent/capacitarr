@@ -172,6 +172,9 @@
           </div>
 
           <!-- Cleanup waits for the user -->
+          <RecycleBinAlert :title="pausedTitle(dg)" :bins="dg.recycleBins ?? []">
+            <p>{{ $t('recycleBin.turnOff') }}</p>
+          </RecycleBinAlert>
           <UiAlert v-if="dg.awaitingDiskChoice" variant="destructive" data-slot="disk-paused">
             <TriangleAlertIcon class="w-4 h-4" />
             <UiAlertTitle>{{ pausedTitle(dg) }}</UiAlertTitle>

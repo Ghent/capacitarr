@@ -45,6 +45,8 @@ export interface ApprovalGroup {
   state: 'pending' | 'snoozed' | 'approved';
   /** All approval queue IDs for this group, for approve/reject actions */
   auditIds: readonly number[];
+  /** The apps that the items would be deleted through */
+  integrationIds: readonly number[];
   snoozedUntil?: string;
   scoreDetails: string;
   /** Collection group name if this item is part of a collection deletion */
@@ -217,6 +219,7 @@ export function useApprovalQueue() {
           seasons,
           state,
           auditIds,
+          integrationIds: [...new Set(group.items.map((i) => i.integrationId))],
           snoozedUntil: groupSnoozedUntil,
           scoreDetails: bestScoreDetails,
           collectionGroup,

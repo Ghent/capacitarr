@@ -45,7 +45,7 @@
                 {{ $t('rules.chooseDisks') }}
               </UiBadge>
             </NuxtLink>
-            <NuxtLink v-if="group.stuckDeletions?.length" to="/rules">
+            <NuxtLink v-if="group.stuckDeletions?.length || group.recycleBins?.length" to="/rules">
               <UiBadge variant="destructive" class="text-[10px] px-1.5 py-0">
                 {{ $t(group.mode === MODE_DRY_RUN ? 'dashboard.onlyDryRun' : 'dashboard.paused') }}
               </UiBadge>
