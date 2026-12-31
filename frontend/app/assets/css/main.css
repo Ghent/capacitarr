@@ -627,7 +627,14 @@ html {
 [data-slot='page-header']::before {
   content: '';
   position: absolute;
-  inset: -1rem -2rem;
+  /* As wide as the padding of page-content. Any wider, and the page scrolls sideways. */
+  inset: -1rem;
+  @media (width >= 40rem) {
+    inset-inline: -1.5rem;
+  }
+  @media (width >= 64rem) {
+    inset-inline: -2rem;
+  }
   border-radius: 1rem;
   background:
     radial-gradient(
