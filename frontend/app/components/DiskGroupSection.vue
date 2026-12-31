@@ -47,7 +47,7 @@
             </NuxtLink>
             <NuxtLink v-if="group.stuckDeletions?.length" to="/rules">
               <UiBadge variant="destructive" class="text-[10px] px-1.5 py-0">
-                {{ $t('dashboard.paused') }}
+                {{ $t(group.mode === MODE_DRY_RUN ? 'dashboard.onlyDryRun' : 'dashboard.paused') }}
               </UiBadge>
             </NuxtLink>
             <UiBadge v-if="isStale" variant="secondary" class="text-[10px] px-1.5 py-0">
@@ -159,6 +159,7 @@
 import { HardDriveIcon, TrendingUpIcon, TrendingDownIcon, ClockIcon } from 'lucide-vue-next';
 import { formatBytes, diskStatusBgClass } from '~/utils/format';
 import { modeIcon, modeBadgeClasses, modeTooltipKey, modeLabelKey } from '~/utils/diskGroupMode';
+import { MODE_DRY_RUN } from '~/constants';
 import type { DiskGroup, CapacityForecast } from '~/types/api';
 import { useTimeAgo } from '@vueuse/core';
 

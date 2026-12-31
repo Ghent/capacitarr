@@ -56,8 +56,11 @@ type DiskGroup struct {
 }
 
 // Paused reports whether Capacitarr must not clean up the group by itself. What the
-// user deletes or approves is still deleted.
-func (g DiskGroup) Paused() bool { return g.AwaitingDiskChoice || len(g.StuckDeletions) > 0 }
+// user deletes or approves is still deleted. A group in dry-run mode is never paused,
+// because a dry run deletes nothing.
+func (g DiskGroup) Paused() bool {
+	return g.Mode != ModeDryRun && (g.AwaitingDiskChoice || len(g.StuckDeletions) > 0)
+}
 
 // StuckDeletion is a deletion that an app was asked for but did not confirm.
 type StuckDeletion struct {

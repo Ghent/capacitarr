@@ -105,7 +105,7 @@ func (e DiskChoiceNeededEvent) EventMessage() string {
 	if e.IntegrationName != "" {
 		return fmt.Sprintf("Nothing is cleaned up for %s until you choose which disk it uses at %s", e.IntegrationName, e.MountPath)
 	}
-	return fmt.Sprintf("Cleanup paused for %s: its apps report different disk sizes or free space, so they may be on different disks", e.MountPath)
+	return fmt.Sprintf("Nothing is cleaned up automatically at %s: its apps report different disk sizes or free space, so they may be on different disks", e.MountPath)
 }
 
 // DeletionStuckEvent is published when cleanup of a disk group is paused, because an

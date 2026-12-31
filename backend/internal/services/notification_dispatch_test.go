@@ -493,7 +493,7 @@ func TestNotificationDispatch_DiskChoiceNeeded(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 
 	alerts := mock.getAlerts()
-	if len(alerts) != 1 || !strings.Contains(alerts[0].Title, "/media") || !strings.Contains(alerts[0].Message, "Cleanup paused") {
+	if len(alerts) != 1 || !strings.Contains(alerts[0].Title, "/media") || !strings.Contains(alerts[0].Message, "Nothing is cleaned up automatically") {
 		t.Errorf("got %+v, want one alert about the pause", alerts)
 	}
 }
