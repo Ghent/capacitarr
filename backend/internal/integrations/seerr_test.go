@@ -92,7 +92,7 @@ func TestSeerrClient_GetRequestedMedia(t *testing.T) {
 			"pageInfo": {
 				"pages": 1,
 				"page": 1,
-				"results": 3
+				"results": 4
 			},
 			"results": [
 				{
@@ -133,6 +133,19 @@ func TestSeerrClient_GetRequestedMedia(t *testing.T) {
 						"displayName": "Carol",
 						"username": "carol789"
 					}
+				},
+				{
+					"id": 4,
+					"status": 3,
+					"type": "movie",
+					"media": {
+						"tmdbId": 16320,
+						"mediaType": "movie"
+					},
+					"requestedBy": {
+						"displayName": "Declined",
+						"username": "declined"
+					}
 				}
 			]
 		}`))
@@ -150,7 +163,7 @@ func TestSeerrClient_GetRequestedMedia(t *testing.T) {
 		{Key: movieKey(680), RequestedBy: "Carol"},  // The media type comes from the request
 	}
 	if !reflect.DeepEqual(requests, want) {
-		t.Errorf("requests = %+v, want %+v", requests, want)
+		t.Errorf("requests = %+v, want %+v without the declined one", requests, want)
 	}
 }
 
