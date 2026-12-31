@@ -24,6 +24,7 @@ type Season struct {
 	Number      int
 	Episodes    int
 	EpisodeSize int64
+	Imported    time.Time // The default is when the show was added
 }
 
 // Sonarr is a fake Sonarr.
@@ -105,6 +106,10 @@ func NewSonarr(storage Storage, shows ...Show) *Sonarr {
 			Ratings:          rating{Votes: 1000, Value: show.Rating},
 		}
 		for _, season := range show.Seasons {
+			imported := series.Added
+			if !season.Imported.IsZero() {
+				imported = timestamp(season.Imported)
+			}
 			series.Seasons = append(series.Seasons, sonarrSeason{
 				SeasonNumber: season.Number,
 				Monitored:    season.Number > 0,
@@ -114,7 +119,7 @@ func NewSonarr(storage Storage, shows ...Show) *Sonarr {
 				s.disk(series.Path).store(season.EpisodeSize)
 				s.files = append(s.files, sonarrEpisodeFile{
 					ID: len(s.files) + 1, SeriesID: id, SeasonNumber: season.Number,
-					Size: season.EpisodeSize, DateAdded: series.Added,
+					Size: season.EpisodeSize, DateAdded: imported,
 				})
 			}
 		}

@@ -25,6 +25,20 @@ func isRefused(err error) bool {
 		(status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound)
 }
 
+// PartialMediaError means that an app left items out of its media, because it could not
+// load the data that decides whether they may be deleted. A run must skip them instead of
+// judging them by wrong data. All other items are returned together with this error.
+type PartialMediaError struct {
+	LeftOut []string // Titles
+	Err     error    // Why the first one was left out
+}
+
+func (e *PartialMediaError) Error() string {
+	return fmt.Sprintf("left out %d items (%s): %v", len(e.LeftOut), strings.Join(e.LeftOut, ", "), e.Err)
+}
+
+func (e *PartialMediaError) Unwrap() error { return e.Err }
+
 // NotFoundError represents a 404 HTTP response from a media server.
 type NotFoundError struct {
 	URL string

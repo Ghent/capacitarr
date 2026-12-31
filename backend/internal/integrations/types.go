@@ -60,7 +60,8 @@ type Connectable interface {
 	TestConnection() error
 }
 
-// MediaSource is implemented by integrations that can list managed media items.
+// MediaSource is implemented by integrations that can list managed media items. With a
+// *PartialMediaError, the returned items can be used, but some are left out.
 type MediaSource interface {
 	GetMediaItems() ([]MediaItem, error)
 }
