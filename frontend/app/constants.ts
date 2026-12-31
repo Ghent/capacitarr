@@ -99,6 +99,7 @@ export const EVENT_USERNAME_CHANGED = 'username_changed' as const;
 export const EVENT_API_KEY_GENERATED = 'api_key_generated' as const;
 export const EVENT_INTEGRATION_TEST_FAILED = 'integration_test_failed' as const;
 export const EVENT_THRESHOLD_BREACHED = 'threshold_breached' as const;
+export const EVENT_TARGET_NOT_REACHED = 'target_not_reached' as const;
 export const EVENT_UPDATE_AVAILABLE = 'update_available' as const;
 export const EVENT_VERSION_CHECK = 'version_check' as const;
 export const EVENT_RULE_CREATED = 'rule_created' as const;
@@ -126,6 +127,7 @@ export const ACTIVITY_FEED_EVENT_TYPES = [
   EVENT_DATABASE_BACKUP_FAILED,
   EVENT_THRESHOLD_CHANGED,
   EVENT_THRESHOLD_BREACHED,
+  EVENT_TARGET_NOT_REACHED,
   EVENT_MODE_CHANGED,
   EVENT_DISK_CHOICE_NEEDED,
   EVENT_DISK_CHOICES_SAVED,

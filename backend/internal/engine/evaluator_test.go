@@ -78,37 +78,6 @@ func TestEvaluator_EvaluateWithProtection(t *testing.T) {
 	}
 }
 
-func TestEvaluationResult_CandidatesForDeletion(t *testing.T) {
-	eval := NewEvaluator()
-
-	items := []integrations.MediaItem{
-		{Title: "Serenity", SizeBytes: 10 * 1024 * 1024 * 1024, PlayCount: 0},
-		{Title: "Firefly S1", Type: integrations.MediaTypeShow, SizeBytes: 20 * 1024 * 1024 * 1024, PlayCount: 0},
-		{Title: "Firefly S2", Type: integrations.MediaTypeShow, SizeBytes: 15 * 1024 * 1024 * 1024, PlayCount: 5},
-	}
-
-	weights := defaultWeights()
-	result := eval.Evaluate(items, weights, []db.CustomRule{}, db.TiebreakerSizeDesc, allActiveCtx())
-
-	// Request 15GB freed
-	candidates := result.CandidatesForDeletion(15 * 1024 * 1024 * 1024)
-	if len(candidates) < 1 {
-		t.Error("expected at least 1 candidate to free 15GB")
-	}
-
-	// Zero bytes needed → no candidates
-	candidates = result.CandidatesForDeletion(0)
-	if len(candidates) != 0 {
-		t.Errorf("expected 0 candidates for 0 bytes, got %d", len(candidates))
-	}
-
-	// Negative → no candidates
-	candidates = result.CandidatesForDeletion(-1)
-	if len(candidates) != 0 {
-		t.Errorf("expected 0 candidates for negative bytes, got %d", len(candidates))
-	}
-}
-
 func TestEvaluator_Factors(t *testing.T) {
 	eval := NewEvaluator()
 	factors := eval.Factors()

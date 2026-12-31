@@ -74,7 +74,7 @@ func TestDispatchFiltered_StopsOnQueueFull(t *testing.T) {
 			MountPath: "/data",
 			Mode:      db.ModeDryRun,
 		},
-		expandedCollections:    make(map[string]bool),
+		collections:            make(map[collectionKey]*collection),
 		integrationConfigCache: make(map[uint]*db.IntegrationConfig),
 		snoozedKeys:            map[string]bool{},
 	}
@@ -83,9 +83,10 @@ func TestDispatchFiltered_StopsOnQueueFull(t *testing.T) {
 		{Item: twoGBItem("B"), Score: 0.8},
 		{Item: twoGBItem("C"), Score: 0.7},
 		{Item: twoGBItem("D"), Score: 0.6},
+		{Item: twoGBItem("Not needed"), Score: 0.5},
 	}
 
-	queued := o.dispatchFiltered(ectx, filtered, skipStats{}, 8*1024*1024*1024)
+	queued, _ := o.dispatchFiltered(ectx, filtered, &skipStats{}, 8*1024*1024*1024)
 	if queued != 1 {
 		t.Errorf("queued = %d, want 1", queued)
 	}
@@ -217,14 +218,8 @@ type capturingSunset struct {
 	escalateCalls    int
 }
 
-func (s *capturingSunset) ListSunsettedKeys(uint) (map[string]bool, error) {
-	if s.heldErr != nil {
-		return nil, s.heldErr
-	}
-	if s.held == nil {
-		return map[string]bool{}, nil
-	}
-	return s.held, nil
+func (s *capturingSunset) ListSunsettedKeys(uint) (held, saved map[string]bool, err error) {
+	return s.held, nil, s.heldErr
 }
 
 func (s *capturingSunset) BulkQueueSunset(items []db.SunsetQueueItem, _ services.SunsetDeps) (int, error) {
@@ -774,6 +769,33 @@ func TestEvaluateDiskGroup_SunsetEscalateStep3_SameFilterExpand(t *testing.T) {
 	}
 	if !live["The Avengers"] || !live["Iron Man"] {
 		t.Errorf("collection expand should live-admit both MCU members, got %v", del.titles)
+	}
+}
+
+// A critically full disk has a hold budget and an action budget. Only the action budget
+// counts for the report, or a run would report two different numbers.
+func TestEvaluateDiskGroup_SunsetEscalateReportsMissingSpaceOnce(t *testing.T) {
+	bus := &stubPublisher{}
+	o := New(Deps{
+		Approval: &snoozeApproval{keys: map[string]bool{db.ItemKey(1, "m-1"): true}},
+		Deletion: &capturingDeletion{}, Integrations: &stubIntegrations{}, Bus: bus,
+		Sunset: &capturingSunset{escalateFreed: 4 << 30, escalateReleased: 1},
+	})
+	o.EvaluateDiskGroup(
+		NewRunAccumulator(), sunsetEscalateGroup(), onlyDisk(sunsetEscalateGroup()),
+		[]integrations.MediaItem{sizedMovie("Serenity", "m-1", 12), sizedMovie("Serenity 2", "m-2", 4)}, registryWithDeleter(), 1,
+		db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc, SunsetDays: 30}, map[string]int{"file_size": 10}, nil,
+		&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}},
+	)
+	var got []events.TargetNotReachedEvent
+	for _, event := range bus.events {
+		if e, ok := event.(events.TargetNotReachedEvent); ok {
+			got = append(got, e)
+		}
+	}
+	// 15 GiB must go. Serenity is snoozed and Serenity 2 was released from its countdown.
+	if len(got) != 1 || got[0].MissingBytes != 11<<30 || got[0].Skipped != 1 {
+		t.Errorf("reported %+v, want 11 GiB missing and 1 item skipped", got)
 	}
 }
 

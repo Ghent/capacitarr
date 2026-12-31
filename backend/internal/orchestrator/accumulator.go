@@ -73,6 +73,8 @@ type GroupAccumulator struct {
 	DiskTargetPct float64
 	// Sunset-mode counters (zero for other modes)
 	SunsetQueued int
+	// Space that is still needed after the run, see Orchestrator.reportShortfall.
+	MissingBytes int64
 	// Items not dispatched because the in-memory deletion queue was full.
 	QueueFullSkipped int
 }

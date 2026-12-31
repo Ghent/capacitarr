@@ -84,6 +84,28 @@ func (e ThresholdBreachedEvent) EventMessage() string {
 		e.MountPath, e.CurrentPct, e.ThresholdPct)
 }
 
+// TargetNotReachedEvent is published when a run could not free enough on a disk group,
+// because too little may be deleted or because items failed.
+type TargetNotReachedEvent struct {
+	DiskGroupID  uint   `json:"diskGroupId"`
+	MountPath    string `json:"mountPath"`
+	MissingBytes int64  `json:"missingBytes"`
+	Skipped      int    `json:"skipped"` // Items that are snoozed or in a collection that is kept
+	Failed       int    `json:"failed"`  // Items that the next run tries again
+}
+
+// EventType implements Event.
+func (e TargetNotReachedEvent) EventType() string { return "target_not_reached" }
+
+// EventMessage implements Event.
+func (e TargetNotReachedEvent) EventMessage() string {
+	missing := fmt.Sprintf("%.1f GB", float64(e.MissingBytes)/(1<<30))
+	if e.MissingBytes < 1<<30 {
+		missing = fmt.Sprintf("%.1f MB", float64(e.MissingBytes)/(1<<20))
+	}
+	return fmt.Sprintf("Could not free enough on %s: %s more needed (skipped: %d, failed: %d)", e.MountPath, missing, e.Skipped, e.Failed)
+}
+
 // =============================================================================
 // Disk Group Lifecycle Events
 // =============================================================================

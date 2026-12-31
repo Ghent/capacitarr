@@ -47,7 +47,7 @@ type IntegrationConfigs interface {
 // Sunset is the sunset-queue surface used by the sunset dispatch arm and
 // post-admit escalate. Satisfied by *services.SunsetService.
 type Sunset interface {
-	ListSunsettedKeys(diskGroupID uint) (map[string]bool, error)
+	ListSunsettedKeys(diskGroupID uint) (held, saved map[string]bool, err error)
 	BulkQueueSunset(items []db.SunsetQueueItem, deps services.SunsetDeps) (int, error)
 	Review(diskGroupID uint, check services.SunsetCheck, deps services.SunsetDeps) (services.SunsetReview, error)
 	Escalate(diskGroupID uint, targetBytes int64, deps services.SunsetDeps) (int64, int, error)
@@ -128,9 +128,10 @@ type evaluationContext struct {
 	evalCtx    *engine.EvaluationContext
 
 	// Lazy-initialized caches shared across sub-functions.
-	snoozedKeys            map[string]bool
+	snoozedKeys            map[string]bool // Also has the items that sunset mode saved
 	sunsettedKeys          map[string]bool
-	expandedCollections    map[string]bool
+	collections            map[collectionKey]*collection
+	libraryItems           map[string]integrations.MediaItem // allItems by db.ItemKey
 	integrationConfigCache map[uint]*db.IntegrationConfig
 	otherGroups            map[uint]bool // Result of mayDeleteFrom, by disk group ID
 
@@ -143,9 +144,8 @@ type evaluationContext struct {
 	// skipSunsetAdmit is set when ListSunsettedKeys fails. New holds are
 	// skipped; escalate still runs. Step 3 also skips (held set unknown).
 	skipSunsetAdmit bool
-	// scoredCandidates is the full engine candidate list (not truncated
-	// to the hold/action budget). Sunset escalate step 3 walks this set
-	// so already-held prefix items cannot starve live extras.
+	// scoredCandidates holds every item that may be deleted, in the order in which they
+	// should go. It is not cut to the space needed, because some will be skipped.
 	scoredCandidates []engine.EvaluatedItem
 }
 
@@ -203,7 +203,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 		weights:                weights,
 		rules:                  rules,
 		evalCtx:                evalCtx,
-		expandedCollections:    make(map[string]bool),
+		collections:            make(map[collectionKey]*collection),
 		integrationConfigCache: make(map[uint]*db.IntegrationConfig),
 		otherGroups:            make(map[uint]bool),
 		snoozedKeys:            make(map[string]bool),
@@ -254,20 +254,25 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 		return 0
 	}
 
-	// Score and select candidates within the byte budget (action budget
-	// for dry-run/approval/auto, hold budget for sunset).
-	candidates, targetBytesToFree := o.scoreCandidates(ectx, currentPct, effectiveTotal, policy.BudgetFromPct())
+	// Score the candidates, then hand them on until the byte budget is used (action
+	// budget for dry-run/approval/auto, hold budget for sunset).
+	targetBytesToFree := o.scoreCandidates(ectx, currentPct, effectiveTotal, policy.BudgetFromPct())
+	escalate := policy.ShouldEscalate(currentPct)
 
 	deletionsQueued := review.Queued
-	if targetBytesToFree > 0 {
-		filtered, skipStats := filterCandidates(candidates, ectx.snoozedKeys)
-		deletionsQueued += o.dispatchFiltered(ectx, filtered, skipStats, targetBytesToFree)
+	if targetBytesToFree > 0 && !ectx.skipSunsetAdmit {
+		filtered, skipped := filterCandidates(ectx.scoredCandidates, ectx.snoozedKeys)
+		queued, freed := o.dispatchFiltered(ectx, filtered, &skipped, targetBytesToFree)
+		deletionsQueued += queued
+		if !escalate { // An escalation has a target of its own
+			o.reportShortfall(ectx, targetBytesToFree-freed, skipped)
+		}
 	}
 
 	// Duration-hold escalate: after Admit, free down to target (not
 	// evaluateAt). Steps 1–2 release holds; step 3 live-admits unheld
 	// candidates from the same score → filter → expand set.
-	if policy.ShouldEscalate(currentPct) {
+	if escalate {
 		slog.Warn("Sunset escalation triggered — disk exceeds critical",
 			"component", "poller", "mount", group.MountPath,
 			"currentPct", fmt.Sprintf("%.1f", currentPct),
@@ -295,9 +300,13 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 
 		remaining := targetBytes - freed
 		var liveQueued int
+		var skipped skipStats
 		if remaining > 0 && !ectx.skipSunsetAdmit {
-			liveQueued = o.dispatchSunsetEscalateLive(ectx, remaining)
+			var liveFreed int64
+			liveQueued, liveFreed, skipped = o.dispatchSunsetEscalateLive(ectx, remaining)
+			remaining -= liveFreed
 		}
+		o.reportShortfall(ectx, remaining, skipped)
 		return deletionsQueued + released + liveQueued
 	}
 
@@ -321,15 +330,17 @@ func (o *Orchestrator) loadSnoozedKeys(ectx *evaluationContext, group db.DiskGro
 }
 
 // loadSunsettedKeys loads the items of a disk group that already have a sunset hold.
-// Without them, an item could get a second one.
+// Without them, an item could get a second one. Items that were saved are not deleted
+// anymore, so they are skipped like snoozed ones.
 func (o *Orchestrator) loadSunsettedKeys(ectx *evaluationContext, group db.DiskGroup) bool {
-	keys, err := o.sunset.ListSunsettedKeys(group.ID)
+	held, saved, err := o.sunset.ListSunsettedKeys(group.ID)
 	if err != nil {
 		slog.Error("Failed to load sunsetted keys, skipping new sunset queueing",
 			"component", "poller", "mount", group.MountPath, "error", err)
 		return false
 	}
-	maps.Copy(ectx.sunsettedKeys, keys)
+	maps.Copy(ectx.sunsettedKeys, held)
+	maps.Copy(ectx.snoozedKeys, saved)
 	return true
 }
 
@@ -393,11 +404,10 @@ func withoutShowsThatHaveSeasons(items []integrations.MediaItem) []integrations.
 	return kept
 }
 
-// scoreCandidates filters items to the mount path, runs engine evaluation,
-// and selects candidates within the byte budget. budgetFromPct is the
-// preset binding (targetPct for action budget, sunsetPct for hold budget).
-// Returns the selected candidates and the target bytes to free.
-func (o *Orchestrator) scoreCandidates(ectx *evaluationContext, currentPct float64, effectiveTotal int64, budgetFromPct float64) ([]engine.EvaluatedItem, int64) {
+// scoreCandidates filters items to the mount path, runs engine evaluation, and stores
+// the result in scoredCandidates. budgetFromPct is the preset binding (targetPct for
+// action budget, sunsetPct for hold budget). Returns the target bytes to free.
+func (o *Orchestrator) scoreCandidates(ectx *evaluationContext, currentPct float64, effectiveTotal int64, budgetFromPct float64) int64 {
 	// Filter items on this mount
 	normalizedMount := normalizePath(ectx.group.MountPath)
 	diskItems := itemsOnDisk(ectx, ectx.allItems)
@@ -442,27 +452,24 @@ func (o *Orchestrator) scoreCandidates(ectx *evaluationContext, currentPct float
 			"currentPct", fmt.Sprintf("%.1f", currentPct),
 			"budgetFromPct", budgetFromPct,
 			"targetBytesToFree", targetBytesToFree)
-		return nil, 0
+		return 0
 	}
-
-	candidates := evalResult.CandidatesForDeletion(targetBytesToFree)
 
 	slog.Info("Candidate selection for approval/deletion", "component", "poller",
 		"mount", ectx.group.MountPath,
 		"mode", ectx.group.Mode,
 		"totalCandidates", len(evalResult.Candidates),
-		"selectedCandidates", len(candidates),
 		"targetBytesToFree", targetBytesToFree)
 
-	return candidates, targetBytesToFree
+	return targetBytesToFree
 }
 
 // skipStats tracks how many candidates were skipped for each reason.
 type skipStats struct {
-	zeroScore           int
-	snoozed             int
-	collectionProtected int
-	collectionOtherDisk int
+	zeroScore  int
+	snoozed    int
+	collection int // In a collection that must be kept
+	failed     int // Could not be handed on because of an error
 }
 
 // filterCandidates applies snooze-skip and zero-score removal. Returns the
@@ -491,183 +498,9 @@ func filterCandidates(candidates []engine.EvaluatedItem, snoozedKeys map[string]
 	return filtered, stats
 }
 
-// mayDeleteFrom reports whether this run may delete items from a disk group, because
-// they are in a collection with an item that it selected. Another group must allow the
-// same as the one that is cleaned: it has the same mode and is not paused. An
-// escalation deletes without a countdown, which only the full disk itself justifies.
-func (o *Orchestrator) mayDeleteFrom(ectx *evaluationContext, group db.DiskGroup) bool {
-	if group.ID == ectx.group.ID {
-		return true
-	}
-	if ectx.escalating || group.Mode != ectx.group.Mode || group.Paused() || !PolicyFor(group).OK {
-		return false
-	}
-	if _, checked := ectx.otherGroups[group.ID]; !checked {
-		ectx.otherGroups[group.ID] = o.loadSnoozedKeys(ectx, group) &&
-			(group.Mode != db.ModeSunset || o.loadSunsettedKeys(ectx, group))
-	}
-	return ectx.otherGroups[group.ID]
-}
-
-// expandCollections resolves collection membership for a single candidate.
-// When collection deletion is enabled, the trigger item is expanded into all
-// collection members. Returns the items to process and whether the candidate
-// was skipped (due to protection or snooze on a member, because a member is on a
-// disk that this run may not delete from, or because its collection settings could
-// not be loaded).
-func (o *Orchestrator) expandCollections(ectx *evaluationContext, ev engine.EvaluatedItem, stats *skipStats) ([]processItem, bool) {
-	items := []processItem{{item: ev.Item, diskGroupID: ectx.group.ID, score: ev.Score, factors: ev.Factors}}
-
-	// Find collections where the source integration has collectionDeletion ON.
-	var enabledCollections []string
-	for _, colName := range ev.Item.Collections {
-		sourceID, ok := ev.Item.CollectionSources[colName]
-		if !ok {
-			sourceID = ev.Item.IntegrationID
-		}
-		sourceCfg, err := o.getIntegrationConfig(ectx, sourceID)
-		if err != nil {
-			// Deleting the item alone would bypass members that are protected or snoozed.
-			slog.Error("Failed to load collection settings, skipping candidate", "component", "poller",
-				"media", ev.Item.Title, "integrationID", sourceID, "error", err)
-			return nil, true
-		}
-		if sourceCfg != nil && sourceCfg.CollectionDeletion {
-			enabledCollections = append(enabledCollections, colName)
-		}
-	}
-
-	if len(enabledCollections) == 0 {
-		return items, false
-	}
-
-	// Check if ALL enabled collections were already expanded
-	allExpanded := true
-	for _, colName := range enabledCollections {
-		if !ectx.expandedCollections[colName] {
-			allExpanded = false
-			break
-		}
-	}
-	if allExpanded {
-		slog.Debug("Skipping already-expanded collection member", "component", "poller",
-			"media", ev.Item.Title, "collections", strings.Join(enabledCollections, ", "))
-		return nil, true // skip this candidate entirely
-	}
-
-	// Resolve members for each enabled collection, merging results.
-	memberDedup := make(map[string]bool)
-	var allMembers []integrations.MediaItem
-	var resolvedCollections []string
-
-	for _, colName := range enabledCollections {
-		if ectx.expandedCollections[colName] {
-			continue
-		}
-
-		var members []integrations.MediaItem
-
-		// Strategy 1: Use CollectionResolver if available
-		if resolver, ok := ectx.registry.CollectionResolver(ev.Item.IntegrationID); ok {
-			resolved, resolveErr := resolver.ResolveCollectionMembers(ev.Item)
-			if resolveErr != nil {
-				slog.Error("Collection resolution failed, falling back to allItems scan", "component", "poller",
-					"media", ev.Item.Title, "collection", colName, "error", resolveErr)
-			} else if len(resolved) > 1 {
-				members = resolved
-			}
-		}
-
-		// Strategy 2: Scan allItems for siblings with the same collection name.
-		if len(members) == 0 {
-			for _, ai := range ectx.allItems {
-				for _, c := range ai.Collections {
-					if c == colName {
-						members = append(members, ai)
-						break
-					}
-				}
-			}
-		}
-
-		if len(members) <= 1 {
-			ectx.expandedCollections[colName] = true
-			continue
-		}
-
-		for _, member := range members {
-			key := member.ExternalID + "|" + fmt.Sprintf("%d", member.IntegrationID)
-			if !memberDedup[key] {
-				memberDedup[key] = true
-				allMembers = append(allMembers, member)
-			}
-		}
-		resolvedCollections = append(resolvedCollections, colName)
-		ectx.expandedCollections[colName] = true
-	}
-
-	if len(allMembers) <= 1 {
-		return items, false
-	}
-
-	collectionGroupName := strings.Join(resolvedCollections, ", ")
-
-	// Without this, the mode and the pause of the other disk would be ignored.
-	diskGroupIDs := make([]uint, len(allMembers))
-	for i, member := range allMembers {
-		group, ok := ectx.disks.groupOf(member)
-		if !ok || !o.mayDeleteFrom(ectx, group) {
-			slog.Info("Collection skipped — this run may not delete from the disk of a member", "component", "poller",
-				"trigger", ev.Item.Title, "collection", collectionGroupName, "member", member.Title, "path", member.Path)
-			stats.collectionOtherDisk++
-			return nil, true
-		}
-		diskGroupIDs[i] = group.ID
-	}
-
-	// Check if any member is protected by always_keep rules
-	for _, member := range allMembers {
-		isProtected, _, _, _ := engine.ApplyRulesExported(member, ectx.rules)
-		if isProtected {
-			slog.Info("Collection skipped — member has always_keep rule", "component", "poller",
-				"trigger", ev.Item.Title, "collection", collectionGroupName, "protectedMember", member.Title)
-			stats.collectionProtected++
-			return nil, true
-		}
-	}
-
-	// Check if any member is snoozed
-	for _, member := range allMembers {
-		memberSnoozedKey := db.ItemKey(member.IntegrationID, member.ExternalID)
-		if ectx.snoozedKeys[memberSnoozedKey] {
-			slog.Info("Collection skipped — member is snoozed", "component", "poller",
-				"trigger", ev.Item.Title, "collection", collectionGroupName, "snoozedMember", member.Title)
-			stats.snoozed++
-			return nil, true
-		}
-	}
-
-	// Expand: replace the single trigger item with all collection members
-	expanded := make([]processItem, 0, len(allMembers))
-	for i, member := range allMembers {
-		expanded = append(expanded, processItem{
-			item:            member,
-			diskGroupID:     diskGroupIDs[i],
-			score:           ev.Score,
-			factors:         ev.Factors,
-			collectionGroup: collectionGroupName,
-		})
-	}
-
-	ectx.groupAcc.Collections++
-	slog.Info("Collection expanded for deletion", "component", "poller",
-		"trigger", ev.Item.Title, "collections", collectionGroupName, "memberCount", len(allMembers))
-
-	return expanded, false
-}
-
 // dispatchByMode routes a single processItem through the appropriate execution
 // mode (auto, approval, dry-run, sunset). Returns (deletionsQueued, bytesFreed).
+// If the item could not be handed on, both are 0.
 func (o *Orchestrator) dispatchByMode(ectx *evaluationContext, pi processItem, pendingBatch *[]db.ApprovalQueueItem, sunsetBatch *[]db.SunsetQueueItem) (int, int64) {
 	switch ectx.group.Mode {
 	case db.ModeAuto:
@@ -734,12 +567,10 @@ func (o *Orchestrator) dispatchByMode(ectx *evaluationContext, pi processItem, p
 		return 0, pi.item.SizeBytes
 
 	case db.ModeSunset:
-		if ectx.skipSunsetAdmit {
-			return 0, 0
-		}
-		key := db.ItemKey(pi.item.IntegrationID, pi.item.ExternalID)
-		if ectx.sunsettedKeys[key] {
-			return 0, 0
+		// An item that is already counting down is still on the disk. If it did not
+		// count, each run would add more items until the whole library is in the queue.
+		if ectx.sunsettedKeys[db.ItemKey(pi.item.IntegrationID, pi.item.ExternalID)] {
+			return 0, pi.item.SizeBytes
 		}
 
 		factorsJSON, marshalErr := json.Marshal(pi.factors)
@@ -854,24 +685,28 @@ func (o *Orchestrator) SettleApprovals(acc *RunAccumulator) {
 	}
 }
 
-// dispatchFiltered runs collection expansion, mode dispatch, and queue
-// reconciliation for all filtered candidates. Returns deletions queued.
-func (o *Orchestrator) dispatchFiltered(ectx *evaluationContext, filtered []engine.EvaluatedItem, stats skipStats, targetBytesToFree int64) int {
-	var bytesFreed int64
+// dispatchFiltered hands on candidates until their sizes add up to the space needed. It
+// returns the number of deletions queued and the bytes that they and the waiting items
+// free.
+//
+// Skipped items do not count, so others go instead. Items that failed do count: the next
+// run tries them again, and dry-run must select the same items as the other modes.
+func (o *Orchestrator) dispatchFiltered(ectx *evaluationContext, filtered []engine.EvaluatedItem, skipped *skipStats, targetBytesToFree int64) (int, int64) {
+	var bytesSelected, bytesFreed int64
 	var deletionsQueued int
 	var pendingBatch []db.ApprovalQueueItem
 	var sunsetBatch []db.SunsetQueueItem
 
 	for i, ev := range filtered {
+		if bytesSelected >= targetBytesToFree {
+			break
+		}
 		if ectx.queueFull {
-			remaining := len(filtered) - i
+			remaining := countNeeded(filtered[i:], targetBytesToFree-bytesSelected)
 			ectx.groupAcc.QueueFullSkipped += remaining
 			slog.Warn("Deletion queue full — pausing further dispatch for this disk group",
 				"component", "poller", "mount", ectx.group.MountPath,
 				"skipped", remaining, "queueFullSkipped", ectx.groupAcc.QueueFullSkipped)
-			break
-		}
-		if bytesFreed >= targetBytesToFree {
 			break
 		}
 
@@ -879,9 +714,10 @@ func (o *Orchestrator) dispatchFiltered(ectx *evaluationContext, filtered []engi
 			"media", ev.Item.Title, "score", fmt.Sprintf("%.4f", ev.Score),
 			"size", ev.Item.SizeBytes, "reason", ev.Reason)
 
-		// Expand collections if applicable
-		itemsToProcess, skipped := o.expandCollections(ectx, ev, &stats)
-		if skipped {
+		itemsToProcess, err := o.expandCollections(ectx, ev, skipped)
+		if err != nil {
+			skipped.failed++
+			bytesSelected += ev.Item.SizeBytes
 			continue
 		}
 
@@ -899,7 +735,11 @@ func (o *Orchestrator) dispatchFiltered(ectx *evaluationContext, filtered []engi
 			}
 			deletionsQueued += queued
 			if pi.diskGroupID == ectx.group.ID {
+				bytesSelected += pi.item.SizeBytes
 				bytesFreed += freed
+				if freed < pi.item.SizeBytes {
+					skipped.failed++
+				}
 			}
 		}
 	}
@@ -910,50 +750,73 @@ func (o *Orchestrator) dispatchFiltered(ectx *evaluationContext, filtered []engi
 		ectx.acc.approvalsOf(ectx.group.ID).evaluated = true
 	}
 
-	// Diagnostic summary
-	if len(filtered) > 0 && deletionsQueued == 0 && ectx.groupAcc.Candidates == 0 {
-		slog.Warn("All candidates were skipped — nothing queued for approval/deletion",
-			"component", "poller", "mount", ectx.group.MountPath,
-			"mode", ectx.group.Mode,
-			"candidates", len(filtered),
-			"skippedZeroScore", stats.zeroScore,
-			"skippedSnoozed", stats.snoozed,
-			"skippedCollectionProtected", stats.collectionProtected,
-			"skippedCollectionOtherDisk", stats.collectionOtherDisk,
-			"bytesFreedSoFar", bytesFreed)
-	}
+	return deletionsQueued, bytesFreed
+}
 
-	return deletionsQueued
+// countNeeded returns how many of these candidates it takes to free the given space.
+func countNeeded(candidates []engine.EvaluatedItem, bytes int64) int {
+	for i, ev := range candidates {
+		if bytes <= 0 {
+			return i
+		}
+		bytes -= ev.Item.SizeBytes
+	}
+	return len(candidates)
+}
+
+// reportShortfall logs and shows that a run could not free enough on a disk group.
+// It does nothing if missing is not positive. A full deletion queue is reported
+// elsewhere, and says nothing about whether there is enough to delete.
+func (o *Orchestrator) reportShortfall(ectx *evaluationContext, missing int64, skipped skipStats) {
+	if missing <= 0 || ectx.queueFull {
+		return
+	}
+	ectx.groupAcc.MissingBytes = missing
+	slog.Warn("Could not free enough — the disk group stays above its target",
+		"component", "poller", "mount", ectx.group.MountPath, "mode", ectx.group.Mode,
+		"missingBytes", missing,
+		"candidates", len(ectx.scoredCandidates),
+		"skippedZeroScore", skipped.zeroScore,
+		"skippedSnoozed", skipped.snoozed,
+		"skippedCollection", skipped.collection,
+		"failed", skipped.failed)
+	o.bus.Publish(events.TargetNotReachedEvent{
+		DiskGroupID:  ectx.group.ID,
+		MountPath:    ectx.group.DiskID().String(),
+		MissingBytes: missing,
+		Skipped:      skipped.snoozed + skipped.collection,
+		Failed:       skipped.failed,
+	})
 }
 
 // dispatchSunsetEscalateLive is escalate ladder step 3: if releasing holds
 // did not meet the action budget, admit additional candidates from the same
 // scored set that are not already held, as immediate live deletes. Same
 // filter/expand as Admit. EnqueuedMode stays sunset so a later mode change
-// still cancels these jobs.
-func (o *Orchestrator) dispatchSunsetEscalateLive(ectx *evaluationContext, remainingBytes int64) int {
-	if remainingBytes <= 0 || ectx.skipSunsetAdmit {
-		return 0
-	}
-
-	filtered, stats := filterCandidates(ectx.scoredCandidates, ectx.snoozedKeys)
-	ectx.expandedCollections = make(map[string]bool)
+// still cancels these jobs. Returns the number of deletions queued, the bytes they
+// free, and what was skipped.
+func (o *Orchestrator) dispatchSunsetEscalateLive(ectx *evaluationContext, remainingBytes int64) (int, int64, skipStats) {
+	filtered, skipped := filterCandidates(ectx.scoredCandidates, ectx.snoozedKeys)
+	ectx.collections = make(map[collectionKey]*collection)
 	ectx.escalating = true
 
-	var bytesFreed int64
+	// As in dispatchFiltered, items that failed count as selected.
+	var bytesSelected, bytesFreed int64
 	var queued int
 
 	for i, ev := range filtered {
-		if ectx.queueFull {
-			ectx.groupAcc.QueueFullSkipped += len(filtered) - i
+		if bytesSelected >= remainingBytes {
 			break
 		}
-		if bytesFreed >= remainingBytes {
+		if ectx.queueFull {
+			ectx.groupAcc.QueueFullSkipped += countNeeded(filtered[i:], remainingBytes-bytesSelected)
 			break
 		}
 
-		itemsToProcess, skipped := o.expandCollections(ectx, ev, &stats)
-		if skipped {
+		itemsToProcess, err := o.expandCollections(ectx, ev, &skipped)
+		if err != nil {
+			skipped.failed++
+			bytesSelected += ev.Item.SizeBytes
 			continue
 		}
 
@@ -962,7 +825,7 @@ func (o *Orchestrator) dispatchSunsetEscalateLive(ectx *evaluationContext, remai
 				ectx.groupAcc.QueueFullSkipped += len(itemsToProcess) - j
 				break
 			}
-			if bytesFreed >= remainingBytes {
+			if bytesSelected >= remainingBytes {
 				break
 			}
 			key := db.ItemKey(pi.item.IntegrationID, pi.item.ExternalID)
@@ -971,7 +834,11 @@ func (o *Orchestrator) dispatchSunsetEscalateLive(ectx *evaluationContext, remai
 			}
 			n, freed := o.queueSunsetEscalateLive(ectx, pi)
 			queued += n
+			bytesSelected += pi.item.SizeBytes
 			bytesFreed += freed
+			if freed < pi.item.SizeBytes {
+				skipped.failed++
+			}
 		}
 	}
 
@@ -986,7 +853,7 @@ func (o *Orchestrator) dispatchSunsetEscalateLive(ectx *evaluationContext, remai
 			"queued", queued, "bytes", bytesFreed)
 	}
 
-	return queued
+	return queued, bytesFreed, skipped
 }
 
 // queueSunsetEscalateLive enqueues one unheld candidate as a live engine

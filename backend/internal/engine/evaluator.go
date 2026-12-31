@@ -62,26 +62,6 @@ func (e *Evaluator) Evaluate(items []integrations.MediaItem, weights map[string]
 	return result
 }
 
-// CandidatesForDeletion returns items that should be considered for deletion
-// to free the specified number of bytes. Items are returned in deletion
-// priority order (highest score first).
-func (r *EvaluationResult) CandidatesForDeletion(bytesToFree int64) []EvaluatedItem {
-	if bytesToFree <= 0 {
-		return nil
-	}
-
-	var candidates []EvaluatedItem
-	var totalSize int64
-	for _, item := range r.Candidates {
-		candidates = append(candidates, item)
-		totalSize += item.Item.SizeBytes
-		if totalSize >= bytesToFree {
-			break
-		}
-	}
-	return candidates
-}
-
 // Factors returns the scoring factors used by this evaluator.
 func (e *Evaluator) Factors() []ScoringFactor {
 	return e.factors
