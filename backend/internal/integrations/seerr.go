@@ -66,10 +66,13 @@ type seerrRequestResults struct {
 	Results []seerrRequest `json:"results"`
 }
 
+// seerrStatusDeclined is MediaRequestStatus.DECLINED in Seerr.
+const seerrStatusDeclined = 3
+
 // seerrRequest maps a single request object from Seerr.
 type seerrRequest struct {
 	ID        int    `json:"id"`
-	Status    int    `json:"status"` // 1=pending, 2=approved, 3=declined, 4=available
+	Status    int    `json:"status"` // 1=pending, 2=approved, 3=declined, 4=failed, 5=completed
 	MediaType string `json:"type"`   // "movie" or "tv"
 	Media     struct {
 		TmdbID    int    `json:"tmdbId"`
@@ -102,6 +105,9 @@ func (o *SeerrClient) GetRequestedMedia() ([]MediaRequest, error) {
 		}
 
 		for _, req := range results.Results {
+			if req.Status == seerrStatusDeclined {
+				continue
+			}
 			username := req.RequestedBy.DisplayName
 			if username == "" {
 				username = req.RequestedBy.Username
@@ -112,10 +118,13 @@ func (o *SeerrClient) GetRequestedMedia() ([]MediaRequest, error) {
 				mediaType = req.MediaType
 			}
 
+			kind := MediaTypeMovie
+			if mediaType == "tv" {
+				kind = MediaTypeShow
+			}
+
 			allRequests = append(allRequests, MediaRequest{
-				MediaType:   mediaType,
-				TMDbID:      req.Media.TmdbID,
-				Status:      req.Status,
+				Key:         NewTMDbKey(kind, req.Media.TmdbID),
 				RequestedBy: username,
 			})
 		}

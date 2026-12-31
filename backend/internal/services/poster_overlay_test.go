@@ -7,6 +7,7 @@ import (
 	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -14,7 +15,6 @@ import (
 	"capacitarr/internal/db"
 	"capacitarr/internal/events"
 	"capacitarr/internal/integrations"
-	"capacitarr/internal/poster"
 )
 
 // ─── Mock PosterManager ─────────────────────────────────────────────────────
@@ -129,7 +129,7 @@ func setupPosterOverlayTestFull(t *testing.T) (
 		TmdbID:    &tmdbID,
 		PosterURL: "https://example.com/poster.jpg", // not used due to cache hit
 	}
-	cacheKey := poster.CacheKey(0, tmdbID, "canonical")
+	cacheKey := canonicalPosterKey(sunsetTMDbKey(item))
 	if err := svc.cache.Store(cacheKey, testPoster); err != nil {
 		t.Fatalf("Failed to seed poster cache: %v", err)
 	}
@@ -348,7 +348,7 @@ func TestPosterOverlay_LongTitle(t *testing.T) {
 		PosterURL: "https://example.com/poster.jpg",
 	}
 
-	cacheKey := poster.CacheKey(0, tmdbID, "canonical")
+	cacheKey := canonicalPosterKey(sunsetTMDbKey(item))
 	if err := svc.cache.Store(cacheKey, testPoster); err != nil {
 		t.Fatalf("Failed to seed poster cache: %v", err)
 	}
@@ -514,7 +514,7 @@ func TestPosterOverlay_DownloadsPosterWhenNotCached(t *testing.T) {
 	}
 
 	// Verify the original was cached for future use
-	cacheKey := poster.CacheKey(0, tmdbID, "canonical")
+	cacheKey := canonicalPosterKey(sunsetTMDbKey(item))
 	if !svc.cache.Has(cacheKey) {
 		t.Error("Expected original poster to be cached after download")
 	}
@@ -526,8 +526,7 @@ func TestPosterOverlay_NoPosterURL_NoCache(t *testing.T) {
 	svc, deps, mockMgr, item := setupPosterOverlayTestFull(t)
 
 	// Delete the pre-seeded cache to force a download attempt
-	tmdbID := *item.TmdbID
-	cacheKey := poster.CacheKey(0, tmdbID, "canonical")
+	cacheKey := canonicalPosterKey(sunsetTMDbKey(item))
 	_ = svc.cache.Delete(cacheKey)
 
 	// Set empty PosterURL — service should return nil without upload
@@ -582,45 +581,55 @@ func TestPosterOverlay_ValidateCache_MissingEntry(t *testing.T) {
 	svc.ValidateCache()
 }
 
-// ─── ValidateCache with active overlay and present cache ────────────────────
+// ─── Originals cached by an earlier version ─────────────────────────────────
 
-func TestPosterOverlay_ValidateCache_CachePresent(t *testing.T) {
+// The old file names had only the TMDb ID.
+func TestPosterOverlay_ValidateCache_RenamesOldFiles(t *testing.T) {
 	database := setupTestDB(t)
-	bus := events.NewEventBus()
-	t.Cleanup(func() { bus.Close() })
-
-	cacheDir := t.TempDir()
-	svc, err := NewPosterOverlayService(database, bus, cacheDir)
+	svc, err := NewPosterOverlayService(database, newTestBus(t), t.TempDir())
 	if err != nil {
-		t.Fatalf("NewPosterOverlayService failed: %v", err)
+		t.Fatal(err)
+	}
+	integrationID, diskGroupID := seedIntegration(t, database), seedDiskGroup(t, database)
+	for _, item := range []struct {
+		title, mediaType string
+		tmdbID           int
+	}{
+		{"Serenity", "movie", 100},
+		{"Firefly", "show", 200},
+		{"Serenity 2", "movie", 300}, // Has the same ID as the next one
+		{"Firefly 2", "show", 300},
+	} {
+		if err := database.Create(&db.SunsetQueueItem{
+			MediaName: item.title, MediaType: item.mediaType, TmdbID: &item.tmdbID, ExternalID: item.title,
+			IntegrationID: integrationID, DiskGroupID: diskGroupID,
+			Status: db.SunsetStatusPending, PosterOverlayActive: true,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"100", "200", "300"} {
+		if err := svc.cache.Store("0_"+id+"_canonical.jpg", []byte(id)); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	// Seed FK prerequisites
-	integrationID := seedIntegration(t, database)
-	diskGroupID := seedDiskGroup(t, database)
-
-	tmdbID := 13029
-	item := db.SunsetQueueItem{
-		MediaName:           "Firefly",
-		MediaType:           "show",
-		TmdbID:              &tmdbID,
-		IntegrationID:       integrationID,
-		DiskGroupID:         diskGroupID,
-		Status:              db.SunsetStatusPending,
-		PosterOverlayActive: true,
-	}
-	if err := database.Create(&item).Error; err != nil {
-		t.Fatalf("Failed to create sunset item: %v", err)
-	}
-
-	// Seed cache with a key that contains the TMDb ID pattern
-	cacheKey := poster.CacheKey(0, tmdbID, "canonical")
-	if err := svc.cache.Store(cacheKey, createTestPosterJPEG(100, 150)); err != nil {
-		t.Fatalf("Failed to seed cache: %v", err)
-	}
-
-	// Should complete without issues — cache is present
 	svc.ValidateCache()
+
+	files, err := os.ReadDir(svc.cache.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The third file may show either of its two items, so it must not be used.
+	want := map[string]string{"0_movie_100_canonical.jpg": "100", "0_show_200_canonical.jpg": "200"}
+	if len(files) != len(want) {
+		t.Errorf("cache has %v, want %v", files, want)
+	}
+	for name, content := range want {
+		if data, found, err := svc.cache.Get(name); err != nil || !found || string(data) != content {
+			t.Errorf("%s = %q, %v, %v; want %q", name, data, found, err, content)
+		}
+	}
 }
 
 // ─── UpdateAll with mixed statuses ──────────────────────────────────────────

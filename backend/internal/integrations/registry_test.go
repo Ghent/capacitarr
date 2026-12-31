@@ -23,13 +23,13 @@ func (m *mockFullClient) GetLanguages() ([]NameValue, error)                 { r
 type mockWatchClient struct{}
 
 func (m *mockWatchClient) TestConnection() error { return nil }
-func (m *mockWatchClient) GetBulkWatchData() (map[int]*WatchData, error) {
-	return map[int]*WatchData{
-		16320: {PlayCount: 3, LastPlayed: timePtr(time.Now())},
+func (m *mockWatchClient) GetBulkWatchData() (map[TMDbKey]*WatchData, error) {
+	return map[TMDbKey]*WatchData{
+		movieKey(16320): {PlayCount: 3, LastPlayed: timePtr(time.Now())},
 	}, nil
 }
-func (m *mockWatchClient) GetWatchlistItems() (map[int]bool, error) {
-	return map[int]bool{1437: true}, nil
+func (m *mockWatchClient) GetWatchlistItems() (map[TMDbKey]bool, error) {
+	return map[TMDbKey]bool{showKey(1437): true}, nil
 }
 
 // mockRequestClient implements Connectable + RequestProvider (like Seerr).
@@ -37,7 +37,7 @@ type mockRequestClient struct{}
 
 func (m *mockRequestClient) TestConnection() error { return nil }
 func (m *mockRequestClient) GetRequestedMedia() ([]MediaRequest, error) {
-	return []MediaRequest{{MediaType: "movie", TMDbID: 16320, RequestedBy: "mal"}}, nil
+	return []MediaRequest{{Key: movieKey(16320), RequestedBy: "mal"}}, nil
 }
 
 func timePtr(t time.Time) *time.Time { return &t }

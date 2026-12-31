@@ -122,11 +122,11 @@ func (e *EmbyClient) fetchAllUsers() ([]embyUser, error) {
 // watch data (PlayCount, LastPlayedDate) in a single paginated API call, then supplements
 // with episode-level watch data that may not be reflected on the parent Series item.
 // Returns a map from TMDb ID to WatchData.
-func (e *EmbyClient) GetBulkWatchDataForUser(userID, userName string) (map[int]*WatchData, error) {
-	result := make(map[int]*WatchData)
+func (e *EmbyClient) GetBulkWatchDataForUser(userID, userName string) (map[TMDbKey]*WatchData, error) {
+	result := make(map[TMDbKey]*WatchData)
 	// seriesIndex maps Emby item IDs for Series items to their TMDb ID.
 	// Used in the episode pass to find the parent series TMDb ID.
-	seriesIndex := make(map[string]int)
+	seriesIndex := make(map[string]TMDbKey)
 	startIndex := 0
 	pageSize := 500
 
@@ -157,14 +157,14 @@ func (e *EmbyClient) GetBulkWatchDataForUser(userID, userName string) (map[int]*
 		}
 
 		for _, item := range resp.Items {
-			tmdbID := extractTMDbID(item.ProviderIDs)
-			if tmdbID == 0 {
+			key := mediaServerTMDbKey(item.Type, item.ProviderIDs)
+			if key.IsZero() {
 				continue // Skip items without TMDb ID
 			}
 
 			// Build series index for episode lookups
 			if item.Type == "Series" && item.ID != "" {
-				seriesIndex[item.ID] = tmdbID
+				seriesIndex[item.ID] = key
 			}
 
 			data := &WatchData{
@@ -187,12 +187,12 @@ func (e *EmbyClient) GetBulkWatchDataForUser(userID, userName string) (map[int]*
 			}
 
 			// Keep the entry with the highest play count if there are duplicates
-			if existing, ok := result[tmdbID]; ok {
+			if existing, ok := result[key]; ok {
 				if data.PlayCount > existing.PlayCount {
-					result[tmdbID] = data
+					result[key] = data
 				}
 			} else {
-				result[tmdbID] = data
+				result[key] = data
 			}
 		}
 
@@ -238,8 +238,8 @@ func (e *EmbyClient) GetBulkWatchDataForUser(userID, userName string) (map[int]*
 				if ep.SeriesID == "" || ep.UserData.PlayCount == 0 {
 					continue
 				}
-				seriesTMDbID, ok := seriesIndex[ep.SeriesID]
-				if !ok || seriesTMDbID == 0 {
+				seriesKey, ok := seriesIndex[ep.SeriesID]
+				if !ok {
 					continue
 				}
 
@@ -250,7 +250,7 @@ func (e *EmbyClient) GetBulkWatchDataForUser(userID, userName string) (map[int]*
 					}
 				}
 
-				if existing, ok := result[seriesTMDbID]; ok {
+				if existing, ok := result[seriesKey]; ok {
 					// Series already in result — supplement with episode data.
 					if ep.UserData.PlayCount > existing.PlayCount {
 						existing.PlayCount = ep.UserData.PlayCount
@@ -271,7 +271,7 @@ func (e *EmbyClient) GetBulkWatchDataForUser(userID, userName string) (map[int]*
 					if userName != "" {
 						wd.Users = []string{userName}
 					}
-					result[seriesTMDbID] = wd
+					result[seriesKey] = wd
 				}
 			}
 
@@ -289,8 +289,8 @@ func (e *EmbyClient) GetBulkWatchDataForUser(userID, userName string) (map[int]*
 // by the user. Emby's Items API supports IsFavorite=true as a filter (same
 // pattern as Jellyfin). The returned map is keyed by TMDb ID for matching
 // against *arr items.
-func (e *EmbyClient) GetFavoritedItems(userID string) (map[int]bool, error) {
-	result := make(map[int]bool)
+func (e *EmbyClient) GetFavoritedItems(userID string) (map[TMDbKey]bool, error) {
+	result := make(map[TMDbKey]bool)
 	startIndex := 0
 	pageSize := 500
 
@@ -305,19 +305,17 @@ func (e *EmbyClient) GetFavoritedItems(userID string) (map[int]bool, error) {
 		}
 
 		var resp struct {
-			Items []struct {
-				ProviderIDs map[string]string `json:"ProviderIds"`
-			} `json:"Items"`
-			TotalRecordCount int `json:"TotalRecordCount"`
+			Items            []embyItem `json:"Items"`
+			TotalRecordCount int        `json:"TotalRecordCount"`
 		}
 		if err := json.Unmarshal(body, &resp); err != nil {
 			return result, fmt.Errorf("failed to parse Emby favorites: %w", err)
 		}
 
 		for _, item := range resp.Items {
-			tmdbID := extractTMDbID(item.ProviderIDs)
-			if tmdbID > 0 {
-				result[tmdbID] = true
+			key := mediaServerTMDbKey(item.Type, item.ProviderIDs)
+			if !key.IsZero() {
+				result[key] = true
 			}
 		}
 
@@ -364,7 +362,7 @@ func (e *EmbyClient) resolveAdminUserID() (string, error) {
 // GetBulkWatchData implements WatchDataProvider by iterating all users and
 // aggregating watch data across all of them. Play counts are summed, the most
 // recent LastPlayed is kept, and usernames are unioned into Users.
-func (e *EmbyClient) GetBulkWatchData() (map[int]*WatchData, error) {
+func (e *EmbyClient) GetBulkWatchData() (map[TMDbKey]*WatchData, error) {
 	users, err := e.getAllUsers()
 	if err != nil {
 		return nil, fmt.Errorf("emby watch data: %w", err)
@@ -373,7 +371,7 @@ func (e *EmbyClient) GetBulkWatchData() (map[int]*WatchData, error) {
 		return nil, fmt.Errorf("emby watch data: no users found")
 	}
 
-	merged := make(map[int]*WatchData)
+	merged := make(map[TMDbKey]*WatchData)
 
 	for _, user := range users {
 		userData, err := e.GetBulkWatchDataForUser(user.ID, user.Name)
@@ -383,8 +381,8 @@ func (e *EmbyClient) GetBulkWatchData() (map[int]*WatchData, error) {
 			continue
 		}
 
-		for tmdbID, wd := range userData {
-			if existing, ok := merged[tmdbID]; ok {
+		for key, wd := range userData {
+			if existing, ok := merged[key]; ok {
 				// Sum play counts across users
 				existing.PlayCount += wd.PlayCount
 				// Keep the most recent LastPlayed
@@ -396,7 +394,7 @@ func (e *EmbyClient) GetBulkWatchData() (map[int]*WatchData, error) {
 					existing.Users = append(existing.Users, wd.Users...)
 				}
 			} else {
-				merged[tmdbID] = wd
+				merged[key] = wd
 			}
 		}
 	}
@@ -406,7 +404,7 @@ func (e *EmbyClient) GetBulkWatchData() (map[int]*WatchData, error) {
 
 // GetWatchlistItems implements WatchlistProvider by iterating all users
 // and returning the union of favorited items keyed by TMDb ID.
-func (e *EmbyClient) GetWatchlistItems() (map[int]bool, error) {
+func (e *EmbyClient) GetWatchlistItems() (map[TMDbKey]bool, error) {
 	users, err := e.getAllUsers()
 	if err != nil {
 		return nil, fmt.Errorf("emby watchlist: %w", err)
@@ -415,7 +413,7 @@ func (e *EmbyClient) GetWatchlistItems() (map[int]bool, error) {
 		return nil, fmt.Errorf("emby watchlist: no users found")
 	}
 
-	merged := make(map[int]bool)
+	merged := make(map[TMDbKey]bool)
 
 	for _, user := range users {
 		favs, err := e.GetFavoritedItems(user.ID)
@@ -424,62 +422,12 @@ func (e *EmbyClient) GetWatchlistItems() (map[int]bool, error) {
 				"component", "emby", "user", user.Name, "error", err)
 			continue
 		}
-		for tmdbID := range favs {
-			merged[tmdbID] = true
+		for key := range favs {
+			merged[key] = true
 		}
 	}
 
 	return merged, nil
-}
-
-// GetItemIDToTMDbIDMap builds a map from Emby Item ID to TMDb ID for all
-// movies and series in the library. Used by the Tracearr enricher to resolve
-// Emby rating keys to TMDb IDs.
-func (e *EmbyClient) GetItemIDToTMDbIDMap() (map[string]int, error) {
-	adminID, err := e.GetAdminUserID()
-	if err != nil {
-		return nil, fmt.Errorf("emby item ID map: %w", err)
-	}
-
-	result := make(map[string]int)
-	startIndex := 0
-	pageSize := 500
-
-	for {
-		endpoint := fmt.Sprintf(
-			"/Users/%s/Items?IncludeItemTypes=Movie,Series&Recursive=true&Fields=ProviderIds&StartIndex=%d&Limit=%d",
-			adminID, startIndex, pageSize,
-		)
-		body, err := e.doRequest(endpoint)
-		if err != nil {
-			return result, fmt.Errorf("failed to fetch Emby items for ID map: %w", err)
-		}
-
-		var resp struct {
-			Items            []embyItem `json:"Items"`
-			TotalRecordCount int        `json:"TotalRecordCount"`
-		}
-		if err := json.Unmarshal(body, &resp); err != nil {
-			return result, fmt.Errorf("failed to parse Emby items for ID map: %w", err)
-		}
-
-		for _, item := range resp.Items {
-			tmdbID := extractTMDbID(item.ProviderIDs)
-			if tmdbID > 0 {
-				result[item.ID] = tmdbID
-			}
-		}
-
-		startIndex += len(resp.Items)
-		if startIndex >= resp.TotalRecordCount || len(resp.Items) == 0 {
-			break
-		}
-	}
-
-	slog.Debug("Built Emby Item ID → TMDb ID map", "component", "emby",
-		"mappings", len(result))
-
-	return result, nil
 }
 
 // GetCollectionNames returns a sorted, deduplicated list of Box Set names from
@@ -526,7 +474,7 @@ func (e *EmbyClient) GetCollectionNames() ([]string, error) {
 // GetCollectionMemberships fetches all Box Sets from Emby, then fetches their
 // child items to build a TMDb ID → box set name mapping. Emby's API is
 // structurally identical to Jellyfin (forked codebase). Implements CollectionDataProvider.
-func (e *EmbyClient) GetCollectionMemberships() (map[int][]string, error) {
+func (e *EmbyClient) GetCollectionMemberships() (map[TMDbKey][]string, error) {
 	// Find an admin user for API queries
 	users, err := e.getAllUsers()
 	if err != nil {
@@ -563,7 +511,7 @@ func (e *EmbyClient) GetCollectionMemberships() (map[int][]string, error) {
 		return nil, fmt.Errorf("failed to parse Emby box sets: %w", err)
 	}
 
-	result := make(map[int][]string)
+	result := make(map[TMDbKey][]string)
 
 	// For each Box Set, fetch its children and map their TMDb IDs
 	for _, boxSet := range boxSetResp.Items {
@@ -583,9 +531,9 @@ func (e *EmbyClient) GetCollectionMemberships() (map[int][]string, error) {
 		}
 
 		for _, child := range childResp.Items {
-			tmdbID := extractTMDbID(child.ProviderIDs)
-			if tmdbID > 0 {
-				result[tmdbID] = append(result[tmdbID], boxSet.Name)
+			key := mediaServerTMDbKey(child.Type, child.ProviderIDs)
+			if !key.IsZero() {
+				result[key] = append(result[key], boxSet.Name)
 			}
 		}
 	}
@@ -596,13 +544,13 @@ func (e *EmbyClient) GetCollectionMemberships() (map[int][]string, error) {
 // GetLabelMemberships implements LabelDataProvider by fetching all items with
 // their Tags field from Emby. Emby "Tags" on items serve the same purpose as
 // Plex "Labels" — user-defined freeform metadata.
-func (e *EmbyClient) GetLabelMemberships() (map[int][]string, error) {
+func (e *EmbyClient) GetLabelMemberships() (map[TMDbKey][]string, error) {
 	adminID, err := e.GetAdminUserID()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get Emby admin user for label memberships: %w", err)
 	}
 
-	result := make(map[int][]string)
+	result := make(map[TMDbKey][]string)
 	startIndex := 0
 	pageSize := 500
 
@@ -628,9 +576,9 @@ func (e *EmbyClient) GetLabelMemberships() (map[int][]string, error) {
 			if len(item.Tags) == 0 {
 				continue
 			}
-			tmdbID := extractTMDbID(item.ProviderIDs)
-			if tmdbID > 0 {
-				result[tmdbID] = item.Tags
+			key := mediaServerTMDbKey(item.Type, item.ProviderIDs)
+			if !key.IsZero() {
+				result[key] = item.Tags
 			}
 		}
 
@@ -777,13 +725,13 @@ func (e *EmbyClient) RestorePosterImage(itemID string) error {
 // GetTMDbToItemIDMap builds a mapping from TMDb ID to Emby item ID by
 // scanning all movies and series. Used by SunsetService to translate TMDb IDs
 // from *arr items into Emby native IDs for label operations.
-func (e *EmbyClient) GetTMDbToItemIDMap() (map[int]string, error) {
+func (e *EmbyClient) GetTMDbToItemIDMap() (map[TMDbKey]string, error) {
 	adminID, err := e.GetAdminUserID()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get Emby admin user for TMDb mapping: %w", err)
 	}
 
-	result := make(map[int]string)
+	result := make(map[TMDbKey]string)
 	startIndex := 0
 	pageSize := 500
 
@@ -806,9 +754,9 @@ func (e *EmbyClient) GetTMDbToItemIDMap() (map[int]string, error) {
 		}
 
 		for _, item := range resp.Items {
-			tmdbID := extractTMDbID(item.ProviderIDs)
-			if tmdbID > 0 {
-				result[tmdbID] = item.ID
+			key := mediaServerTMDbKey(item.Type, item.ProviderIDs)
+			if !key.IsZero() {
+				result[key] = item.ID
 			}
 		}
 
@@ -824,9 +772,9 @@ func (e *EmbyClient) GetTMDbToItemIDMap() (map[int]string, error) {
 // SearchByTMDbID searches Emby for an item matching the given TMDb ID.
 // Uses title to narrow the search space, then verifies the TMDb ID in
 // ProviderIds. Returns the Emby item ID.
-func (e *EmbyClient) SearchByTMDbID(title string, tmdbID int) (string, error) {
-	if title == "" || tmdbID <= 0 {
-		return "", fmt.Errorf("title and tmdbID are required for Emby search")
+func (e *EmbyClient) SearchByTMDbID(title string, key TMDbKey) (string, error) {
+	if title == "" || key.IsZero() {
+		return "", fmt.Errorf("title and TMDb ID are required for Emby search")
 	}
 
 	adminID, err := e.GetAdminUserID()
@@ -851,12 +799,12 @@ func (e *EmbyClient) SearchByTMDbID(title string, tmdbID int) (string, error) {
 	}
 
 	for _, item := range resp.Items {
-		if extractTMDbID(item.ProviderIDs) == tmdbID {
+		if mediaServerTMDbKey(item.Type, item.ProviderIDs) == key {
 			return item.ID, nil
 		}
 	}
 
-	return "", fmt.Errorf("emby search: no item found with TMDb ID %d", tmdbID)
+	return "", fmt.Errorf("emby search: no item found for TMDb %s", key)
 }
 
 var _ Connectable = (*EmbyClient)(nil)

@@ -12,11 +12,11 @@ import (
 // ─── Mock CollectionDataProvider ────────────────────────────────────────────
 
 type mockCollectionDataProvider struct {
-	memberships map[int][]string
+	memberships map[TMDbKey][]string
 	err         error
 }
 
-func (m *mockCollectionDataProvider) GetCollectionMemberships() (map[int][]string, error) {
+func (m *mockCollectionDataProvider) GetCollectionMemberships() (map[TMDbKey][]string, error) {
 	return m.memberships, m.err
 }
 
@@ -24,17 +24,17 @@ func (m *mockCollectionDataProvider) GetCollectionMemberships() (map[int][]strin
 
 func TestCollectionEnricher_EnrichesItemsWithNoExistingCollections(t *testing.T) {
 	provider := &mockCollectionDataProvider{
-		memberships: map[int][]string{
-			100: {"Firefly Collection"},
-			200: {"Serenity Saga"},
+		memberships: map[TMDbKey][]string{
+			movieKey(100): {"Firefly Collection"},
+			movieKey(200): {"Serenity Saga"},
 		},
 	}
 	enricher := NewCollectionEnricher("test", 50, 42, provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 100},
-		{Title: "Serenity 2", TMDbID: 200},
-		{Title: "Serenity 3", TMDbID: 300},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 100},
+		{Title: "Serenity 2", Type: MediaTypeMovie, TMDbID: 200},
+		{Title: "Serenity 3", Type: MediaTypeMovie, TMDbID: 300},
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -62,8 +62,8 @@ func TestCollectionEnricher_EnrichesItemsWithNoExistingCollections(t *testing.T)
 
 func TestCollectionEnricher_MergesWithExistingCollections(t *testing.T) {
 	provider := &mockCollectionDataProvider{
-		memberships: map[int][]string{
-			100: {"Plex Sci-Fi", "Plex Classics"},
+		memberships: map[TMDbKey][]string{
+			movieKey(100): {"Plex Sci-Fi", "Plex Classics"},
 		},
 	}
 	enricher := NewCollectionEnricher("test", 50, 99, provider)
@@ -71,6 +71,7 @@ func TestCollectionEnricher_MergesWithExistingCollections(t *testing.T) {
 	items := []MediaItem{
 		{
 			Title:             "Serenity",
+			Type:              MediaTypeMovie,
 			TMDbID:            100,
 			Collections:       []string{"Firefly Collection"},
 			CollectionSources: map[string]uint{"Firefly Collection": 1},
@@ -102,8 +103,8 @@ func TestCollectionEnricher_MergesWithExistingCollections(t *testing.T) {
 
 func TestCollectionEnricher_DeduplicatesCollectionNames(t *testing.T) {
 	provider := &mockCollectionDataProvider{
-		memberships: map[int][]string{
-			100: {"Firefly Collection", "Plex Sci-Fi"},
+		memberships: map[TMDbKey][]string{
+			movieKey(100): {"Firefly Collection", "Plex Sci-Fi"},
 		},
 	}
 	enricher := NewCollectionEnricher("test", 50, 99, provider)
@@ -111,6 +112,7 @@ func TestCollectionEnricher_DeduplicatesCollectionNames(t *testing.T) {
 	items := []MediaItem{
 		{
 			Title:             "Serenity",
+			Type:              MediaTypeMovie,
 			TMDbID:            100,
 			Collections:       []string{"Firefly Collection"},
 			CollectionSources: map[string]uint{"Firefly Collection": 1},
@@ -136,14 +138,14 @@ func TestCollectionEnricher_DeduplicatesCollectionNames(t *testing.T) {
 
 func TestCollectionEnricher_SkipsItemsWithoutTMDbID(t *testing.T) {
 	provider := &mockCollectionDataProvider{
-		memberships: map[int][]string{
-			100: {"Firefly Collection"},
+		memberships: map[TMDbKey][]string{
+			movieKey(100): {"Firefly Collection"},
 		},
 	}
 	enricher := NewCollectionEnricher("test", 50, 42, provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 0}, // No TMDb ID
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 0}, // No TMDb ID
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -157,12 +159,12 @@ func TestCollectionEnricher_SkipsItemsWithoutTMDbID(t *testing.T) {
 
 func TestCollectionEnricher_HandlesEmptyMemberships(t *testing.T) {
 	provider := &mockCollectionDataProvider{
-		memberships: map[int][]string{},
+		memberships: map[TMDbKey][]string{},
 	}
 	enricher := NewCollectionEnricher("test", 50, 42, provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 100, Collections: []string{"Existing"}},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 100, Collections: []string{"Existing"}},
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -181,7 +183,7 @@ func TestCollectionEnricher_PropagatesProviderError(t *testing.T) {
 	}
 	enricher := NewCollectionEnricher("test", 50, 42, provider)
 
-	items := []MediaItem{{Title: "Serenity", TMDbID: 100}}
+	items := []MediaItem{{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 100}}
 
 	if err := enricher.Enrich(items); err == nil {
 		t.Fatal("Expected error from provider, got nil")
@@ -197,15 +199,15 @@ func (e *testError) Error() string { return e.msg }
 
 func TestCollectionEnricher_InitializesCollectionSourcesMap(t *testing.T) {
 	provider := &mockCollectionDataProvider{
-		memberships: map[int][]string{
-			100: {"Firefly Collection"},
+		memberships: map[TMDbKey][]string{
+			movieKey(100): {"Firefly Collection"},
 		},
 	}
 	enricher := NewCollectionEnricher("test", 50, 42, provider)
 
 	// Item with nil CollectionSources
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 100, CollectionSources: nil},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 100, CollectionSources: nil},
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -236,13 +238,13 @@ func (m *mockRequestProvider) GetRequestedMedia() ([]MediaRequest, error) {
 func TestRequestEnricher_BasicMatch(t *testing.T) {
 	provider := &mockRequestProvider{
 		requests: []MediaRequest{
-			{MediaType: "movie", TMDbID: 16320, RequestedBy: "mal"},
+			{Key: movieKey(16320), RequestedBy: "mal"},
 		},
 	}
 	enricher := NewRequestEnricher(provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320},
 		{Title: "Firefly", TMDbID: 1437, Type: MediaTypeShow},
 	}
 
@@ -273,15 +275,15 @@ func TestRequestEnricher_BasicMatch(t *testing.T) {
 func TestRequestEnricher_AggregatesMultipleRequests(t *testing.T) {
 	provider := &mockRequestProvider{
 		requests: []MediaRequest{
-			{MediaType: "movie", TMDbID: 16320, RequestedBy: "mal"},
-			{MediaType: "movie", TMDbID: 16320, RequestedBy: "wash"},
-			{MediaType: "movie", TMDbID: 16320, RequestedBy: "zoe"},
+			{Key: movieKey(16320), RequestedBy: "mal"},
+			{Key: movieKey(16320), RequestedBy: "wash"},
+			{Key: movieKey(16320), RequestedBy: "zoe"},
 		},
 	}
 	enricher := NewRequestEnricher(provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320},
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -303,13 +305,13 @@ func TestRequestEnricher_AggregatesMultipleRequests(t *testing.T) {
 func TestRequestEnricher_SkipsItemsWithoutTMDbID(t *testing.T) {
 	provider := &mockRequestProvider{
 		requests: []MediaRequest{
-			{MediaType: "movie", TMDbID: 16320, RequestedBy: "mal"},
+			{Key: movieKey(16320), RequestedBy: "mal"},
 		},
 	}
 	enricher := NewRequestEnricher(provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 0}, // No TMDb ID
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 0}, // No TMDb ID
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -327,13 +329,13 @@ func TestRequestEnricher_SkipsItemsWithoutTMDbID(t *testing.T) {
 func TestRequestEnricher_NoMatchingRequests(t *testing.T) {
 	provider := &mockRequestProvider{
 		requests: []MediaRequest{
-			{MediaType: "movie", TMDbID: 99999, RequestedBy: "mal"},
+			{Key: movieKey(99999), RequestedBy: "mal"},
 		},
 	}
 	enricher := NewRequestEnricher(provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320},
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -357,7 +359,7 @@ func TestRequestEnricher_PropagatesProviderError(t *testing.T) {
 	}
 	enricher := NewRequestEnricher(provider)
 
-	items := []MediaItem{{Title: "Serenity", TMDbID: 16320}}
+	items := []MediaItem{{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320}}
 
 	if err := enricher.Enrich(items); err == nil {
 		t.Fatal("Expected error from provider, got nil")
@@ -371,7 +373,7 @@ func TestRequestEnricher_EmptyRequestList(t *testing.T) {
 	enricher := NewRequestEnricher(provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320},
 		{Title: "Firefly", TMDbID: 1437, Type: MediaTypeShow},
 	}
 
@@ -419,7 +421,7 @@ func TestTracearrEnricher_EnrichMovies(t *testing.T) {
 	enricher := NewTracearrEnricher(client)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320, Year: 2005},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320, Year: 2005},
 		{Title: "Firefly", TMDbID: 1437, Type: MediaTypeShow},
 	}
 
@@ -501,11 +503,11 @@ func TestTracearrEnricher_EnrichSeasons(t *testing.T) {
 // ─── Mock LabelDataProvider ─────────────────────────────────────────────────
 
 type mockLabelDataProvider struct {
-	memberships map[int][]string
+	memberships map[TMDbKey][]string
 	err         error
 }
 
-func (m *mockLabelDataProvider) GetLabelMemberships() (map[int][]string, error) {
+func (m *mockLabelDataProvider) GetLabelMemberships() (map[TMDbKey][]string, error) {
 	return m.memberships, m.err
 }
 
@@ -513,17 +515,17 @@ func (m *mockLabelDataProvider) GetLabelMemberships() (map[int][]string, error) 
 
 func TestLabelEnricher_EnrichSuccess(t *testing.T) {
 	provider := &mockLabelDataProvider{
-		memberships: map[int][]string{
-			16320: {"4K DV", "Keep"},
-			1437:  {"Award Winner"},
+		memberships: map[TMDbKey][]string{
+			movieKey(16320): {"4K DV", "Keep"},
+			showKey(1437):   {"Award Winner"},
 		},
 	}
 	enricher := NewLabelEnricher("test", 55, 42, provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320},
-		{Title: "Firefly", TMDbID: 1437},
-		{Title: "Unrelated", TMDbID: 300},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320},
+		{Title: "Firefly", Type: MediaTypeShow, TMDbID: 1437},
+		{Title: "Unrelated", Type: MediaTypeMovie, TMDbID: 300},
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -546,6 +548,7 @@ func TestLabelEnricher_MergesMultipleSources(t *testing.T) {
 	items := []MediaItem{
 		{
 			Title:  "Serenity",
+			Type:   MediaTypeMovie,
 			TMDbID: 16320,
 			Labels: []string{"4K DV"},
 		},
@@ -553,8 +556,8 @@ func TestLabelEnricher_MergesMultipleSources(t *testing.T) {
 
 	// Second enricher adds overlapping + new labels
 	provider := &mockLabelDataProvider{
-		memberships: map[int][]string{
-			16320: {"4K DV", "Award Winner"},
+		memberships: map[TMDbKey][]string{
+			movieKey(16320): {"4K DV", "Award Winner"},
 		},
 	}
 	enricher := NewLabelEnricher("test2", 55, 99, provider)
@@ -574,14 +577,14 @@ func TestLabelEnricher_MergesMultipleSources(t *testing.T) {
 
 func TestLabelEnricher_SkipsNoTMDbID(t *testing.T) {
 	provider := &mockLabelDataProvider{
-		memberships: map[int][]string{
-			16320: {"Keep"},
+		memberships: map[TMDbKey][]string{
+			movieKey(16320): {"Keep"},
 		},
 	}
 	enricher := NewLabelEnricher("test", 55, 42, provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 0}, // No TMDb ID
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 0}, // No TMDb ID
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -594,12 +597,12 @@ func TestLabelEnricher_SkipsNoTMDbID(t *testing.T) {
 
 func TestLabelEnricher_EmptyLabelMap(t *testing.T) {
 	provider := &mockLabelDataProvider{
-		memberships: map[int][]string{},
+		memberships: map[TMDbKey][]string{},
 	}
 	enricher := NewLabelEnricher("test", 55, 42, provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320},
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -617,7 +620,7 @@ func TestLabelEnricher_ProviderError(t *testing.T) {
 	enricher := NewLabelEnricher("test", 55, 42, provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320},
 	}
 
 	if err := enricher.Enrich(items); err == nil {
@@ -633,7 +636,7 @@ func TestTracearrEnricher_EmptyHistory(t *testing.T) {
 	enricher := NewTracearrEnricher(client)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320, Year: 2005},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320, Year: 2005},
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -648,11 +651,11 @@ func TestTracearrEnricher_EmptyHistory(t *testing.T) {
 // ─── Mock WatchDataProvider ─────────────────────────────────────────────────
 
 type mockWatchDataProvider struct {
-	data map[int]*WatchData
+	data map[TMDbKey]*WatchData
 	err  error
 }
 
-func (m *mockWatchDataProvider) GetBulkWatchData() (map[int]*WatchData, error) {
+func (m *mockWatchDataProvider) GetBulkWatchData() (map[TMDbKey]*WatchData, error) {
 	return m.data, m.err
 }
 
@@ -661,17 +664,17 @@ func (m *mockWatchDataProvider) GetBulkWatchData() (map[int]*WatchData, error) {
 func TestBulkWatchEnricher_EnrichesWatchData(t *testing.T) {
 	lastPlayed := time.Date(2026, 3, 15, 20, 30, 0, 0, time.UTC)
 	provider := &mockWatchDataProvider{
-		data: map[int]*WatchData{
-			16320: {PlayCount: 3, LastPlayed: &lastPlayed, Users: []string{"mal", "wash"}},
-			1437:  {PlayCount: 7, LastPlayed: &lastPlayed, Users: []string{"kaylee"}},
+		data: map[TMDbKey]*WatchData{
+			movieKey(16320): {PlayCount: 3, LastPlayed: &lastPlayed, Users: []string{"mal", "wash"}},
+			showKey(1437):   {PlayCount: 7, LastPlayed: &lastPlayed, Users: []string{"kaylee"}},
 		},
 	}
 	enricher := NewBulkWatchEnricher("test", 20, provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320},
 		{Title: "Firefly", TMDbID: 1437, Type: MediaTypeShow},
-		{Title: "Unrelated", TMDbID: 999},
+		{Title: "Unrelated", Type: MediaTypeMovie, TMDbID: 999},
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -707,8 +710,8 @@ func TestBulkWatchEnricher_SkipsItemsWithExistingPlayCount(t *testing.T) {
 	lastPlayed := time.Date(2026, 3, 15, 20, 30, 0, 0, time.UTC)
 	addedAt := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	provider := &mockWatchDataProvider{
-		data: map[int]*WatchData{
-			16320: {PlayCount: 5, LastPlayed: &lastPlayed, Users: []string{"wash"}, AddedAt: &addedAt},
+		data: map[TMDbKey]*WatchData{
+			movieKey(16320): {PlayCount: 5, LastPlayed: &lastPlayed, Users: []string{"wash"}, AddedAt: &addedAt},
 		},
 	}
 	enricher := NewBulkWatchEnricher("test", 20, provider)
@@ -717,6 +720,7 @@ func TestBulkWatchEnricher_SkipsItemsWithExistingPlayCount(t *testing.T) {
 	items := []MediaItem{
 		{
 			Title:          "Serenity",
+			Type:           MediaTypeMovie,
 			TMDbID:         16320,
 			PlayCount:      10,
 			LastPlayed:     &existingLastPlayed,
@@ -748,14 +752,14 @@ func TestBulkWatchEnricher_SkipsItemsWithExistingPlayCount(t *testing.T) {
 func TestBulkWatchEnricher_BridgesAddedAt_NilToSet(t *testing.T) {
 	addedAt := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	provider := &mockWatchDataProvider{
-		data: map[int]*WatchData{
-			16320: {PlayCount: 1, AddedAt: &addedAt},
+		data: map[TMDbKey]*WatchData{
+			movieKey(16320): {PlayCount: 1, AddedAt: &addedAt},
 		},
 	}
 	enricher := NewBulkWatchEnricher("test", 20, provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320, AddedAt: nil},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320, AddedAt: nil},
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -774,14 +778,14 @@ func TestBulkWatchEnricher_BridgesAddedAt_OlderToNewer(t *testing.T) {
 	itemAddedAt := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)
 	wdAddedAt := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
 	provider := &mockWatchDataProvider{
-		data: map[int]*WatchData{
-			16320: {PlayCount: 1, AddedAt: &wdAddedAt},
+		data: map[TMDbKey]*WatchData{
+			movieKey(16320): {PlayCount: 1, AddedAt: &wdAddedAt},
 		},
 	}
 	enricher := NewBulkWatchEnricher("test", 20, provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320, AddedAt: &itemAddedAt},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320, AddedAt: &itemAddedAt},
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -798,14 +802,14 @@ func TestBulkWatchEnricher_PreservesAddedAt_WhenArrDateIsNewer(t *testing.T) {
 	itemAddedAt := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
 	wdAddedAt := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)
 	provider := &mockWatchDataProvider{
-		data: map[int]*WatchData{
-			16320: {PlayCount: 1, AddedAt: &wdAddedAt},
+		data: map[TMDbKey]*WatchData{
+			movieKey(16320): {PlayCount: 1, AddedAt: &wdAddedAt},
 		},
 	}
 	enricher := NewBulkWatchEnricher("test", 20, provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320, AddedAt: &itemAddedAt},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320, AddedAt: &itemAddedAt},
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -821,14 +825,14 @@ func TestBulkWatchEnricher_PreservesAddedAt_WhenArrDateIsNewer(t *testing.T) {
 func TestBulkWatchEnricher_NilWatchDataAddedAt(t *testing.T) {
 	itemAddedAt := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	provider := &mockWatchDataProvider{
-		data: map[int]*WatchData{
-			16320: {PlayCount: 2, AddedAt: nil},
+		data: map[TMDbKey]*WatchData{
+			movieKey(16320): {PlayCount: 2, AddedAt: nil},
 		},
 	}
 	enricher := NewBulkWatchEnricher("test", 20, provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320, AddedAt: &itemAddedAt},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320, AddedAt: &itemAddedAt},
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -843,14 +847,14 @@ func TestBulkWatchEnricher_NilWatchDataAddedAt(t *testing.T) {
 
 func TestBulkWatchEnricher_SkipsItemsWithoutTMDbID(t *testing.T) {
 	provider := &mockWatchDataProvider{
-		data: map[int]*WatchData{
-			16320: {PlayCount: 5, Users: []string{"mal"}},
+		data: map[TMDbKey]*WatchData{
+			movieKey(16320): {PlayCount: 5, Users: []string{"mal"}},
 		},
 	}
 	enricher := NewBulkWatchEnricher("test", 20, provider)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 0}, // No TMDb ID
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 0}, // No TMDb ID
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -871,7 +875,7 @@ func TestBulkWatchEnricher_PropagatesProviderError(t *testing.T) {
 	}
 	enricher := NewBulkWatchEnricher("test", 20, provider)
 
-	items := []MediaItem{{Title: "Serenity", TMDbID: 16320}}
+	items := []MediaItem{{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320}}
 
 	if err := enricher.Enrich(items); err == nil {
 		t.Fatal("Expected error from provider, got nil")

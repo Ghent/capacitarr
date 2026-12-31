@@ -107,11 +107,11 @@ type MediaDeleter interface {
 }
 
 // WatchDataProvider is implemented by integrations that can supply bulk watch data.
-// Returns a map keyed by TMDb ID for deterministic matching against *arr items.
+// Returns a map keyed by TMDbKey for deterministic matching against *arr items.
 // Implementations resolve any internal setup (e.g. admin user ID, TMDb ID
 // extraction from ProviderIds/GUIDs) internally.
 type WatchDataProvider interface {
-	GetBulkWatchData() (map[int]*WatchData, error)
+	GetBulkWatchData() (map[TMDbKey]*WatchData, error)
 }
 
 // WatchData holds watch statistics for a single media item.
@@ -129,25 +129,22 @@ type RequestProvider interface {
 
 // MediaRequest represents a user request for media content.
 type MediaRequest struct {
-	MediaType   string // "movie" or "tv"
-	TMDbID      int
-	Status      int // 1=pending, 2=approved, 3=declined, 4=available
+	Key         TMDbKey
 	RequestedBy string
 }
 
 // WatchlistProvider is implemented by integrations that can report watchlist/favorites.
-// Returns a map keyed by TMDb ID for deterministic matching against *arr items.
+// Returns a map keyed by TMDbKey for deterministic matching against *arr items.
 type WatchlistProvider interface {
-	GetWatchlistItems() (map[int]bool, error)
+	GetWatchlistItems() (map[TMDbKey]bool, error)
 }
 
 // CollectionDataProvider is implemented by media server integrations (Plex,
 // Jellyfin, Emby) that can report collection/box set memberships. The returned
-// map keys are TMDb IDs and values are slices of collection names that the
-// item belongs to. This data feeds the CollectionEnricher to bridge media
+// map holds the names of the collections that each item belongs to. This data feeds the CollectionEnricher to bridge media
 // server collection info onto *arr items.
 type CollectionDataProvider interface {
-	GetCollectionMemberships() (map[int][]string, error)
+	GetCollectionMemberships() (map[TMDbKey][]string, error)
 }
 
 // CollectionNameFetcher is implemented by media server integrations that can
@@ -159,11 +156,11 @@ type CollectionNameFetcher interface {
 
 // LabelDataProvider is implemented by media server integrations (Plex,
 // Jellyfin, Emby) that can report item-level labels/tags. The returned
-// map keys are TMDb IDs and values are slices of label strings.
+// map holds the labels of each item.
 // Plex calls these "Labels"; Jellyfin and Emby call them "Tags".
 // This data feeds the LabelEnricher to bridge media server labels onto *arr items.
 type LabelDataProvider interface {
-	GetLabelMemberships() (map[int][]string, error)
+	GetLabelMemberships() (map[TMDbKey][]string, error)
 }
 
 // LabelManager is implemented by media server integrations that can add and
@@ -217,7 +214,7 @@ type CollectionResolver interface {
 // Uses title to narrow the search space, then verifies the TMDb ID in the
 // response metadata. Implemented by PlexClient, JellyfinClient, EmbyClient.
 type NativeIDSearcher interface {
-	SearchByTMDbID(title string, tmdbID int) (string, error)
+	SearchByTMDbID(title string, key TMDbKey) (string, error)
 }
 
 // DiskSpace represents disk usage reported by a service
@@ -232,7 +229,7 @@ type MediaItem struct {
 	// Core identity
 	ExternalID    string    `json:"externalId"`    // ID from the source service
 	IntegrationID uint      `json:"integrationId"` // FK to IntegrationConfig
-	Type          MediaType `json:"type"`          // movie, show, season, episode, album
+	Type          MediaType `json:"type"`          // movie, show, season, episode, artist, book
 	Title         string    `json:"title"`
 	Year          int       `json:"year,omitempty"`
 	SizeBytes     int64     `json:"sizeBytes"`

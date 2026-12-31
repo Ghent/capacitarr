@@ -300,14 +300,14 @@ func (r *IntegrationRegistry) LabelManagers() map[uint]LabelManager {
 
 // BuildTMDbToNativeIDMaps builds per-integration TMDb ID → media server native
 // ID maps for all registered LabelManager-capable integrations (Plex, Jellyfin,
-// Emby). Returns map[integrationID]map[tmdbID]nativeID. Each integration has
+// Emby). Returns map[integrationID]map[TMDbKey]nativeID. Each integration has
 // its own map because the same TMDb ID resolves to different native IDs on
 // different media servers (Plex ratingKey vs Jellyfin/Emby item ID).
 //
 // Used by SunsetService and PosterOverlayService to translate TMDb IDs from
 // *arr items into the correct per-server identifiers for label and poster
 // operations.
-func (r *IntegrationRegistry) BuildTMDbToNativeIDMaps() map[uint]map[int]string {
+func (r *IntegrationRegistry) BuildTMDbToNativeIDMaps() map[uint]map[TMDbKey]string {
 	// Snapshot label manager IDs under lock, then release — the API calls
 	// below are slow and must not hold the registry lock.
 	r.mu.RLock()
@@ -317,7 +317,7 @@ func (r *IntegrationRegistry) BuildTMDbToNativeIDMaps() map[uint]map[int]string 
 	}
 	r.mu.RUnlock()
 
-	result := make(map[uint]map[int]string, len(ids))
+	result := make(map[uint]map[TMDbKey]string, len(ids))
 	for _, id := range ids {
 		if plex, ok := r.PlexClient(id); ok {
 			plexMap, err := plex.GetTMDbToRatingKeyMap()

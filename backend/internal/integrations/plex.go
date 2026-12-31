@@ -80,6 +80,7 @@ type plexMetadata struct {
 	Title            string       `json:"title"`
 	ParentTitle      string       `json:"parentTitle,omitempty"`
 	GrandparentTitle string       `json:"grandparentTitle,omitempty"`
+	GrandparentKey   string       `json:"grandparentRatingKey,omitempty"` // The show of an episode
 	Year             int          `json:"year"`
 	Type             string       `json:"type"` // movie, show, season, episode
 	AudienceRating   float64      `json:"audienceRating"`
@@ -170,7 +171,7 @@ var plexTMDbIDRegex = regexp.MustCompile(`^tmdb://(\d+)$`)
 
 // plexExtractTMDbID extracts the TMDb ID from a Plex item's GUIDs array.
 // Plex stores GUIDs as "tmdb://12345", "imdb://tt1234567", etc.
-// Returns 0 if no TMDb GUID is found.
+// Returns 0 if no TMDb GUID is found. Use plexTMDbKey to match items.
 func plexExtractTMDbID(guids []plexGUID) int {
 	for _, g := range guids {
 		matches := plexTMDbIDRegex.FindStringSubmatch(g.ID)
@@ -182,6 +183,12 @@ func plexExtractTMDbID(guids []plexGUID) int {
 		}
 	}
 	return 0
+}
+
+// plexTMDbKey returns the TMDb key of a Plex item. It is zero for anything but movies
+// and shows, because seasons and episodes have IDs of their own.
+func plexTMDbKey(m plexMetadata) TMDbKey {
+	return NewTMDbKey(MediaType(m.Type), plexExtractTMDbID(m.GUIDs))
 }
 
 // getMediaItems returns all movies, shows, and seasons from all Plex libraries.
@@ -310,7 +317,7 @@ func plexMetadataToMediaItem(m plexMetadata) *MediaItem {
 		Type:        mediaType,
 		Title:       m.Title,
 		Year:        m.Year,
-		TMDbID:      plexExtractTMDbID(m.GUIDs),
+		TMDbID:      plexTMDbKey(m).ID,
 		SizeBytes:   totalSize,
 		Path:        filePath,
 		Rating:      rating,
@@ -449,7 +456,7 @@ func (p *PlexClient) fetchAllHistory() ([]plexHistoryEntry, error) {
 // The history-based path provides correct multi-user play counts, per-user tracking
 // (WatchedByUsers), and accurate LastPlayed timestamps. The fallback path only returns
 // the token owner's watch data (the pre-fix behavior).
-func (p *PlexClient) GetBulkWatchData() (map[int]*WatchData, error) {
+func (p *PlexClient) GetBulkWatchData() (map[TMDbKey]*WatchData, error) {
 	items, err := p.getMediaItems()
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch Plex items for watch data: %w", err)
@@ -459,14 +466,18 @@ func (p *PlexClient) GetBulkWatchData() (map[int]*WatchData, error) {
 	// from cached library metadata. The ratingKey map translates Plex-native
 	// ratingKeys in history entries to TMDb IDs for matching. The AddedAt map
 	// bridges the media server's library date to WatchData for the enrichment pipeline.
-	ratingKeyToTMDb := make(map[string]int)
-	tmdbAddedAt := make(map[int]*time.Time)
+	ratingKeyToTMDb := make(map[string]TMDbKey)
+	tmdbAddedAt := make(map[TMDbKey]*time.Time)
 	for _, item := range items {
-		if item.TMDbID > 0 && item.ExternalID != "" {
-			ratingKeyToTMDb[item.ExternalID] = item.TMDbID
+		key := item.TMDbKey()
+		if key.IsZero() {
+			continue
 		}
-		if item.TMDbID > 0 && item.AddedAt != nil {
-			tmdbAddedAt[item.TMDbID] = item.AddedAt
+		if item.ExternalID != "" {
+			ratingKeyToTMDb[item.ExternalID] = key
+		}
+		if item.AddedAt != nil {
+			tmdbAddedAt[key] = item.AddedAt
 		}
 	}
 
@@ -525,10 +536,10 @@ func (p *PlexClient) GetBulkWatchData() (map[int]*WatchData, error) {
 	}
 
 	// Map aggregated data to TMDb IDs
-	result := make(map[int]*WatchData)
+	result := make(map[TMDbKey]*WatchData)
 	for ratingKey, agg := range aggByKey {
-		tmdbID, ok := ratingKeyToTMDb[ratingKey]
-		if !ok || tmdbID == 0 {
+		key, ok := ratingKeyToTMDb[ratingKey]
+		if !ok {
 			continue
 		}
 
@@ -553,26 +564,27 @@ func (p *PlexClient) GetBulkWatchData() (map[int]*WatchData, error) {
 			PlayCount:  agg.playCount,
 			LastPlayed: lastPlayed,
 			Users:      users,
-			AddedAt:    tmdbAddedAt[tmdbID],
+			AddedAt:    tmdbAddedAt[key],
 		}
 		// Keep entry with highest play count if duplicates (e.g., same TMDb ID
 		// mapped from multiple ratingKeys)
-		if existing, ok := result[tmdbID]; ok {
+		if existing, ok := result[key]; ok {
 			if data.PlayCount > existing.PlayCount {
-				result[tmdbID] = data
+				result[key] = data
 			}
 		} else {
-			result[tmdbID] = data
+			result[key] = data
 		}
 	}
 
 	// Include zero-count entries for library items with no history
 	for _, item := range items {
-		if item.TMDbID == 0 {
+		key := item.TMDbKey()
+		if key.IsZero() {
 			continue
 		}
-		if _, ok := result[item.TMDbID]; !ok {
-			result[item.TMDbID] = &WatchData{AddedAt: item.AddedAt}
+		if _, ok := result[key]; !ok {
+			result[key] = &WatchData{AddedAt: item.AddedAt}
 		}
 	}
 
@@ -589,10 +601,11 @@ func (p *PlexClient) GetBulkWatchData() (map[int]*WatchData, error) {
 // from library metadata. Used when /status/sessions/history/all is unavailable
 // (e.g., non-admin token, older Plex server). This only returns the token owner's
 // play counts — not aggregated across all users.
-func (p *PlexClient) getBulkWatchDataFallback(items []MediaItem) (map[int]*WatchData, error) {
-	result := make(map[int]*WatchData)
+func (p *PlexClient) getBulkWatchDataFallback(items []MediaItem) (map[TMDbKey]*WatchData, error) {
+	result := make(map[TMDbKey]*WatchData)
 	for _, item := range items {
-		if item.TMDbID == 0 {
+		key := item.TMDbKey()
+		if key.IsZero() {
 			continue
 		}
 		data := &WatchData{
@@ -601,12 +614,12 @@ func (p *PlexClient) getBulkWatchDataFallback(items []MediaItem) (map[int]*Watch
 			AddedAt:    item.AddedAt,
 		}
 		// Keep the entry with the highest play count if duplicates
-		if existing, ok := result[item.TMDbID]; ok {
+		if existing, ok := result[key]; ok {
 			if data.PlayCount > existing.PlayCount {
-				result[item.TMDbID] = data
+				result[key] = data
 			}
 		} else {
-			result[item.TMDbID] = data
+			result[key] = data
 		}
 	}
 	return result, nil
@@ -615,14 +628,15 @@ func (p *PlexClient) getBulkWatchDataFallback(items []MediaItem) (map[int]*Watch
 // buildEmptyWatchData returns zero-count WatchData entries for all library items
 // with TMDb IDs. Used when the history endpoint returns zero entries (new server,
 // no plays yet) to distinguish "checked and empty" from "didn't check".
-func (p *PlexClient) buildEmptyWatchData(items []MediaItem) map[int]*WatchData {
-	result := make(map[int]*WatchData)
+func (p *PlexClient) buildEmptyWatchData(items []MediaItem) map[TMDbKey]*WatchData {
+	result := make(map[TMDbKey]*WatchData)
 	for _, item := range items {
-		if item.TMDbID == 0 {
+		key := item.TMDbKey()
+		if key.IsZero() {
 			continue
 		}
-		if _, ok := result[item.TMDbID]; !ok {
-			result[item.TMDbID] = &WatchData{AddedAt: item.AddedAt}
+		if _, ok := result[key]; !ok {
+			result[key] = &WatchData{AddedAt: item.AddedAt}
 		}
 	}
 	return result
@@ -632,26 +646,41 @@ func (p *PlexClient) buildEmptyWatchData(items []MediaItem) map[int]*WatchData {
 // scanning all movie and show libraries. This is used by the Tautulli enricher
 // to translate TMDb IDs from *arr items into Plex rating keys for per-item
 // watch history queries. Built and consumed within a single poll cycle — not cached.
-func (p *PlexClient) GetTMDbToRatingKeyMap() (map[int]string, error) {
+func (p *PlexClient) GetTMDbToRatingKeyMap() (map[TMDbKey]string, error) {
 	items, err := p.getMediaItems()
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch Plex items for TMDb mapping: %w", err)
 	}
 
-	result := make(map[int]string)
+	result := make(map[TMDbKey]string)
 	for _, item := range items {
-		if item.TMDbID > 0 && item.ExternalID != "" {
-			result[item.TMDbID] = item.ExternalID
+		if key := item.TMDbKey(); !key.IsZero() && item.ExternalID != "" {
+			result[key] = item.ExternalID
 		}
 	}
 	return result, nil
 }
 
+// libraryKeys returns the TMDb keys of all movies and shows by Plex ratingKey.
+func (p *PlexClient) libraryKeys() (map[string]TMDbKey, error) {
+	items, err := p.getMediaItems()
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch Plex items for TMDb keys: %w", err)
+	}
+	keys := make(map[string]TMDbKey, len(items))
+	for _, item := range items {
+		if key := item.TMDbKey(); !key.IsZero() {
+			keys[item.ExternalID] = key
+		}
+	}
+	return keys, nil
+}
+
 // GetOnDeckItems returns a set of TMDb IDs for items on the Plex "On Deck" list.
 // On-deck items are those a user has started watching or that are next in a
 // series they are watching — a strong signal of active interest.
-// The returned map is keyed by TMDb ID for matching against *arr items.
-func (p *PlexClient) GetOnDeckItems() (map[int]bool, error) {
+// Episodes count as their show.
+func (p *PlexClient) GetOnDeckItems() (map[TMDbKey]bool, error) {
 	// includeGuids=1 is required for TMDb ID extraction, same as library fetch.
 	body, err := p.doRequest("/library/onDeck?includeGuids=1")
 	if err != nil {
@@ -663,11 +692,19 @@ func (p *PlexClient) GetOnDeckItems() (map[int]bool, error) {
 		return nil, fmt.Errorf("failed to parse Plex on-deck response: %w", err)
 	}
 
-	result := make(map[int]bool)
+	// An episode does not tell which show it belongs to on TMDb.
+	keys, err := p.libraryKeys()
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[TMDbKey]bool)
 	for _, m := range resp.MediaContainer.Metadata {
-		tmdbID := plexExtractTMDbID(m.GUIDs)
-		if tmdbID > 0 {
-			result[tmdbID] = true
+		key := plexTMDbKey(m)
+		if MediaType(m.Type) == MediaTypeEpisode {
+			key = keys[m.GrandparentKey]
+		}
+		if !key.IsZero() {
+			result[key] = true
 		}
 	}
 	return result, nil
@@ -703,25 +740,24 @@ func (p *PlexClient) GetCollectionNames() ([]string, error) {
 
 // GetWatchlistItems implements WatchlistProvider by returning Plex on-deck items
 // keyed by TMDb ID.
-func (p *PlexClient) GetWatchlistItems() (map[int]bool, error) {
+func (p *PlexClient) GetWatchlistItems() (map[TMDbKey]bool, error) {
 	return p.GetOnDeckItems()
 }
 
 // GetCollectionMemberships implements CollectionDataProvider by scanning all
 // Plex libraries and building a TMDb ID → collection names map from metadata.
 // This bridges Plex collection data onto *arr items via the CollectionEnricher.
-func (p *PlexClient) GetCollectionMemberships() (map[int][]string, error) {
+func (p *PlexClient) GetCollectionMemberships() (map[TMDbKey][]string, error) {
 	items, err := p.getMediaItems()
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch Plex items for collection memberships: %w", err)
 	}
 
-	result := make(map[int][]string)
+	result := make(map[TMDbKey][]string)
 	for _, item := range items {
-		if item.TMDbID == 0 || len(item.Collections) == 0 {
-			continue
+		if key := item.TMDbKey(); !key.IsZero() && len(item.Collections) > 0 {
+			result[key] = item.Collections
 		}
-		result[item.TMDbID] = item.Collections
 	}
 	return result, nil
 }
@@ -729,18 +765,17 @@ func (p *PlexClient) GetCollectionMemberships() (map[int][]string, error) {
 // GetLabelMemberships implements LabelDataProvider by scanning all Plex
 // libraries and building a TMDb ID → label names map from metadata.
 // This bridges Plex label data onto *arr items via the LabelEnricher.
-func (p *PlexClient) GetLabelMemberships() (map[int][]string, error) {
+func (p *PlexClient) GetLabelMemberships() (map[TMDbKey][]string, error) {
 	items, err := p.getMediaItems()
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch Plex items for label memberships: %w", err)
 	}
 
-	result := make(map[int][]string)
+	result := make(map[TMDbKey][]string)
 	for _, item := range items {
-		if item.TMDbID == 0 || len(item.Labels) == 0 {
-			continue
+		if key := item.TMDbKey(); !key.IsZero() && len(item.Labels) > 0 {
+			result[key] = item.Labels
 		}
-		result[item.TMDbID] = item.Labels
 	}
 	return result, nil
 }
@@ -835,9 +870,9 @@ func (p *PlexClient) RestorePosterImage(itemID string) error {
 // Uses title to narrow the search space via /hubs/search, then verifies
 // the TMDb ID in the Guid array of each result. Returns the ratingKey
 // of the matched item.
-func (p *PlexClient) SearchByTMDbID(title string, tmdbID int) (string, error) {
-	if title == "" || tmdbID <= 0 {
-		return "", fmt.Errorf("title and tmdbID are required for Plex search")
+func (p *PlexClient) SearchByTMDbID(title string, key TMDbKey) (string, error) {
+	if title == "" || key.IsZero() {
+		return "", fmt.Errorf("title and TMDb ID are required for Plex search")
 	}
 
 	endpoint := fmt.Sprintf("/hubs/search?query=%s&includeGuids=1&limit=25", url.QueryEscape(title))
@@ -860,13 +895,13 @@ func (p *PlexClient) SearchByTMDbID(title string, tmdbID int) (string, error) {
 
 	for _, hub := range resp.MediaContainer.Hub {
 		for _, m := range hub.Metadata {
-			if plexExtractTMDbID(m.GUIDs) == tmdbID {
+			if plexTMDbKey(m) == key {
 				return m.RatingKey, nil
 			}
 		}
 	}
 
-	return "", fmt.Errorf("plex search: no item found with TMDb ID %d", tmdbID)
+	return "", fmt.Errorf("plex search: no item found for TMDb %s", key)
 }
 
 // Verify PlexClient satisfies capability interfaces at compile time.

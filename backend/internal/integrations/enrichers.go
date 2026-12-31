@@ -73,10 +73,11 @@ func (e *BulkWatchEnricher) Enrich(items []MediaItem) error {
 	matched := 0
 	for i := range items {
 		item := &items[i]
-		if item.TMDbID == 0 {
-			continue // Skip items without TMDb ID
+		key := item.TMDbKey()
+		if key.IsZero() {
+			continue
 		}
-		if wd, ok := watchMap[item.TMDbID]; ok {
+		if wd, ok := watchMap[key]; ok {
 			// Only enrich if no higher-priority enricher already set watch data
 			if item.PlayCount == 0 {
 				item.PlayCount = wd.PlayCount
@@ -116,12 +117,12 @@ var _ Enricher = (*BulkWatchEnricher)(nil)
 // TMDb IDs to Plex ratingKeys, built from PlexClient during the same poll cycle.
 type TautulliEnricher struct {
 	client          *TautulliClient
-	tmdbToRatingKey map[int]string // TMDb ID → Plex ratingKey
+	tmdbToRatingKey map[TMDbKey]string // TMDb ID → Plex ratingKey
 }
 
 // NewTautulliEnricher creates an enricher wrapping a TautulliClient with a
 // TMDb→RatingKey lookup map for translating *arr item IDs to Plex rating keys.
-func NewTautulliEnricher(client *TautulliClient, tmdbToRatingKey map[int]string) *TautulliEnricher {
+func NewTautulliEnricher(client *TautulliClient, tmdbToRatingKey map[TMDbKey]string) *TautulliEnricher {
 	return &TautulliEnricher{client: client, tmdbToRatingKey: tmdbToRatingKey}
 }
 
@@ -137,8 +138,7 @@ func (e *TautulliEnricher) EnrichmentCapability() string { return EnrichCapWatch
 // Enrich implements Enricher by fetching all Tautulli history in bulk and
 // aggregating by rating key.
 //
-// Uses the TMDb→RatingKey map to translate *arr TMDb IDs into Plex rating keys,
-// and a reverse map (ratingKey→TMDb ID) to match aggregated history back to items.
+// Uses the TMDb→RatingKey map to translate *arr TMDb IDs into Plex rating keys.
 func (e *TautulliEnricher) Enrich(items []MediaItem) error {
 	if len(e.tmdbToRatingKey) == 0 {
 		slog.Debug("Tautulli enricher skipped — no TMDb→RatingKey mappings available",
@@ -150,12 +150,6 @@ func (e *TautulliEnricher) Enrich(items []MediaItem) error {
 	allHistory, err := e.client.getAllHistory()
 	if err != nil {
 		return fmt.Errorf("tautulli bulk history: %w", err)
-	}
-
-	// Build reverse map: ratingKey → TMDb ID for matching
-	ratingKeyToTMDb := make(map[string]int, len(e.tmdbToRatingKey))
-	for tmdbID, rk := range e.tmdbToRatingKey {
-		ratingKeyToTMDb[rk] = tmdbID
 	}
 
 	// Aggregate history entries by effective rating key.
@@ -199,10 +193,11 @@ func (e *TautulliEnricher) Enrich(items []MediaItem) error {
 	matched := 0
 	for i := range items {
 		item := &items[i]
-		if item.TMDbID == 0 {
+		key := item.TMDbKey()
+		if key.IsZero() {
 			continue
 		}
-		ratingKey, ok := e.tmdbToRatingKey[item.TMDbID]
+		ratingKey, ok := e.tmdbToRatingKey[key]
 		if !ok {
 			continue
 		}
@@ -240,17 +235,17 @@ var _ Enricher = (*TautulliEnricher)(nil)
 // data) and provides richer per-user stats than Jellyfin's native bulk API.
 //
 // Jellystat stores items by Jellyfin Item ID, so resolution to TMDb IDs
-// requires the jellyfinIDToTMDbID map — built from JellyfinClient's
+// requires the jellyfinIDToTMDbKey map — built from JellyfinClient's
 // ProviderIDs during the same poll cycle.
 type JellystatEnricher struct {
-	client             *JellystatClient
-	jellyfinIDToTMDbID map[string]int // Jellyfin Item ID → TMDb ID
+	client              *JellystatClient
+	jellyfinIDToTMDbKey map[string]TMDbKey // Jellyfin Item ID → TMDb ID
 }
 
 // NewJellystatEnricher creates an enricher wrapping a JellystatClient with
 // a Jellyfin Item ID → TMDb ID lookup map for resolving Jellystat items.
-func NewJellystatEnricher(client *JellystatClient, jellyfinIDToTMDbID map[string]int) *JellystatEnricher {
-	return &JellystatEnricher{client: client, jellyfinIDToTMDbID: jellyfinIDToTMDbID}
+func NewJellystatEnricher(client *JellystatClient, jellyfinIDToTMDbKey map[string]TMDbKey) *JellystatEnricher {
+	return &JellystatEnricher{client: client, jellyfinIDToTMDbKey: jellyfinIDToTMDbKey}
 }
 
 // Name implements Enricher.
@@ -265,13 +260,13 @@ func (e *JellystatEnricher) EnrichmentCapability() string { return EnrichCapWatc
 // Enrich implements Enricher by fetching bulk watch stats from Jellystat and
 // matching items by TMDb ID.
 func (e *JellystatEnricher) Enrich(items []MediaItem) error {
-	if len(e.jellyfinIDToTMDbID) == 0 {
+	if len(e.jellyfinIDToTMDbKey) == 0 {
 		slog.Debug("Jellystat enricher skipped — no Jellyfin ID→TMDb ID mappings available",
 			"component", "enrichment")
 		return nil
 	}
 
-	watchMap, err := e.client.GetBulkWatchStats(e.jellyfinIDToTMDbID)
+	watchMap, err := e.client.GetBulkWatchStats(e.jellyfinIDToTMDbKey)
 	if err != nil {
 		return fmt.Errorf("jellystat enricher: %w", err)
 	}
@@ -279,10 +274,11 @@ func (e *JellystatEnricher) Enrich(items []MediaItem) error {
 	matched := 0
 	for i := range items {
 		item := &items[i]
-		if item.TMDbID == 0 {
+		key := item.TMDbKey()
+		if key.IsZero() {
 			continue
 		}
-		if wd, ok := watchMap[item.TMDbID]; ok {
+		if wd, ok := watchMap[key]; ok {
 			item.PlayCount = wd.PlayCount
 			item.LastPlayed = wd.LastPlayed
 			if len(wd.Users) > 0 {
@@ -292,7 +288,7 @@ func (e *JellystatEnricher) Enrich(items []MediaItem) error {
 		}
 	}
 	logEnrichmentResult("Jellystat Watch History", len(items), len(watchMap), matched,
-		"jellyfinMappings", len(e.jellyfinIDToTMDbID))
+		"jellyfinMappings", len(e.jellyfinIDToTMDbKey))
 	return nil
 }
 
@@ -338,25 +334,27 @@ func (e *RequestEnricher) Enrich(items []MediaItem) error {
 		return fmt.Errorf("request enricher: %w", err)
 	}
 	// Build aggregated lookup by TMDb ID — count requests and keep first requestor
-	requestMap := make(map[int]requestAgg)
+	requestMap := make(map[TMDbKey]requestAgg)
 	for _, req := range requests {
-		agg := requestMap[req.TMDbID]
+		agg := requestMap[req.Key]
 		agg.count++
 		if agg.requestedBy == "" {
 			agg.requestedBy = req.RequestedBy
 		}
-		requestMap[req.TMDbID] = agg
+		requestMap[req.Key] = agg
 	}
 	matched := 0
 	for i := range items {
 		item := &items[i]
-		if item.TMDbID > 0 {
-			if agg, ok := requestMap[item.TMDbID]; ok {
-				item.IsRequested = true
-				item.RequestedBy = agg.requestedBy
-				item.RequestCount = agg.count
-				matched++
-			}
+		key := item.TMDbKey()
+		if key.IsZero() {
+			continue
+		}
+		if agg, ok := requestMap[key]; ok {
+			item.IsRequested = true
+			item.RequestedBy = agg.requestedBy
+			item.RequestCount = agg.count
+			matched++
 		}
 	}
 	logEnrichmentResult("Seerr Request Data", len(items), len(requests), matched)
@@ -406,10 +404,11 @@ func (e *WatchlistEnricher) Enrich(items []MediaItem) error {
 		if item.OnWatchlist {
 			continue // Already set by a higher-priority enricher
 		}
-		if item.TMDbID == 0 {
-			continue // Skip items without TMDb ID
+		key := item.TMDbKey()
+		if key.IsZero() {
+			continue
 		}
-		if watchlistSet[item.TMDbID] {
+		if watchlistSet[key] {
 			item.OnWatchlist = true
 			matched++
 		}
@@ -462,10 +461,11 @@ func (e *CollectionEnricher) Enrich(items []MediaItem) error {
 	matched := 0
 	for i := range items {
 		item := &items[i]
-		if item.TMDbID == 0 {
+		key := item.TMDbKey()
+		if key.IsZero() {
 			continue
 		}
-		collections, ok := collectionMap[item.TMDbID]
+		collections, ok := collectionMap[key]
 		if !ok || len(collections) == 0 {
 			continue
 		}
@@ -539,10 +539,11 @@ func (e *LabelEnricher) Enrich(items []MediaItem) error {
 	matched := 0
 	for i := range items {
 		item := &items[i]
-		if item.TMDbID == 0 {
+		key := item.TMDbKey()
+		if key.IsZero() {
 			continue
 		}
-		labels, ok := labelMap[item.TMDbID]
+		labels, ok := labelMap[key]
 		if !ok || len(labels) == 0 {
 			continue
 		}
@@ -662,7 +663,7 @@ func BuildEnrichmentPipeline(registry *IntegrationRegistry) *EnrichmentPipeline 
 // The tmdbToRatingKey map translates TMDb IDs (from *arr items) to Plex rating
 // keys (which Tautulli uses for history queries). This map is built from
 // PlexClient during the same poll cycle.
-func RegisterTautulliEnrichers(pipeline *EnrichmentPipeline, registry *IntegrationRegistry, tmdbToRatingKey map[int]string) {
+func RegisterTautulliEnrichers(pipeline *EnrichmentPipeline, registry *IntegrationRegistry, tmdbToRatingKey map[TMDbKey]string) {
 	for id := range registry.Connectors() {
 		if tautulli, ok := registry.TautulliClient(id); ok {
 			pipeline.Add(NewTautulliEnricher(tautulli, tmdbToRatingKey))
@@ -675,15 +676,15 @@ func RegisterTautulliEnrichers(pipeline *EnrichmentPipeline, registry *Integrati
 // RegisterJellystatEnrichers scans connectors for JellystatClient instances and
 // adds JellystatEnricher to the pipeline. Called separately because Jellystat
 // doesn't implement WatchDataProvider (it requires a Jellyfin ID→TMDb ID map
-// that must be injected externally). The jellyfinIDToTMDbID map translates
+// that must be injected externally). The jellyfinIDToTMDbKey map translates
 // Jellyfin Item IDs to TMDb IDs, built from JellyfinClient during the same
 // poll cycle.
-func RegisterJellystatEnrichers(pipeline *EnrichmentPipeline, registry *IntegrationRegistry, jellyfinIDToTMDbID map[string]int) {
+func RegisterJellystatEnrichers(pipeline *EnrichmentPipeline, registry *IntegrationRegistry, jellyfinIDToTMDbKey map[string]TMDbKey) {
 	for id := range registry.Connectors() {
 		if jellystat, ok := registry.JellystatClient(id); ok {
-			pipeline.Add(NewJellystatEnricher(jellystat, jellyfinIDToTMDbID))
+			pipeline.Add(NewJellystatEnricher(jellystat, jellyfinIDToTMDbKey))
 			slog.Debug("Added JellystatEnricher to pipeline", "component", "enrichment",
-				"integrationID", id, "jellyfinMappings", len(jellyfinIDToTMDbID))
+				"integrationID", id, "jellyfinMappings", len(jellyfinIDToTMDbKey))
 		}
 	}
 }

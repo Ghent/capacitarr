@@ -215,7 +215,7 @@ func BuildFullPipeline(registry *IntegrationRegistry) *EnrichmentPipeline {
 	pipeline := BuildEnrichmentPipeline(registry)
 
 	// Build TMDb→RatingKey map from Plex for Tautulli enrichment.
-	tmdbToRatingKey := make(map[int]string)
+	tmdbToRatingKey := make(map[TMDbKey]string)
 	for id := range registry.Connectors() {
 		if plex, ok := registry.PlexClient(id); ok {
 			plexMap, mapErr := plex.GetTMDbToRatingKeyMap()
@@ -224,8 +224,8 @@ func BuildFullPipeline(registry *IntegrationRegistry) *EnrichmentPipeline {
 					"component", "enrichment", "integrationID", id, "error", mapErr)
 				continue
 			}
-			for tmdbID, ratingKey := range plexMap {
-				tmdbToRatingKey[tmdbID] = ratingKey
+			for key, ratingKey := range plexMap {
+				tmdbToRatingKey[key] = ratingKey
 			}
 			slog.Debug("Built TMDb→RatingKey map from Plex",
 				"component", "enrichment", "integrationID", id, "mappings", len(plexMap))
@@ -234,23 +234,23 @@ func BuildFullPipeline(registry *IntegrationRegistry) *EnrichmentPipeline {
 	RegisterTautulliEnrichers(pipeline, registry, tmdbToRatingKey)
 
 	// Build Jellyfin Item ID → TMDb ID map for Jellystat enrichment.
-	jellyfinIDToTMDbID := make(map[string]int)
+	jellyfinIDToTMDbKey := make(map[string]TMDbKey)
 	for id := range registry.Connectors() {
 		if jf, ok := registry.JellyfinClient(id); ok {
-			jfMap, mapErr := jf.GetItemIDToTMDbIDMap()
+			jfMap, mapErr := jf.GetItemIDToTMDbKeyMap()
 			if mapErr != nil {
 				slog.Error("Failed to build Jellyfin ID→TMDb ID map",
 					"component", "enrichment", "integrationID", id, "error", mapErr)
 				continue
 			}
-			for itemID, tmdbID := range jfMap {
-				jellyfinIDToTMDbID[itemID] = tmdbID
+			for itemID, key := range jfMap {
+				jellyfinIDToTMDbKey[itemID] = key
 			}
 			slog.Debug("Built Jellyfin ID→TMDb ID map",
 				"component", "enrichment", "integrationID", id, "mappings", len(jfMap))
 		}
 	}
-	RegisterJellystatEnrichers(pipeline, registry, jellyfinIDToTMDbID)
+	RegisterJellystatEnrichers(pipeline, registry, jellyfinIDToTMDbKey)
 
 	// Register Tracearr enrichers (title-based matching, no ID maps needed).
 	RegisterTracearrEnrichers(pipeline, registry)

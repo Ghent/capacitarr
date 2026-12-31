@@ -581,23 +581,14 @@ func (p *Poller) finalizeCycle(pctx *pollContext, totalDeletionsQueued int) {
 }
 
 // populateMediaServerMappings extracts TMDb→NativeID mappings from all media
-// server integrations and persists them via MappingService.BulkUpsert(). Title
-// and media type are cross-referenced from the *arr-sourced allItems to enrich
-// the mapping records, which MappingService uses to search for items without one.
+// server integrations and persists them via MappingService.BulkUpsert(). Titles
+// come from the *arr items.
 // This runs once per poll cycle.
 func (p *Poller) populateMediaServerMappings(registry *integrations.IntegrationRegistry, allItems []integrations.MediaItem) {
-	// Build title/type index from *arr items for enriching mapping records
-	type itemInfo struct {
-		Title     string
-		MediaType string
-	}
-	infoByTMDbID := make(map[int]itemInfo, len(allItems))
+	titles := make(map[integrations.TMDbKey]string, len(allItems))
 	for _, item := range allItems {
-		if item.TMDbID > 0 {
-			infoByTMDbID[item.TMDbID] = itemInfo{
-				Title:     item.Title,
-				MediaType: string(item.Type),
-			}
+		if key := item.TMDbKey(); !key.IsZero() {
+			titles[key] = item.Title
 		}
 	}
 
@@ -607,18 +598,13 @@ func (p *Poller) populateMediaServerMappings(registry *integrations.IntegrationR
 
 	for integrationID, idMap := range rawMaps {
 		mappings := make([]db.MediaServerMapping, 0, len(idMap))
-		for tmdbID, nativeID := range idMap {
-			info := infoByTMDbID[tmdbID]
-			mediaType := info.MediaType
-			if mediaType == "" {
-				mediaType = string(integrations.MediaTypeMovie)
-			}
+		for key, nativeID := range idMap {
 			mappings = append(mappings, db.MediaServerMapping{
-				TmdbID:        tmdbID,
+				TmdbID:        key.ID,
+				MediaType:     string(key.Kind),
 				IntegrationID: integrationID,
 				NativeID:      nativeID,
-				MediaType:     mediaType,
-				Title:         info.Title,
+				Title:         titles[key],
 			})
 		}
 

@@ -366,3 +366,124 @@ func TestMigration_CopiesDeletionsToRecords(t *testing.T) {
 		t.Errorf("records = %+v", records)
 	}
 }
+
+func TestMigration_ChecksMediaTypes(t *testing.T) {
+	gormDB := openTestDB(t)
+	sqlDB, err := gormDB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	goose.SetBaseFS(embedMigrations)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpTo(sqlDB, "migrations", 30); err != nil {
+		t.Fatal(err)
+	}
+	disk := DiskGroup{MountPath: "/media"}
+	if err := gormDB.Create(&disk).Error; err != nil {
+		t.Fatal(err)
+	}
+	app := func(name string) *uint {
+		config := IntegrationConfig{Name: name, Type: name, URL: "http://" + name, APIKey: "key"}
+		if err := gormDB.Create(&config).Error; err != nil {
+			t.Fatal(err)
+		}
+		return &config.ID
+	}
+	sonarr := app("sonarr")
+	entry := func(name, mediaType string, integrationID *uint) *AuditLogEntry {
+		return &AuditLogEntry{
+			MediaName: name, MediaType: mediaType, ScoreDetails: "[]", Action: ActionDeleted, SizeBytes: 1000, Score: 0.5,
+			Trigger: TriggerUser, DryRunReason: DryRunReasonExecutionMode, IntegrationID: integrationID, DiskGroupID: &disk.ID,
+			ExternalID: "4", CollectionGroup: "Browncoats", CreatedAt: time.Now().UTC(),
+		}
+	}
+	tmdbID, at := 1437, time.Now().UTC()
+	hold := func(mediaType, externalID string) *SunsetQueueItem {
+		return &SunsetQueueItem{
+			MediaName: "Firefly", MediaType: mediaType, TmdbID: &tmdbID, IntegrationID: *sonarr, ExternalID: externalID,
+			SizeBytes: 1000, Score: 0.5, ScoreDetails: "[]", PosterURL: "http://poster", DiskGroupID: disk.ID, CollectionGroup: "Browncoats",
+			Trigger: TriggerUser, DeletionDate: at, LabelApplied: true, PosterOverlayActive: true, Status: SunsetStatusSaved,
+			SavedAt: &at, SavedScore: 0.2, SavedReason: "watched", ExpiredAt: &at,
+		}
+	}
+	auditRows := []struct {
+		entry *AuditLogEntry
+		want  string
+	}{
+		{entry("Firefly", "show", sonarr), "show"},
+		{entry("Firefly", "series", sonarr), "show"},
+		{entry("Firefly - Season 1", "series", sonarr), "season"},
+		{entry("Serenity", "film", app("radarr")), "movie"},
+		{entry("The Ballad of Serenity", "album", app("lidarr")), "artist"},
+		{entry("Serenity Role Playing Game", "ebook", app("readarr")), "book"},
+		{entry("Serenity", "film", app("plex")), "unknown"},
+		{entry("Serenity", "film", nil), "unknown"},
+	}
+	for _, row := range auditRows {
+		if err := gormDB.Create(row.entry).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, row := range []any{hold("show", "1"), hold("series", "2")} {
+		if err := gormDB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	load := func() (entries []AuditLogEntry, holds []SunsetQueueItem) {
+		t.Helper()
+		if err := gormDB.Order("id").Find(&entries).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := gormDB.Order("id").Find(&holds).Error; err != nil {
+			t.Fatal(err)
+		}
+		return entries, holds
+	}
+	entries, holds := load()
+	for i, row := range auditRows {
+		entries[i].MediaType = row.want
+	}
+	holds = holds[:1] // The other one has an unknown type
+
+	check := func(version string) {
+		t.Helper()
+		gotEntries, gotHolds := load()
+		if !reflect.DeepEqual(gotEntries, entries) {
+			t.Errorf("%s: activity log = %+v, want %+v", version, gotEntries, entries)
+		}
+		if !reflect.DeepEqual(gotHolds, holds) {
+			t.Errorf("%s: sunset queue = %+v, want %+v", version, gotHolds, holds)
+		}
+	}
+	indexes := func() (names []string) {
+		t.Helper()
+		if err := gormDB.Raw("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('audit_log', 'sunset_queue') ORDER BY name").Scan(&names).Error; err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+	wantIndexes := indexes()
+
+	if err := goose.UpTo(sqlDB, "migrations", 31); err != nil {
+		t.Fatal(err)
+	}
+	check("after the upgrade")
+	if got := indexes(); !reflect.DeepEqual(got, wantIndexes) {
+		t.Errorf("indexes = %v, want %v", got, wantIndexes)
+	}
+	for _, row := range []any{
+		entry("Firefly", "series", nil), hold("series", "3"), hold("unknown", "4"),
+		&MediaServerMapping{TmdbID: 1437, MediaType: "season", IntegrationID: *sonarr, NativeID: "1"},
+	} {
+		if err := gormDB.Create(row).Error; err == nil {
+			t.Errorf("%T with an unknown type was saved", row)
+		}
+	}
+
+	if err := goose.DownTo(sqlDB, "migrations", 30); err != nil {
+		t.Fatal(err)
+	}
+	check("after the downgrade")
+}
