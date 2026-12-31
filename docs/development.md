@@ -112,7 +112,7 @@ Keep these rules when extending `backend/internal/testlab/`:
 ## Frontend composition
 
 1. Pages orchestrate. They do not contain icon/color/label switches or ECharts option builders.
-2. Shared domain maps live in `utils/` (see `diskGroupMode.ts`). New mode or event-type maps go there, not into a page.
+2. Shared domain maps live in `utils/` (see `diskGroupMode.ts`). New mode or event-type maps go there, not into a page. A new backend event type belongs in `ACTIVITY_FEED_EVENT_TYPES`, or in `BACKGROUND_EVENT_TYPES` if it only tells pages to refresh. A test fails if it is in neither.
 3. Feature cards are presentational. They consume composables; they do not register app-lifetime SSE.
 4. Fetch errors go through the error policy below. `console.warn` alone is not an error strategy.
 5. REST calls go through `useApi()` (`GET` / `POST` / `PUT` / `PATCH` / `DELETE` over generated OpenAPI paths). Login, migration, connection health, and EventSource stay on raw ofetch. Do not cast REST responses with `as` — fix the spec instead. SSE payloads may still be cast.
