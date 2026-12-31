@@ -113,7 +113,9 @@ func TestDiagnostics_OneBrokenAppDoesNotHideOthers(t *testing.T) {
 		{ID: 5, Type: "plex", URL: slow.URL, APIKey: diagTestKey, Enabled: true},
 		{ID: 6, Type: "emby", URL: bad.URL, APIKey: diagTestKey, Enabled: false},
 	}}, fakeDiagGroups{groups: []DiskGroupWithIntegrations{{
-		DiskGroup:    db.DiskGroup{MountPath: "/media", Mode: "dry-run", ThresholdPct: 85, TargetPct: 75},
+		DiskGroup: db.DiskGroup{MountPath: "/media", Mode: "dry-run", ThresholdPct: 85, TargetPct: 75, RecycleBins: []db.RecycleBin{
+			{IntegrationID: 7, Name: "My private name"}, {IntegrationID: 3, Name: "My private name", Unknown: true},
+		}},
 		Integrations: []IntegrationInfo{{ID: 7}, {ID: 3}},
 	}}, sunset: map[uint]bool{7: true}}, time.Second)
 
@@ -128,6 +130,8 @@ func TestDiagnostics_OneBrokenAppDoesNotHideOthers(t *testing.T) {
 		"Status: checks did not finish within 1s",
 		"Status: disabled (not checked)",
 		"Integrations: Sonarr #1, Radarr #1",
+		"Paused: the recycle bin is on in Sonarr #1",
+		"Paused: the recycle bin setting could not be read in Radarr #1",
 		"Whole shows only: yes (forced by sunset mode, saved as no)",
 		"Status: disabled (not checked)\n  Collection deletion: no",
 	)

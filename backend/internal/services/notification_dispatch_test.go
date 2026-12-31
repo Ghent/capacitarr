@@ -481,6 +481,28 @@ func TestNotificationDispatch_VersionPopulated(t *testing.T) {
 	}
 }
 
+func TestNotificationDispatch_RecycleBinOn(t *testing.T) {
+	channels := &mockChannelProvider{
+		configs: []db.NotificationConfig{
+			{ID: 1, Type: "discord", Name: "Test", Enabled: true, NotificationLevel: "critical"},
+		},
+	}
+	svc, mock := newTestDispatch(t, channels)
+
+	svc.bus.Publish(events.RecycleBinOnEvent{DiskGroupID: 1, MountPath: "/media", On: []string{"Radarr", "Sonarr"}, Unknown: []string{"Lidarr"}})
+	time.Sleep(200 * time.Millisecond)
+
+	alerts := mock.getAlerts()
+	if len(alerts) != 1 {
+		t.Fatalf("got %+v, want one alert", alerts)
+	}
+	for _, want := range []string{"on in Radarr, Sonarr", "could not be read from Lidarr", "permanent"} {
+		if !strings.Contains(alerts[0].Message, want) {
+			t.Errorf("message %q does not contain %q", alerts[0].Message, want)
+		}
+	}
+}
+
 func TestNotificationDispatch_DiskChoiceNeeded(t *testing.T) {
 	channels := &mockChannelProvider{
 		configs: []db.NotificationConfig{
@@ -493,7 +515,7 @@ func TestNotificationDispatch_DiskChoiceNeeded(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 
 	alerts := mock.getAlerts()
-	if len(alerts) != 1 || !strings.Contains(alerts[0].Title, "/media") || !strings.Contains(alerts[0].Message, "Cleanup paused") {
+	if len(alerts) != 1 || !strings.Contains(alerts[0].Title, "/media") || !strings.Contains(alerts[0].Message, "Nothing is cleaned up automatically") {
 		t.Errorf("got %+v, want one alert about the pause", alerts)
 	}
 }

@@ -19,8 +19,9 @@ import {
   TvIcon,
 } from 'lucide-vue-next';
 import { useVirtualizer } from '@tanstack/vue-virtual';
-import type { EvaluatedItem, IntegrationConfig } from '~/types/api';
+import type { EvaluatedItem, IntegrationConfig, RecycleBin } from '~/types/api';
 import { formatBytes } from '~/utils/format';
+import { recycleBinsFor } from '~/utils/recycleBin';
 
 // ---------------------------------------------------------------------------
 // Display Row Types — discriminated union for mixed header/item rows (issue #9)
@@ -45,6 +46,8 @@ const props = defineProps<{
   items: EvaluatedItem[];
   integrations: IntegrationConfig[];
   loading: boolean;
+  /** Recycle bins of all apps, for a warning before deleting. */
+  recycleBins: RecycleBin[];
 }>();
 
 const emit = defineEmits<{
@@ -1108,6 +1111,16 @@ const tableColumns = computed(() => [
       <div class="flex items-center justify-between text-sm font-medium px-2 pt-2 border-t">
         <span>{{ t('library.deleteTotal', { size: formatBytes(selectedTotalBytes) }) }}</span>
       </div>
+
+      <RecycleBinAlert
+        :title="t('recycleBin.noSpaceFreed')"
+        :bins="
+          recycleBinsFor(
+            selectedItems.map((e) => e.item.integrationId),
+            recycleBins,
+          )
+        "
+      />
 
       <UiDialogFooter>
         <UiButton variant="outline" :disabled="deleteLoading" @click="showDeleteDialog = false">

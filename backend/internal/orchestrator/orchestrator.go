@@ -169,7 +169,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 	if group.Paused() {
 		slog.Warn("Skipping a disk group, because its cleanup is paused",
 			"component", "poller", "mount", group.MountPath, "diskGroupID", group.ID,
-			"awaitingDiskChoice", group.AwaitingDiskChoice, "stuckDeletions", len(group.StuckDeletions))
+			"awaitingDiskChoice", group.AwaitingDiskChoice, "stuckDeletions", len(group.StuckDeletions), "recycleBins", len(group.RecycleBins))
 		return 0
 	}
 

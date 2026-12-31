@@ -202,13 +202,30 @@ Every disk whose apps change goes to **dry-run**, so nothing is deleted until yo
 
 ### Automatic Cleanup Is Paused
 
-If the apps at one path report total or free space that is more than 1% of the disk's size apart, they may be on different disks. Capacitarr then pauses automatic cleanup of that disk, including sunset countdowns, until you choose the disks. Deletions that you start or approve yourself still work.
+If the apps at one path report total or free space that is more than 1% of the disk's size apart, they may be on different disks. Capacitarr then pauses automatic cleanup of that disk, including sunset countdowns, until you choose the disks. Deletions that you start or approve yourself still work. So do dry runs, but until you choose the disks, they may use the wrong disk size.
 
 Some pooled storage, such as ZFS, reports different numbers for one disk. In that case, give all apps the same number. You are only asked again if a new app reports different numbers.
 
 > **Note:** Different disks with nearly the same size and free space cannot be detected. If your apps use different disks at the same path, choose the disks yourself.
 
 If you add an app to a path that already has several disks, nothing is cleaned up automatically for that app until you choose its disk.
+
+## Recycle Bins
+
+Radarr, Sonarr, Lidarr, and Readarr can move deleted files to a recycle bin folder instead of deleting them. Those files still take up space. The disk would stay full, and every run would delete more media.
+
+Capacitarr therefore pauses automatic cleanup of every disk that an app with a recycle bin uses, also for the other apps on that disk. This applies to auto, approval, and sunset mode, even if the recycle bin is on another disk. Dry runs still work. So do deletions that you start or approve yourself, but they may not free any space.
+
+To let cleanup continue:
+
+1. Empty the recycle bin folder. The app no longer does this once the recycle bin is off, and leftover files would keep the disk full
+2. In the app, go to **Settings** → **Media Management** and click **Show Advanced**
+3. Clear the **Recycling Bin** field and save
+4. Click **Run Now** in Capacitarr, or wait for the next run
+
+> **Warning:** Without a recycle bin, deleted files cannot be restored. This includes files that the app replaces with an upgrade.
+
+Cleanup is also paused if an app works but its recycle bin setting cannot be read. It continues once a run can read the setting and the recycle bin is off.
 
 ## Approval Queue
 

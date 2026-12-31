@@ -169,7 +169,9 @@ func (r *Radarr) deleteFiles(req *http.Request) (any, error) {
 			return nil, apiError{http.StatusInternalServerError, "Unable to delete movie file"}
 		}
 		if movie = withFile(id); movie != nil {
-			r.disk(movie.Path).remove(movie.SizeOnDisk)
+			if err := r.discard(movie.Path, movie.SizeOnDisk); err != nil {
+				return nil, apiError{http.StatusInternalServerError, "Unable to delete movie file"}
+			}
 			movie.MovieFile, movie.HasFile, movie.SizeOnDisk = nil, false, 0
 		}
 	}

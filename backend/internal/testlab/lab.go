@@ -66,6 +66,7 @@ type Lab struct {
 	mu       sync.Mutex
 	requests []Request
 	observer func(Request)
+	fail     func(Request) bool
 }
 
 // New creates a lab with the given services.
@@ -108,6 +109,26 @@ func (l *Lab) BeforeDelete(fn func(path string) error) {
 	}
 }
 
+// SetRecycleBin changes the recycle bin folder of a service. An empty path turns the
+// bin off. See Storage.RecycleBin.
+func (l *Lab) SetRecycleBin(service, path string) {
+	for _, e := range l.entries {
+		if s, ok := e.Service.(interface{ setRecycleBin(path string) }); ok && e.Name == service {
+			s.setRecycleBin(path)
+			return
+		}
+	}
+	panic("testlab: no service with a recycle bin is named " + service)
+}
+
+// FailRequests answers requests that match with a 500 from now on, without passing
+// them to the service. Pass nil to stop.
+func (l *Lab) FailRequests(match func(Request) bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.fail = match
+}
+
 // Requests returns the requests so far that satisfy every filter, oldest first.
 func (l *Lab) Requests(filters ...func(Request) bool) []Request {
 	l.mu.Lock()
@@ -140,10 +161,19 @@ func (l *Lab) record(service string, next http.Handler) http.Handler {
 		if service != "" {
 			uri = strings.TrimPrefix(uri, "/"+service)
 		}
-		status := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(status, r)
+		req := Request{Service: service, Method: r.Method, URI: uri, Body: string(body)}
+		l.mu.Lock()
+		fail := l.fail
+		l.mu.Unlock()
 
-		req := Request{Service: service, Method: r.Method, URI: uri, Body: string(body), Status: status.status}
+		status := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		if fail != nil && fail(req) {
+			http.Error(status, "testlab: this request is set to fail", http.StatusInternalServerError)
+		} else {
+			next.ServeHTTP(status, r)
+		}
+
+		req.Status = status.status
 		l.mu.Lock()
 		l.requests = append(l.requests, req)
 		observer := l.observer

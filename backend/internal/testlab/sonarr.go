@@ -222,8 +222,10 @@ func (s *Sonarr) deleteFiles(r *http.Request) (any, error) {
 		}
 		// Another request may have deleted it in the meantime.
 		if i := slices.Index(s.files, f); i >= 0 {
+			if err := s.discard(path, f.Size); err != nil {
+				return nil, apiError{http.StatusInternalServerError, "Unable to delete episode file"}
+			}
 			s.files = slices.Delete(s.files, i, i+1)
-			s.disk(path).remove(f.Size)
 		}
 	}
 	return struct{}{}, nil

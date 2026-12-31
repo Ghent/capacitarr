@@ -407,6 +407,9 @@ func (p *Poller) processDisks(pctx *pollContext) int {
 			}
 		}
 
+		// Also called without any, because that ends the pause
+		p.reg.DiskGroup.SetRecycleBins(group, recycleBinsOn(diskID, pctx, layout))
+
 		// Record per-group mode for events and stats
 		if pctx.diskGroupModes == nil {
 			pctx.diskGroupModes = make(map[uint]string)

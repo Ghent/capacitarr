@@ -78,23 +78,34 @@ func (s *DiskGroupService) ListStuckDeletions() []db.StuckDeletion { return s.st
 func (s *DiskGroupService) EndStuckDeletion(stuck db.StuckDeletion) {
 	s.stuck.remove(func(d db.StuckDeletion) bool { return d.ID == stuck.ID })
 	// The group may have been removed.
-	if group, err := s.GetByID(stuck.DiskGroupID); err == nil && len(group.StuckDeletions) == 0 {
+	if group, err := s.GetByID(stuck.DiskGroupID); err == nil {
 		s.publishResumed(*group)
 	}
 }
 
 // ResumeCleanup continues cleanup of a disk group although apps have not confirmed
-// their deletions. Only the user can decide that.
+// their deletions. Only the user can decide that. Other reasons for a pause remain.
 func (s *DiskGroupService) ResumeCleanup(groupID uint) error {
 	group, err := s.GetByID(groupID)
 	if err != nil {
 		return err
 	}
 	s.stuck.remove(func(d db.StuckDeletion) bool { return d.DiskGroupID == groupID })
+	s.addPauses(group)
 	s.publishResumed(*group)
 	return nil
 }
 
+// addPauses fills in the reasons for a pause that are not stored.
+func (s *DiskGroupService) addPauses(group *db.DiskGroup) {
+	group.StuckDeletions = s.stuck.of(group.ID)
+	group.RecycleBins = s.bins.of(group.ID)
+}
+
+// publishResumed does nothing if the group is still paused for another reason.
 func (s *DiskGroupService) publishResumed(group db.DiskGroup) {
+	if group.HasPauseReason() {
+		return
+	}
 	s.bus.Publish(events.DiskGroupResumedEvent{DiskGroupID: group.ID, MountPath: group.DiskID().String()})
 }

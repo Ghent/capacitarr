@@ -216,6 +216,72 @@ func TestLab_BeforeDelete(t *testing.T) {
 	}
 }
 
+// A file in the recycle bin is gone from the library, but still takes up space.
+func TestArr_RecycleBin(t *testing.T) {
+	for _, tt := range []struct {
+		name, bin            string
+		binUsed              int64 // Used space on the disk at /bin before the deletion
+		wantMedia, wantBin   int64 // Free space afterwards
+		wantStatus, wantLeft int
+	}{
+		{"off", "", 0, 100 * GB, 100 * GB, 200, 0},
+		{"on the same disk", "/media/.recycle", 0, 90 * GB, 100 * GB, 200, 0},
+		{"on another disk", "/bin", 0, 100 * GB, 90 * GB, 200, 0},
+		{"on another disk that is full", "/bin", 95 * GB, 90 * GB, 5 * GB, 500, 1},
+	} {
+		for _, app := range []string{"radarr", "sonarr"} {
+			t.Run(tt.name+", "+app, func(t *testing.T) {
+				media, bin := NewDisk(100*GB, 0), NewDisk(100*GB, tt.binUsed)
+				storage := Storage{
+					Mounts:      []Mount{{"/media", media}, {"/bin", bin}},
+					RootFolders: []string{"/media/library"},
+					RecycleBin:  tt.bin,
+				}
+				var service Service
+				var files, bulk, body string
+				if app == "radarr" {
+					service = NewRadarr(storage, Movie{Title: "Serenity", Size: 10 * GB})
+					files, bulk, body = "/api/v3/moviefile?movieId=1", "/api/v3/moviefile/bulk", `{"movieFileIds":[1]}`
+				} else {
+					service = NewSonarr(storage, Show{Title: "Firefly", Seasons: []Season{{1, 1, 10 * GB}}})
+					files, bulk, body = "/api/v3/episodefile?seriesId=1", "/api/v3/episodefile/bulk", `{"episodeFileIds":[1]}`
+				}
+
+				var config struct {
+					RecycleBin            string
+					RecycleBinCleanupDays int
+				}
+				send(t, service, "GET", "/api/v3/config/mediamanagement", "", &config)
+				if config.RecycleBin != tt.bin || config.RecycleBinCleanupDays != 7 {
+					t.Errorf("config = %+v, want the bin %q and 7 days", config, tt.bin)
+				}
+				if got := send(t, service, "DELETE", bulk, body, nil); got != tt.wantStatus {
+					t.Errorf("status = %d, want %d", got, tt.wantStatus)
+				}
+				var left []struct{ ID int }
+				send(t, service, "GET", files, "", &left)
+				if len(left) != tt.wantLeft {
+					t.Errorf("%d files listed, want %d", len(left), tt.wantLeft)
+				}
+				wantFree(t, media, tt.wantMedia)
+				wantFree(t, bin, tt.wantBin)
+			})
+		}
+	}
+}
+
+func TestLab_FailRequests(t *testing.T) {
+	lab := New(Entry{"radarr", NewRadarr(oneDisk(NewDisk(100*GB, 0)), Movie{Title: "Serenity", Size: GB})})
+	lab.FailRequests(Changes)
+	if got := send(t, lab, "DELETE", "/radarr/api/v3/movie/1", "", nil); got != 500 {
+		t.Errorf("status = %d, want 500", got)
+	}
+	lab.FailRequests(nil)
+	if got := send(t, lab, "GET", "/radarr/api/v3/movie/1", "", nil); got != 200 {
+		t.Errorf("status = %d, want the movie to be still there", got)
+	}
+}
+
 // Services that mount the same Disk see each other's changes.
 func TestDisk_SharedBetweenServices(t *testing.T) {
 	disk := NewDisk(100*GB, 0)

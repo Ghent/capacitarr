@@ -148,6 +148,7 @@ function makeGroup(overrides: Partial<ApprovalGroup> = {}): ApprovalGroup {
     ],
     state: 'pending',
     auditIds: [1],
+    integrationIds: [1],
     scoreDetails: 'low watch count',
     ...overrides,
   };

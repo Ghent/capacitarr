@@ -9,7 +9,14 @@ import {
   XIcon,
 } from 'lucide-vue-next';
 import { formatBytes } from '~/utils/format';
+import { recycleBinsFor } from '~/utils/recycleBin';
 import type { ApprovalGroup } from '~/composables/useApprovalQueue';
+import type { RecycleBin } from '~/types/api';
+
+const props = defineProps<{
+  /** Recycle bins of all apps, for a warning before approving. */
+  recycleBins: RecycleBin[];
+}>();
 
 const { t } = useI18n();
 const { listItem } = useMotionPresets();
@@ -27,6 +34,13 @@ const {
   dismissSeason,
   clearQueue,
 } = useApprovalQueue();
+
+const pendingBins = computed(() =>
+  recycleBinsFor(
+    pendingItems.value.flatMap((g) => g.integrationIds),
+    props.recycleBins,
+  ),
+);
 
 const totalCount = computed(() => pendingItems.value.length);
 
@@ -282,7 +296,13 @@ onUnmounted(() => {
         {{ t('approval.noPending') }}
       </div>
 
-      <UiScrollArea v-else ref="scrollAreaRef" class="h-[480px] pr-4">
+      <RecycleBinAlert
+        v-if="!loadError"
+        class="mb-4"
+        :title="t('recycleBin.noSpaceFreed')"
+        :bins="pendingBins"
+      />
+      <UiScrollArea v-if="!loadError && totalCount > 0" ref="scrollAreaRef" class="h-[480px] pr-4">
         <div class="space-y-4">
           <!-- Pending Approval -->
           <div v-if="pendingItems.length > 0">

@@ -17,6 +17,9 @@ type Storage struct {
 	Mounts []Mount
 	// RootFolders are the library folders. The default is one per mount, at its path.
 	RootFolders []string
+	// RecycleBin is the folder that deleted files are moved to. If it is empty, they
+	// are deleted for good. The real apps do not allow it inside a root folder.
+	RecycleBin string
 }
 
 // arr holds what the *arr apps have in common. An app embeds it and adds its own
@@ -38,6 +41,7 @@ func newArr(kind, prefix, version string, storage Storage) *arr {
 		}
 	}
 	a := &arr{kind: kind, prefix: prefix, storage: storage, mux: http.NewServeMux()}
+	a.setRecycleBin(storage.RecycleBin)
 	a.mux.HandleFunc("/", unsupported)
 	a.handle("GET", "/system/status", reply(map[string]any{"appName": kind, "version": version}))
 	a.handle("GET", "/diskspace", a.diskSpace)
@@ -45,6 +49,7 @@ func newArr(kind, prefix, version string, storage Storage) *arr {
 	a.handle("GET", "/qualityprofile", reply([]map[string]any{{"id": qualityProfileID, "name": "HD-1080p"}}))
 	a.handle("GET", "/language", reply([]language{english}))
 	a.handle("GET", "/tag", reply([]any{}))
+	a.handle("GET", "/config/mediamanagement", a.mediaManagement)
 	return a
 }
 
@@ -139,6 +144,50 @@ func (a *arr) rootFolders(*http.Request) (any, error) {
 	return folders, nil
 }
 
+func (a *arr) mediaManagement(*http.Request) (any, error) {
+	return map[string]any{
+		"id":                    1,
+		"recycleBin":            a.storage.RecycleBin,
+		"recycleBinCleanupDays": 7, // The default
+	}, nil
+}
+
+// setRecycleBin changes the setting, like the user does in the app. It panics if the
+// app would not accept the folder.
+func (a *arr) setRecycleBin(path string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if path != "" {
+		diskAt(a.storage.Mounts, path) // Panics if the folder does not exist
+		for _, root := range a.storage.RootFolders {
+			if path == root || strings.HasPrefix(path, strings.TrimSuffix(root, "/")+"/") {
+				panic(fmt.Sprintf("testlab: the recycle bin %s is inside the root folder %s", path, root))
+			}
+		}
+	}
+	a.storage.RecycleBin = path
+}
+
+// discard deletes a file in the folder at path, or moves it to the recycle bin. There
+// it still takes up space. The real apps empty the bin once a day, but only of files
+// that are older than a week, which the lab leaves out. The caller must hold mu.
+func (a *arr) discard(path string, size int64) error {
+	from := a.disk(path)
+	if a.storage.RecycleBin == "" {
+		from.remove(size)
+		return nil
+	}
+	to := a.disk(a.storage.RecycleBin)
+	if to == from {
+		return nil
+	}
+	if !to.tryStore(size) {
+		return errors.New("the recycle bin is full")
+	}
+	from.remove(size)
+	return nil
+}
+
 // setBeforeDelete sets the hook of Lab.BeforeDelete.
 func (a *arr) setBeforeDelete(fn func(path string) error) {
 	a.mu.Lock()
@@ -165,7 +214,9 @@ func (a *arr) waitForDisk(path string) error {
 func (a *arr) deleteFolder(path string, sizes []int64) {
 	if a.beforeDelete == nil {
 		for _, size := range sizes {
-			a.disk(path).remove(size)
+			if a.discard(path, size) != nil {
+				return
+			}
 		}
 		return
 	}
@@ -173,10 +224,9 @@ func (a *arr) deleteFolder(path string, sizes []int64) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		for _, size := range sizes {
-			if a.waitForDisk(path) != nil {
+			if a.waitForDisk(path) != nil || a.discard(path, size) != nil {
 				return
 			}
-			a.disk(path).remove(size)
 		}
 	}()
 }

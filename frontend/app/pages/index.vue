@@ -63,7 +63,7 @@
     <DeletionQueueCard :effective-mode="effectiveMode" />
     <SnoozedItemsCard />
     <SunsetQueueCard :has-sunset-mode="diskGroups.some((g) => g.mode === 'sunset')" />
-    <ApprovalQueueCard v-if="approvalQueueVisible" />
+    <ApprovalQueueCard v-if="approvalQueueVisible" :recycle-bins="allRecycleBins(diskGroups)" />
 
     <div
       v-if="diskGroups.length > 0"
@@ -95,6 +95,7 @@ import {
   EVENT_DISK_CHOICE_NEEDED,
   EVENT_DELETION_STUCK,
   EVENT_DISK_GROUP_RESUMED,
+  EVENT_RECYCLE_BIN_ON,
   EVENT_DISK_CHOICES_SAVED,
   EVENT_INTEGRATION_ADDED,
   EVENT_INTEGRATION_RECOVERED,
@@ -106,6 +107,7 @@ import {
   MODE_DRY_RUN,
 } from '~/constants';
 import { hasSeveralDisks } from '~/utils/diskChoice';
+import { allRecycleBins } from '~/utils/recycleBin';
 import { mostAggressiveMode } from '~/utils/diskGroupMode';
 
 const api = useApi();
@@ -221,6 +223,7 @@ onMounted(async () => {
   sseOn(EVENT_SETTINGS_CHANGED, handleSettingsChange, scope);
   sseOn(EVENT_DISK_CHOICE_NEEDED, handleSettingsChange, scope);
   sseOn(EVENT_DELETION_STUCK, handleSettingsChange, scope);
+  sseOn(EVENT_RECYCLE_BIN_ON, handleSettingsChange, scope);
   sseOn(EVENT_DISK_GROUP_RESUMED, handleSettingsChange, scope);
   sseOn(EVENT_DISK_CHOICES_SAVED, handleSettingsChange, scope);
   sseOn(EVENT_SETTINGS_IMPORTED, handleDataReset, scope);

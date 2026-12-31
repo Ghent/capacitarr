@@ -172,11 +172,15 @@
           </div>
 
           <!-- Cleanup waits for the user -->
+          <RecycleBinAlert :title="pausedTitle(dg)" :bins="dg.recycleBins ?? []">
+            <p>{{ $t('recycleBin.turnOff') }}</p>
+          </RecycleBinAlert>
           <UiAlert v-if="dg.awaitingDiskChoice" variant="destructive" data-slot="disk-paused">
             <TriangleAlertIcon class="w-4 h-4" />
-            <UiAlertTitle>{{ $t('rules.diskPausedTitle') }}</UiAlertTitle>
+            <UiAlertTitle>{{ pausedTitle(dg) }}</UiAlertTitle>
             <UiAlertDescription class="space-y-2">
               <p>{{ $t('rules.diskPausedDesc') }}</p>
+              <p v-if="dg.mode === MODE_DRY_RUN">{{ $t('rules.diskDryRunNumbers') }}</p>
               <UiButton size="sm" variant="outline" @click="choosing = dg">
                 {{ $t('rules.chooseDisks') }}
               </UiButton>
@@ -188,7 +192,7 @@
             data-slot="disk-stuck"
           >
             <TriangleAlertIcon class="w-4 h-4" />
-            <UiAlertTitle>{{ $t('rules.diskPausedTitle') }}</UiAlertTitle>
+            <UiAlertTitle>{{ pausedTitle(dg) }}</UiAlertTitle>
             <UiAlertDescription class="space-y-2">
               <p>
                 {{
@@ -816,6 +820,11 @@ function thresholdValidation(dgId: number, dg: DiskGroup): string {
   // Suppress false positives when dgId is used only for lookup
   void dgId;
   return '';
+}
+
+/** Dry runs are never paused, so a disk in dry-run mode only gets a notice. */
+function pausedTitle(dg: DiskGroup): string {
+  return t(dg.mode === MODE_DRY_RUN ? 'rules.diskOnlyDryRunTitle' : 'rules.diskPausedTitle');
 }
 
 /** Ends the pause although an app has not confirmed its deletions. */

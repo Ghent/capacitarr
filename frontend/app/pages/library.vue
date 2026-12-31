@@ -106,6 +106,7 @@
           :items="filteredItems"
           :integrations="enabledIntegrations"
           :loading="loading"
+          :recycle-bins="recycleBins"
           @refresh="refresh(true)"
           @delete="handleDelete"
         />
@@ -133,11 +134,18 @@ import {
 import type {
   IntegrationConfig,
   EvaluatedItem,
+  RecycleBin,
   DeadContentReport,
   StaleContentReport,
 } from '~/types/api';
 import { toast } from 'vue-sonner';
-import { MODE_DRY_RUN, EVENT_ANALYTICS_UPDATED } from '~/constants';
+import {
+  MODE_DRY_RUN,
+  EVENT_ANALYTICS_UPDATED,
+  EVENT_DISK_GROUP_RESUMED,
+  EVENT_RECYCLE_BIN_ON,
+} from '~/constants';
+import { allRecycleBins } from '~/utils/recycleBin';
 
 const api = useApi();
 const { t } = useI18n();
@@ -319,6 +327,16 @@ async function fetchIntegrations() {
   }
 }
 
+const recycleBins = ref<RecycleBin[]>([]);
+
+async function fetchRecycleBins() {
+  try {
+    recycleBins.value = allRecycleBins((await api.GET('/disk-groups')) ?? []);
+  } catch (err) {
+    console.warn('[Library] fetchRecycleBins failed:', err);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Delete
 // ---------------------------------------------------------------------------
@@ -394,11 +412,19 @@ async function fetchPreferences() {
 // ---------------------------------------------------------------------------
 const { on: sseOn } = useEventStream();
 sseOn(EVENT_ANALYTICS_UPDATED, () => fetchFilterData(), { onUnmounted });
+sseOn(EVENT_RECYCLE_BIN_ON, () => fetchRecycleBins(), { onUnmounted });
+sseOn(EVENT_DISK_GROUP_RESUMED, () => fetchRecycleBins(), { onUnmounted });
 
 // ---------------------------------------------------------------------------
 // Init
 // ---------------------------------------------------------------------------
 onMounted(async () => {
-  await Promise.all([fetchIntegrations(), refresh(), fetchFilterData(), fetchPreferences()]);
+  await Promise.all([
+    fetchIntegrations(),
+    fetchRecycleBins(),
+    refresh(),
+    fetchFilterData(),
+    fetchPreferences(),
+  ]);
 });
 </script>
