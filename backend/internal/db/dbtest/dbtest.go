@@ -4,6 +4,7 @@ package dbtest
 
 import (
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"gorm.io/gorm"
@@ -29,13 +30,16 @@ const (
 func Fail(t *testing.T, database *gorm.DB, op Op, table string, skip int) (restore func()) {
 	t.Helper()
 
-	active := true
+	// Background workers can still use the database while the test ends.
+	var active atomic.Bool
+	active.Store(true)
+	var toSkip atomic.Int64
+	toSkip.Store(int64(skip))
 	hook := func(tx *gorm.DB) {
-		if !active || tx.Statement.Table != table {
+		if !active.Load() || tx.Statement.Table != table {
 			return
 		}
-		if skip > 0 {
-			skip--
+		if toSkip.Add(-1) >= 0 {
 			return
 		}
 		_ = tx.AddError(ErrInjected)
@@ -60,7 +64,7 @@ func Fail(t *testing.T, database *gorm.DB, op Op, table string, skip int) (resto
 		t.Fatalf("Failed to register the failing %s on %s: %v", op, table, err)
 	}
 
-	restore = func() { active = false }
+	restore = func() { active.Store(false) }
 	t.Cleanup(restore)
 	return restore
 }

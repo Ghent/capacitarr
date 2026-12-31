@@ -772,10 +772,14 @@ func (e *TracearrEnricher) Enrich(items []MediaItem) error {
 	for i := range items {
 		item := &items[i]
 
-		var key string
+		// Plays are counted per show, as in the other watch history enrichers. A season
+		// has the title of its show in ShowTitle.
+		showTitle := item.ShowTitle
 		if item.Type == MediaTypeShow {
-			key = strings.ToLower(strings.TrimSpace(item.Title))
-		} else {
+			showTitle = item.Title
+		}
+		key := strings.ToLower(strings.TrimSpace(showTitle))
+		if key == "" {
 			key = fmt.Sprintf("%s|%d", strings.ToLower(strings.TrimSpace(item.Title)), item.Year)
 		}
 

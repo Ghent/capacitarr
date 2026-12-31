@@ -471,6 +471,33 @@ func TestTracearrEnricher_EnrichShows(t *testing.T) {
 	}
 }
 
+func TestTracearrEnricher_EnrichSeasons(t *testing.T) {
+	movieResp := `{"data": [], "pagination": {"page": 1, "pageSize": 100, "total": 0}}`
+	episodeResp := `{"data": [
+		{"mediaTitle": "Out of Gas", "showTitle": "Firefly", "mediaType": "episode", "year": 2002, "watched": true, "date": "2026-03-10T14:00:00Z", "user": {"username": "kaylee"}},
+		{"mediaTitle": "Shindig", "showTitle": "Firefly", "mediaType": "episode", "year": 2002, "watched": true, "date": "2026-03-15T20:30:00Z", "user": {"username": "inara"}}
+	], "pagination": {"page": 1, "pageSize": 100, "total": 2}}`
+
+	items := []MediaItem{
+		{Title: "Firefly - Season 1", ShowTitle: "Firefly", SeasonNumber: 1, Year: 2002, Type: MediaTypeSeason},
+		{Title: "Serenity - Season 1", ShowTitle: "Serenity", SeasonNumber: 1, Year: 2005, Type: MediaTypeSeason},
+	}
+	if err := NewTracearrEnricher(newTracearrHistoryServer(t, movieResp, episodeResp)).Enrich(items); err != nil {
+		t.Fatalf("Enrich failed: %v", err)
+	}
+
+	watched := items[0]
+	if watched.PlayCount != 2 || len(watched.WatchedByUsers) != 2 {
+		t.Errorf("Expected 2 plays by 2 users for the Firefly season, got %d by %v", watched.PlayCount, watched.WatchedByUsers)
+	}
+	if want := time.Date(2026, 3, 15, 20, 30, 0, 0, time.UTC); watched.LastPlayed == nil || !watched.LastPlayed.Equal(want) {
+		t.Errorf("Expected LastPlayed %v for the Firefly season, got %v", want, watched.LastPlayed)
+	}
+	if items[1].PlayCount != 0 || items[1].LastPlayed != nil {
+		t.Errorf("Expected no plays for a season of another show, got %d", items[1].PlayCount)
+	}
+}
+
 // ─── Mock LabelDataProvider ─────────────────────────────────────────────────
 
 type mockLabelDataProvider struct {
