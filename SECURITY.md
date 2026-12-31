@@ -224,19 +224,20 @@ When transitive npm dependencies have known vulnerabilities but the upstream par
 - Shipped Docker images contain patched dependency versions, not just silenced findings
 - The security posture is not weakened by `allow_failure` or audit `--ignore` flags
 
-**Current overrides** (as of 2026-12-23). Rows marked `site/` apply only to that workspace; the rest are in `frontend/`:
+**Current overrides** (as of 2026-12-30). Rows marked `site/` apply only to that workspace; the rest are in `frontend/`:
 
 | Package | Override | Advisory | Severity | Upstream Dep |
 |---------|----------|----------|----------|--------------|
-| `glob` | `^14.0.6` (for >=11.0.0 <14.0.6) | [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4), [GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c) | Moderate | `@vue/test-utils > js-beautify` |
+| `glob` | `^15.0.5` (for >=11.0.0 <15.0.5) | [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4), [GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c), [GHSA-ph72-6qx5-m2gq](https://github.com/advisories/GHSA-ph72-6qx5-m2gq) | Moderate | `@vue/test-utils > js-beautify`, `nuxt > nitropack > @vercel/nft` |
 | `minimatch` | `^11.0.8` (for >=10.0.0 <11.0.8) | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249), [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4) | Moderate | `@vue/test-utils > js-beautify > editorconfig`, `@typescript-eslint/typescript-estree` |
 | `tar` | `^8.0.2` (for <8.0.2) | [GHSA-7c32-79xj-j3jp](https://github.com/advisories/GHSA-7c32-79xj-j3jp), [GHSA-25mm-r35j-6hgm](https://github.com/advisories/GHSA-25mm-r35j-6hgm), [GHSA-mhqm-9wj8-w7r4](https://github.com/advisories/GHSA-mhqm-9wj8-w7r4) and others fixed in 8.0.0 | High / Moderate | `nuxt > nitropack > @vercel/nft > @mapbox/node-pre-gyp` |
 | `@nuxtjs/mdc` (`site/`) | `>=0.22.1` (for <0.22.1) | [GHSA-mxm6-v9r6-r94c](https://github.com/advisories/GHSA-mxm6-v9r6-r94c) | High | `@nuxt/content > @nuxtjs/mdc` |
 | `brace-expansion` (`site/`) | `>=2.0.3` (for >=2.0.0 <2.0.3) / `>=5.0.9` (for >=5.0.0 <5.0.9) | [GHSA-jxxr-4gwj-5jf2](https://github.com/advisories/GHSA-jxxr-4gwj-5jf2), [GHSA-f886-m6hf-6m8v](https://github.com/advisories/GHSA-f886-m6hf-6m8v) | Moderate / High | `@nuxt/content > minimatch > brace-expansion` |
 | `devalue` (`site/`) | `>=5.6.4` (for <=5.6.3) | [GHSA-cfw5-2vxh-hr84](https://github.com/advisories/GHSA-cfw5-2vxh-hr84), [GHSA-9rgm-9g3h-6x36](https://github.com/advisories/GHSA-9rgm-9g3h-6x36) | High / Moderate | `nuxt` |
 | `esbuild` (`site/`) | `>=0.28.1` (for >=0.27.3 <0.28.1) | [GHSA-g7r4-m6w7-qqqr](https://github.com/advisories/GHSA-g7r4-m6w7-qqqr) | High | `vite` / `nuxt` |
+| `glob` (`site/`) | `^15.0.5` (for >=11.0.0 <15.0.5) | [GHSA-ph72-6qx5-m2gq](https://github.com/advisories/GHSA-ph72-6qx5-m2gq) | Moderate | `nuxt > nitropack > @vercel/nft` |
 | `h3` (`site/`) | `>=1.15.9` (for <1.15.9) | [GHSA-22cc-p3c6-wpvm](https://github.com/advisories/GHSA-22cc-p3c6-wpvm), [GHSA-wr4h-v87w-p3r7](https://github.com/advisories/GHSA-wr4h-v87w-p3r7), [GHSA-72gr-qfp7-vwhw](https://github.com/advisories/GHSA-72gr-qfp7-vwhw), [GHSA-4hxc-9384-m385](https://github.com/advisories/GHSA-4hxc-9384-m385) | High / Moderate | `nuxt > nitropack > h3` |
-| `js-yaml` (`site/`) | `5.4.2` (for >=5.0.0) / `4.3.2` (for >=4.0.0 <5.0.0) | [GHSA-52cp-r559-cp3m](https://github.com/advisories/GHSA-52cp-r559-cp3m), [GHSA-5p4m-2wfm-xmqj](https://github.com/advisories/GHSA-5p4m-2wfm-xmqj) | High | `gray-matter`, `@nuxt/eslint` |
+| `js-yaml` (`site/`) | `5.4.2` (for >=5.0.0) / `4.3.3` (for >=4.0.0 <5.0.0) | [GHSA-52cp-r559-cp3m](https://github.com/advisories/GHSA-52cp-r559-cp3m), [GHSA-5p4m-2wfm-xmqj](https://github.com/advisories/GHSA-5p4m-2wfm-xmqj), [GHSA-2xrw-5p2q-h55j](https://github.com/advisories/GHSA-2xrw-5p2q-h55j) | High | `gray-matter`, `@nuxt/eslint` |
 | `katex` (`site/`) | `>=0.18.2` (for >=0.11.0 <0.18.2) | [GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7) | Low | `mermaid > katex` |
 | `lodash-es` (`site/`) | `>=4.18.0` (for <4.18.0) | [GHSA-r5fr-rjxr-66jc](https://github.com/advisories/GHSA-r5fr-rjxr-66jc), [GHSA-f23m-r3pf-42rh](https://github.com/advisories/GHSA-f23m-r3pf-42rh) | High / Moderate | `mermaid > dagre-d3-es` (ESM variant of lodash) |
 | `minimatch` (`site/`) | `^11.0.8` (for >=10.0.0 <11.0.8) | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249), [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4), [GHSA-hqmv-qgp3-jx75](https://github.com/advisories/GHSA-hqmv-qgp3-jx75) | Moderate / Medium | `@nuxt/content > minimatch`, `glob > minimatch` |
