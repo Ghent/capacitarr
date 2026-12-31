@@ -2737,8 +2737,12 @@ export interface components {
             id: number;
             /** @example Breaking Bad - Season 1 */
             mediaName: string;
-            /** @example season */
-            mediaType: string;
+            /**
+             * @description The type is `unknown` for some entries that early versions wrote
+             * @example season
+             * @enum {string}
+             */
+            mediaType: "movie" | "show" | "season" | "episode" | "artist" | "book" | "unknown";
             /**
              * @description JSON-encoded array of ScoreFactor objects
              * @example [{"name":"Watch History","rawScore":1.0,"weight":10,"contribution":0.4,"type":"weight"}]
@@ -2793,7 +2797,7 @@ export interface components {
              * @example season
              * @enum {string}
              */
-            mediaType: "movie" | "show" | "season" | "episode" | "artist" | "album" | "book";
+            mediaType: "movie" | "show" | "season" | "episode" | "artist" | "book";
             /** @description JSON-encoded array of ScoreFactor objects */
             scoreDetails: string;
             /**

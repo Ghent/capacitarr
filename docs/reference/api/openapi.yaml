@@ -4326,6 +4326,8 @@ components:
           example: "Breaking Bad - Season 1"
         mediaType:
           type: string
+          description: The type is `unknown` for some entries that early versions wrote
+          enum: [movie, show, season, episode, artist, book, unknown]
           example: season
         scoreDetails:
           type: string
@@ -4396,7 +4398,7 @@ components:
           example: "Breaking Bad - Season 1"
         mediaType:
           type: string
-          enum: [movie, show, season, episode, artist, album, book]
+          enum: [movie, show, season, episode, artist, book]
           example: season
         scoreDetails:
           type: string

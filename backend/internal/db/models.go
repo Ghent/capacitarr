@@ -264,7 +264,7 @@ const (
 type ApprovalQueueItem struct {
 	ID              uint       `gorm:"primarykey" json:"id"`
 	MediaName       string     `gorm:"index;not null" json:"mediaName"`
-	MediaType       string     `gorm:"not null" json:"mediaType"`                            // movie, show, season, episode, artist, album, book
+	MediaType       string     `gorm:"not null" json:"mediaType"`                            // movie, show, season, episode, artist, book
 	ScoreDetails    string     `gorm:"type:text" json:"scoreDetails"`                        // JSON-encoded []ScoreFactor
 	SizeBytes       int64      `gorm:"not null;default:0" json:"sizeBytes"`                  // File size in bytes
 	Score           float64    `gorm:"not null;default:0" json:"score"`                      // Numeric score from engine evaluation
@@ -360,7 +360,7 @@ const (
 type AuditLogEntry struct {
 	ID              uint      `gorm:"primarykey" json:"id"`
 	MediaName       string    `gorm:"index;not null" json:"mediaName"`
-	MediaType       string    `gorm:"not null" json:"mediaType"`
+	MediaType       string    `gorm:"not null" json:"mediaType"`     // movie, show, season, episode, artist, book; unknown for some entries of early versions
 	ScoreDetails    string    `gorm:"type:text" json:"scoreDetails"` // JSON-encoded []ScoreFactor
 	Action          string    `gorm:"not null" json:"action"`        // "deleted", "dry_delete", "cancelled", "pending_delete", "failed"
 	SizeBytes       int64     `gorm:"not null;default:0" json:"sizeBytes"`

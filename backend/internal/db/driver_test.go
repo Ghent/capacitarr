@@ -250,7 +250,7 @@ func TestDataTypeRoundTrip(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 	log := AuditLogEntry{
 		MediaName: "Firefly",
-		MediaType: "series",
+		MediaType: "show",
 		Action:    "deleted",
 		SizeBytes: 9876543210, // large INTEGER
 		CreatedAt: now,
