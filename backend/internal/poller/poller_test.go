@@ -56,6 +56,7 @@ func setupPollerTestDB(t *testing.T) (*gorm.DB, *services.Registry) {
 	cfg := &config.Config{JWTSecret: "test"}
 	reg := services.NewRegistry(database, bus, cfg)
 	reg.InitVersion("v0.0.0-test")
+	reg.Version.SetReleasesURL("http://127.0.0.1:0") // Runs check for updates, which must not reach GitHub
 
 	return database, reg
 }
