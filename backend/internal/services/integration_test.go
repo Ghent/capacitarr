@@ -1521,3 +1521,52 @@ func TestIntegrationService_AddImportExclusion_DefaultTrue(t *testing.T) {
 		t.Error("expected AddImportExclusion to default to true for new integrations")
 	}
 }
+
+// Every run creates new clients. Without the plays of the last run, each one would
+// read the whole Tracearr history again.
+func TestIntegrationService_BuildIntegrationRegistry_RemembersTracearrPlays(t *testing.T) {
+	// The first page has the newer of two plays, the second page the older one.
+	const newer = `{"data": [{"id": "play-2", "mediaType": "movie", "mediaTitle": "Serenity", "startedAt": "2026-03-15T20:30:00.000Z"}], "meta": {"total": 101, "page": 1, "pageSize": 100}}`
+	const older = `{"data": [{"id": "play-1", "mediaType": "movie", "mediaTitle": "Firefly", "startedAt": "2026-03-10T14:00:00.000Z"}], "meta": {"total": 101, "page": 2, "pageSize": 100}}`
+	const none = `{"data": [], "meta": {"total": 0, "page": 1, "pageSize": 100}}`
+
+	var movieRequests int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("mediaType") != "movie" {
+			_, _ = w.Write([]byte(none))
+			return
+		}
+		movieRequests++
+		if r.URL.Query().Get("page") == "1" {
+			_, _ = w.Write([]byte(newer))
+		} else {
+			_, _ = w.Write([]byte(older))
+		}
+	}))
+	defer srv.Close()
+
+	svc := NewIntegrationService(setupTestDB(t), newTestBus(t))
+	config, err := svc.Create(db.IntegrationConfig{Type: "tracearr", Name: "Tracearr", URL: srv.URL, APIKey: "test-key", Enabled: true})
+	if err != nil {
+		t.Fatalf("Create returned error: %v", err)
+	}
+
+	for run, wantRequests := range []int{2, 1} {
+		movieRequests = 0
+		registry, err := svc.BuildIntegrationRegistry()
+		if err != nil {
+			t.Fatalf("BuildIntegrationRegistry returned error: %v", err)
+		}
+		client, ok := registry.TracearrClient(config.ID)
+		if !ok {
+			t.Fatal("expected a Tracearr client")
+		}
+		history, err := client.GetWatchHistory()
+		if err != nil {
+			t.Fatalf("GetWatchHistory returned error: %v", err)
+		}
+		if len(history) != 2 || movieRequests != wantRequests {
+			t.Errorf("run %d: expected 2 plays with %d requests, got %d with %d", run+1, wantRequests, len(history), movieRequests)
+		}
+	}
+}

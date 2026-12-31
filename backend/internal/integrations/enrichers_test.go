@@ -410,10 +410,10 @@ func newTracearrHistoryServer(t *testing.T, movieResp, episodeResp string) *Trac
 
 func TestTracearrEnricher_EnrichMovies(t *testing.T) {
 	movieResp := `{"data": [
-		{"mediaTitle": "Serenity", "showTitle": "", "mediaType": "movie", "year": 2005, "watched": true, "durationMs": 7200000, "date": "2026-03-10T14:00:00Z", "user": {"username": "mal"}},
-		{"mediaTitle": "Serenity", "showTitle": "", "mediaType": "movie", "year": 2005, "watched": true, "durationMs": 7200000, "date": "2026-03-15T20:30:00Z", "user": {"username": "wash"}}
-	], "pagination": {"page": 1, "pageSize": 100, "total": 2}}`
-	episodeResp := `{"data": [], "pagination": {"page": 1, "pageSize": 100, "total": 0}}`
+		{"mediaTitle": "Serenity", "showTitle": "", "mediaType": "movie", "year": 2005, "watched": true, "durationMs": 7200000, "startedAt": "2026-03-10T14:00:00Z", "user": {"username": "mal"}},
+		{"mediaTitle": "Serenity", "showTitle": "", "mediaType": "movie", "year": 2005, "watched": true, "durationMs": 7200000, "startedAt": "2026-03-15T20:30:00Z", "user": {"username": "wash"}}
+	], "meta": {"total": 2, "page": 1, "pageSize": 100}}`
+	episodeResp := `{"data": [], "meta": {"total": 0, "page": 1, "pageSize": 100}}`
 
 	client := newTracearrHistoryServer(t, movieResp, episodeResp)
 	enricher := NewTracearrEnricher(client)
@@ -446,11 +446,11 @@ func TestTracearrEnricher_EnrichMovies(t *testing.T) {
 }
 
 func TestTracearrEnricher_EnrichShows(t *testing.T) {
-	movieResp := `{"data": [], "pagination": {"page": 1, "pageSize": 100, "total": 0}}`
+	movieResp := `{"data": [], "meta": {"total": 0, "page": 1, "pageSize": 100}}`
 	episodeResp := `{"data": [
 		{"mediaTitle": "Out of Gas", "showTitle": "Firefly", "mediaType": "episode", "year": 2002, "watched": true, "durationMs": 2700000, "user": {"username": "kaylee"}},
 		{"mediaTitle": "Shindig", "showTitle": "Firefly", "mediaType": "episode", "year": 2002, "watched": true, "durationMs": 2700000, "user": {"username": "inara"}}
-	], "pagination": {"page": 1, "pageSize": 100, "total": 2}}`
+	], "meta": {"total": 2, "page": 1, "pageSize": 100}}`
 
 	client := newTracearrHistoryServer(t, movieResp, episodeResp)
 	enricher := NewTracearrEnricher(client)
@@ -472,11 +472,11 @@ func TestTracearrEnricher_EnrichShows(t *testing.T) {
 }
 
 func TestTracearrEnricher_EnrichSeasons(t *testing.T) {
-	movieResp := `{"data": [], "pagination": {"page": 1, "pageSize": 100, "total": 0}}`
+	movieResp := `{"data": [], "meta": {"total": 0, "page": 1, "pageSize": 100}}`
 	episodeResp := `{"data": [
-		{"mediaTitle": "Out of Gas", "showTitle": "Firefly", "mediaType": "episode", "year": 2002, "watched": true, "date": "2026-03-10T14:00:00Z", "user": {"username": "kaylee"}},
-		{"mediaTitle": "Shindig", "showTitle": "Firefly", "mediaType": "episode", "year": 2002, "watched": true, "date": "2026-03-15T20:30:00Z", "user": {"username": "inara"}}
-	], "pagination": {"page": 1, "pageSize": 100, "total": 2}}`
+		{"mediaTitle": "Out of Gas", "showTitle": "Firefly", "mediaType": "episode", "year": 2002, "watched": true, "startedAt": "2026-03-10T14:00:00Z", "user": {"username": "kaylee"}},
+		{"mediaTitle": "Shindig", "showTitle": "Firefly", "mediaType": "episode", "year": 2002, "watched": true, "startedAt": "2026-03-15T20:30:00Z", "user": {"username": "inara"}}
+	], "meta": {"total": 2, "page": 1, "pageSize": 100}}`
 
 	items := []MediaItem{
 		{Title: "Firefly - Season 1", ShowTitle: "Firefly", SeasonNumber: 1, Year: 2002, Type: MediaTypeSeason},
@@ -628,7 +628,7 @@ func TestLabelEnricher_ProviderError(t *testing.T) {
 // ─── TracearrEnricher tests (continued) ─────────────────────────────────────
 
 func TestTracearrEnricher_EmptyHistory(t *testing.T) {
-	emptyResp := `{"data": [], "pagination": {"page": 1, "pageSize": 100, "total": 0}}`
+	emptyResp := `{"data": [], "meta": {"total": 0, "page": 1, "pageSize": 100}}`
 	client := newTracearrHistoryServer(t, emptyResp, emptyResp)
 	enricher := NewTracearrEnricher(client)
 

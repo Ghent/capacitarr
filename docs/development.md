@@ -26,6 +26,8 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - Reaping a disk group dismisses all of its approval holds.
 - A mode change runs exit compensation, then the next engine run admits under the new preset. Exit never converts holds into live deletes.
 - Leaving sunset cancels that group's sunset holds and restores labels and posters. Leaving approval dismisses engine-queued pending/rejected items and keeps `user_initiated` holds and snoozes.
+- Watch history is all or nothing. If an integration cannot return all of it, the client returns an error, and the scoring leaves out watch data unless another integration has it. Part of a history makes watched media look unwatched, so it is deleted sooner.
+- `IntegrationService` keeps the plays from Tracearr in memory (`TracearrHistory`), because a long history takes hundreds of requests. Later runs only read new plays. All of them are read again after a restart, once a day, and whenever Tracearr's total does not match. Requests are limited to 500 per minute, because Tracearr refuses more than 1,000.
 - Only one engine run at a time, and it lasts until the deletion queue is empty (`EngineService.BeginRun`, `DeletionService.Busy`). Otherwise the next run sees the old disk usage and frees the same space again. This includes deletions that the user started.
 - Runs start at startup, on schedule, or from **Run Now**. Saving settings never starts one.
 - All deletions go through `DeletionService`. Integrations delete the files first and remove the item only after the app confirmed that. The apps answer a request to delete a whole item before its files are gone, and do not report failures. Do not resend a request to delete files, because the app may still be working on the first one.
