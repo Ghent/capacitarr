@@ -2,6 +2,7 @@ package integrations
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -230,12 +231,12 @@ func (p *PlexClient) fetchMediaItems() ([]MediaItem, error) {
 		// 2. Get all items in this library (includeGuids=1 is required for TMDb ID extraction)
 		itemBody, err := p.doRequest(fmt.Sprintf("/library/sections/%s/all?includeGuids=1", lib.Key))
 		if err != nil {
-			continue // Skip failed libraries
+			return nil, fmt.Errorf("failed to fetch library %q: %w", lib.Title, err)
 		}
 
 		var media plexMediaResponse
 		if err := json.Unmarshal(itemBody, &media); err != nil {
-			continue
+			return nil, fmt.Errorf("failed to parse library %q: %w", lib.Title, err)
 		}
 
 		for _, m := range media.MediaContainer.Metadata {
@@ -370,22 +371,26 @@ type PlexLibrarySection struct {
 	Type  string `json:"type"`
 }
 
+// errHistoryRefused means that the token may not read the plays of all users.
+var errHistoryRefused = errors.New("plex refuses access to the history")
+
 // fetchAccounts retrieves the account ID → username mapping from the Plex server.
-// Returns an empty map (not nil) on error — this is non-fatal since callers fall
-// back to using numeric account IDs in WatchedByUsers.
-func (p *PlexClient) fetchAccounts() map[int]string {
+// The map is empty if the token may not read the accounts. Callers then use the numeric
+// account IDs in WatchedByUsers.
+func (p *PlexClient) fetchAccounts() (map[int]string, error) {
 	body, err := p.doRequest("/accounts")
-	if err != nil {
-		slog.Debug("Failed to fetch Plex accounts — will use account IDs instead of names",
+	if isRefused(err) {
+		slog.Warn("Plex refuses access to the accounts, using their IDs instead of names",
 			"component", "plex", "error", err)
-		return make(map[int]string)
+		return map[int]string{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("plex accounts: %w", err)
 	}
 
 	var resp plexAccountsResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
-		slog.Debug("Failed to parse Plex accounts response",
-			"component", "plex", "error", err)
-		return make(map[int]string)
+		return nil, fmt.Errorf("plex accounts parse: %w", err)
 	}
 
 	accounts := make(map[int]string, len(resp.MediaContainer.Account))
@@ -394,7 +399,7 @@ func (p *PlexClient) fetchAccounts() map[int]string {
 			accounts[a.ID] = a.Name
 		}
 	}
-	return accounts
+	return accounts, nil
 }
 
 // fetchAllHistory fetches the complete play history from Plex in paginated chunks.
@@ -402,9 +407,8 @@ func (p *PlexClient) fetchAccounts() map[int]string {
 // when called with an admin token. Pagination uses X-Plex-Container-Start and
 // X-Plex-Container-Size query parameters.
 //
-// On mid-pagination failure, returns accumulated entries with a nil error (partial
-// data is better than no data for large libraries). On total failure (first page
-// errors), returns nil entries with the error.
+// It returns errHistoryRefused if the token may not read the history, and another error
+// if any page fails. Media whose plays are missing would look unwatched.
 func (p *PlexClient) fetchAllHistory() ([]plexHistoryEntry, error) {
 	var allEntries []plexHistoryEntry
 	start := 0
@@ -415,22 +419,15 @@ func (p *PlexClient) fetchAllHistory() ([]plexHistoryEntry, error) {
 			start, plexHistoryPageSize,
 		)
 		body, err := p.doRequest(endpoint)
+		if start == 0 && isRefused(err) {
+			return nil, fmt.Errorf("%w: %w", errHistoryRefused, err)
+		}
 		if err != nil {
-			if len(allEntries) > 0 {
-				slog.Warn("Plex history fetch failed mid-pagination — returning partial results",
-					"component", "plex", "accumulated", len(allEntries), "error", err)
-				return allEntries, nil
-			}
 			return nil, fmt.Errorf("plex history: %w", err)
 		}
 
 		var resp plexHistoryResponse
 		if err := json.Unmarshal(body, &resp); err != nil {
-			if len(allEntries) > 0 {
-				slog.Warn("Plex history parse failed mid-pagination — returning partial results",
-					"component", "plex", "accumulated", len(allEntries), "error", err)
-				return allEntries, nil
-			}
 			return nil, fmt.Errorf("plex history parse: %w", err)
 		}
 
@@ -451,8 +448,8 @@ func (p *PlexClient) fetchAllHistory() ([]plexHistoryEntry, error) {
 
 // GetBulkWatchData returns a map of TMDb ID to watch data aggregated across ALL
 // Plex users. Uses /status/sessions/history/all (admin-only) as the primary source,
-// falling back to per-token viewCount from library metadata if the history endpoint
-// is unavailable (e.g., non-admin token or older Plex server).
+// falling back to per-token viewCount from library metadata if Plex refuses access to
+// the history (e.g., non-admin token or older Plex server).
 //
 // The history-based path provides correct multi-user play counts, per-user tracking
 // (WatchedByUsers), and accurate LastPlayed timestamps. The fallback path only returns
@@ -484,10 +481,13 @@ func (p *PlexClient) GetBulkWatchData() (map[TMDbKey]*WatchData, error) {
 
 	// Primary path: fetch all-user history from /status/sessions/history/all
 	history, err := p.fetchAllHistory()
-	if err != nil {
-		slog.Warn("Plex history API unavailable — falling back to per-token viewCount",
+	if errors.Is(err, errHistoryRefused) {
+		slog.Warn("Plex refuses access to the history, using only the plays of the token's owner",
 			"component", "plex", "error", err)
 		return p.getBulkWatchDataFallback(items)
+	}
+	if err != nil {
+		return nil, err
 	}
 	if len(history) == 0 {
 		// Empty history is valid (new server, no plays yet) — don't fall back,
@@ -496,7 +496,10 @@ func (p *PlexClient) GetBulkWatchData() (map[TMDbKey]*WatchData, error) {
 	}
 
 	// Fetch account ID → username mapping for WatchedByUsers
-	accounts := p.fetchAccounts()
+	accounts, err := p.fetchAccounts()
+	if err != nil {
+		return nil, err
+	}
 
 	// Aggregate history entries by effective ratingKey.
 	// Movies: use ratingKey directly.

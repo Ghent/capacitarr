@@ -175,6 +175,11 @@
           <RecycleBinAlert :title="pausedTitle(dg)" :bins="dg.recycleBins ?? []">
             <p>{{ $t('recycleBin.turnOff') }}</p>
           </RecycleBinAlert>
+          <MissingDataAlert
+            :title="pausedTitle(dg)"
+            :missing="dg.missingData ?? []"
+            :dry-run="dg.mode === MODE_DRY_RUN"
+          />
           <UiAlert v-if="dg.awaitingDiskChoice" variant="destructive" data-slot="disk-paused">
             <TriangleAlertIcon class="w-4 h-4" />
             <UiAlertTitle>{{ pausedTitle(dg) }}</UiAlertTitle>

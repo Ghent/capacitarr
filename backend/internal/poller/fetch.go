@@ -18,6 +18,7 @@ type fetchResult struct {
 	mounts         map[uint]map[string]integrations.DiskSpace // integration → mount path → disk space
 	unmeasured     map[uint]bool                              // integrations whose disks could not be read
 	recycleBins    map[uint]db.RecycleBin                     // integrations that have, or may have, a recycle bin
+	missing        []integrations.MissingData                 // apps whose media could not be loaded
 	registry       *integrations.IntegrationRegistry
 	pipeline       *integrations.EnrichmentPipeline
 	anyDiskSuccess bool // true if at least one disk reporter returned data without error
@@ -205,6 +206,12 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 		slog.Debug("Media items fetched", "component", "poller",
 			"integrationID", mr.id, "itemCount", len(items),
 			"duration", mr.fetchTime.String())
+	}
+
+	for id := range mediaSources {
+		if !mediaLoaded[id] {
+			result.missing = append(result.missing, integrations.MissingData{IntegrationID: id, Kind: integrations.DataMedia})
+		}
 	}
 
 	// ── Parallel disk fetches ───────────────────────────────────────────

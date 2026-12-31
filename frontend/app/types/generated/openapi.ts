@@ -1845,6 +1845,8 @@ export interface components {
             stuckDeletions?: components["schemas"]["StuckDeletion"][];
             /** @description Recycle bins of the integrations on this disk, as of the last run. Automatic cleanup is paused while there are any, because deleted files would still take up space */
             recycleBins?: components["schemas"]["RecycleBin"][];
+            /** @description Data that integrations did not provide in the last run, although a rule or a collection needs it to protect media. Automatic cleanup is paused while there is any. It is the same for every disk group */
+            missingData?: components["schemas"]["MissingData"][];
             integrations?: components["schemas"]["DiskGroupIntegration"][];
             /** @description Integrations at this mount path without a disk. Nothing is cleaned up for them until the user chooses one */
             undecided?: components["schemas"]["DiskGroupIntegration"][];
@@ -1852,6 +1854,19 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+        };
+        MissingData: {
+            integrationId: number;
+            /**
+             * @description Name of the integration
+             * @example Seerr
+             */
+            name: string;
+            /**
+             * @description What is missing. `media` stands for the media items of an app
+             * @enum {string}
+             */
+            kind: "watch_data" | "request_data" | "watchlist_data" | "collection_data" | "label_data" | "added_date_data" | "media";
         };
         RecycleBin: {
             integrationId: number;

@@ -333,6 +333,9 @@ func writeDiskGroup(line lineWriter, g DiskGroupWithIntegrations, labels map[uin
 		}
 		line("  Paused: %s in %s", reason, labels[bin.IntegrationID])
 	}
+	for _, m := range g.MissingData {
+		line("  Paused: no %s from %s", missingDataNames[m.Kind], labels[m.IntegrationID])
+	}
 	line("  Used: %s of %s", reportBytes(g.UsedBytes), reportBytes(g.TotalBytes))
 	if g.TotalBytesOverride != nil && *g.TotalBytesOverride > 0 {
 		line("  Total size override: %s", reportBytes(*g.TotalBytesOverride))

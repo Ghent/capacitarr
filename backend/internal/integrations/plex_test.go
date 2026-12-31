@@ -1588,39 +1588,6 @@ func TestPlexClient_fetchAllHistory_Empty(t *testing.T) {
 	}
 }
 
-func TestPlexClient_fetchAllHistory_MidPaginationError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == testPlexPathHistory {
-			start := r.URL.Query().Get("X-Plex-Container-Start")
-			if start == "" || start == "0" {
-				// First page succeeds
-				entries := []plexHistoryEntry{
-					{RatingKey: "101", Type: "movie", ViewedAt: 1700000001, AccountID: 1},
-					{RatingKey: "102", Type: "movie", ViewedAt: 1700000002, AccountID: 2},
-				}
-				encodePlexHistory(t, w, 10, entries)
-			} else {
-				// Second page fails
-				w.WriteHeader(http.StatusInternalServerError)
-			}
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
-
-	client := NewPlexClient(srv.URL, "test-token")
-	history, err := client.fetchAllHistory()
-	// Should return partial results without error
-	if err != nil {
-		t.Fatalf("fetchAllHistory should return partial results on mid-pagination error: %v", err)
-	}
-	if len(history) != 2 {
-		t.Fatalf("Expected 2 partial entries, got %d", len(history))
-	}
-}
-
 func TestPlexClient_fetchAllHistory_FirstPageError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -1847,7 +1814,7 @@ func TestPlexClient_GetBulkWatchData_EpisodeAggregation(t *testing.T) {
 }
 
 func TestPlexClient_GetBulkWatchData_HistoryFallback(t *testing.T) {
-	// History endpoint fails, should fall back to per-token viewCount
+	// The token may not read the history, so this falls back to its owner's viewCount
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -1880,8 +1847,7 @@ func TestPlexClient_GetBulkWatchData_HistoryFallback(t *testing.T) {
 				t.Fatalf("Failed to encode: %v", err)
 			}
 		case testPlexPathHistory:
-			// History endpoint returns 500 — triggers fallback
-			w.WriteHeader(http.StatusInternalServerError)
+			w.WriteHeader(http.StatusForbidden)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -1913,7 +1879,7 @@ func TestPlexClient_GetBulkWatchData_HistoryFallback(t *testing.T) {
 }
 
 func TestPlexClient_GetBulkWatchData_AccountsFallback(t *testing.T) {
-	// Accounts endpoint fails, should use numeric account IDs ("account:N")
+	// The token may not read the accounts, so this uses their IDs ("account:N")
 	metadata := []plexMetadata{
 		{
 			RatingKey: "101",
@@ -1951,8 +1917,7 @@ func TestPlexClient_GetBulkWatchData_AccountsFallback(t *testing.T) {
 		case testPlexPathHistory:
 			encodePlexHistory(t, w, len(history), history)
 		case testPlexPathAccounts:
-			// Accounts endpoint returns 500
-			w.WriteHeader(http.StatusInternalServerError)
+			w.WriteHeader(http.StatusForbidden)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

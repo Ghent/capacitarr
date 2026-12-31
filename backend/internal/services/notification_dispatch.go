@@ -294,6 +294,14 @@ func (s *NotificationDispatchService) handle(event events.Event) {
 				"Deletions are then permanent, also when the app replaces a file with an upgrade.",
 		}, eventKindError)
 
+	case events.DataMissingEvent:
+		s.dispatchAlert(notifications.Alert{
+			Type:  notifications.AlertError,
+			Title: "⚠️ Cleanup Paused",
+			Message: e.EventMessage() + ".\nWithout it, protected media could be deleted. " +
+				"Cleanup continues once a run gets the data. Until then, your disks can fill up.",
+		}, eventKindError)
+
 	case events.ItemNotRemovedEvent:
 		s.dispatchAlert(notifications.Alert{
 			Type:    notifications.AlertError,

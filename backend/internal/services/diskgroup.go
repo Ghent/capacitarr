@@ -51,6 +51,7 @@ type DiskGroupService struct {
 	bus             *events.EventBus
 	stuck           stuckDeletions
 	bins            recycleBins
+	missing         missingData
 	settings        SettingsReader            // optional; wired via SetSettingsReader()
 	deletionClearer DeletionQueueGroupClearer // optional; wired via SetDeletionClearer()
 	sunsetExiter    SunsetGroupExiter         // optional; wired via SetSunsetExiter()

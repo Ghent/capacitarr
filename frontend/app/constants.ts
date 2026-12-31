@@ -56,6 +56,7 @@ export const EVENT_INTEGRATION_RECOVERY_ATTEMPT = 'integration_recovery_attempt'
 // Disk group events
 export const EVENT_MODE_CHANGED = 'mode_changed' as const;
 export const EVENT_RECYCLE_BIN_ON = 'recycle_bin_on' as const;
+export const EVENT_DATA_MISSING = 'data_missing' as const;
 export const EVENT_DISK_GROUP_RESUMED = 'disk_group_resumed' as const;
 export const EVENT_DISK_GROUP_STALE = 'disk_group_stale' as const;
 export const EVENT_DISK_GROUP_RESURRECTED = 'disk_group_resurrected' as const;
@@ -132,6 +133,7 @@ export const ACTIVITY_FEED_EVENT_TYPES = [
   EVENT_DISK_CHOICE_NEEDED,
   EVENT_DISK_CHOICES_SAVED,
   EVENT_RECYCLE_BIN_ON,
+  EVENT_DATA_MISSING,
   EVENT_DISK_GROUP_RESUMED,
   EVENT_DISK_GROUP_STALE,
   EVENT_DISK_GROUP_RESURRECTED,

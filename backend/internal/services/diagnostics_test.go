@@ -115,7 +115,7 @@ func TestDiagnostics_OneBrokenAppDoesNotHideOthers(t *testing.T) {
 	}}, fakeDiagGroups{groups: []DiskGroupWithIntegrations{{
 		DiskGroup: db.DiskGroup{MountPath: "/media", Mode: "dry-run", ThresholdPct: 85, TargetPct: 75, RecycleBins: []db.RecycleBin{
 			{IntegrationID: 7, Name: "My private name"}, {IntegrationID: 3, Name: "My private name", Unknown: true},
-		}},
+		}, MissingData: []db.MissingData{{IntegrationID: 5, Name: "My private name", Kind: integrations.EnrichCapLabels}}},
 		Integrations: []IntegrationInfo{{ID: 7}, {ID: 3}},
 	}}, sunset: map[uint]bool{7: true}}, time.Second)
 
@@ -132,6 +132,7 @@ func TestDiagnostics_OneBrokenAppDoesNotHideOthers(t *testing.T) {
 		"Integrations: Sonarr #1, Radarr #1",
 		"Paused: the recycle bin is on in Sonarr #1",
 		"Paused: the recycle bin setting could not be read in Radarr #1",
+		"Paused: no labels from Plex #1",
 		"Whole shows only: yes (forced by sunset mode, saved as no)",
 		"Status: disabled (not checked)\n  Collection deletion: no",
 	)

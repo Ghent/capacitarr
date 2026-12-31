@@ -11,6 +11,7 @@ export type IntegrationConfig = Schemas['IntegrationConfig'];
 export type DiskGroupIntegration = Schemas['DiskGroupIntegration'];
 export type DiskGroup = Schemas['DiskGroup'];
 export type RecycleBin = Schemas['RecycleBin'];
+export type MissingData = Schemas['MissingData'];
 export type DiskUser = Schemas['DiskUser'];
 export type PreferenceSet = Schemas['PreferenceSet'];
 export type ScoringFactorWeight = Schemas['ScoringFactorWeight'];

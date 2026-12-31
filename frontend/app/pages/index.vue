@@ -96,6 +96,7 @@ import {
   EVENT_DELETION_STUCK,
   EVENT_DISK_GROUP_RESUMED,
   EVENT_RECYCLE_BIN_ON,
+  EVENT_DATA_MISSING,
   EVENT_DISK_CHOICES_SAVED,
   EVENT_INTEGRATION_ADDED,
   EVENT_INTEGRATION_RECOVERED,
@@ -224,6 +225,7 @@ onMounted(async () => {
   sseOn(EVENT_DISK_CHOICE_NEEDED, handleSettingsChange, scope);
   sseOn(EVENT_DELETION_STUCK, handleSettingsChange, scope);
   sseOn(EVENT_RECYCLE_BIN_ON, handleSettingsChange, scope);
+  sseOn(EVENT_DATA_MISSING, handleSettingsChange, scope);
   sseOn(EVENT_DISK_GROUP_RESUMED, handleSettingsChange, scope);
   sseOn(EVENT_DISK_CHOICES_SAVED, handleSettingsChange, scope);
   sseOn(EVENT_SETTINGS_IMPORTED, handleDataReset, scope);

@@ -245,9 +245,7 @@ func (j *JellyfinClient) GetBulkWatchDataForUser(userID, userName string) (map[T
 			)
 			body, err := j.doRequest(endpoint)
 			if err != nil {
-				slog.Error("Failed to fetch Jellyfin episode watch data",
-					"component", "jellyfin", "user", userName, "error", err)
-				break
+				return result, fmt.Errorf("failed to fetch Jellyfin episodes: %w", err)
 			}
 
 			var resp struct {
@@ -255,9 +253,7 @@ func (j *JellyfinClient) GetBulkWatchDataForUser(userID, userName string) (map[T
 				TotalRecordCount int            `json:"TotalRecordCount"`
 			}
 			if err := json.Unmarshal(body, &resp); err != nil {
-				slog.Error("Failed to parse Jellyfin episode response",
-					"component", "jellyfin", "error", err)
-				break
+				return result, fmt.Errorf("failed to parse Jellyfin episodes: %w", err)
 			}
 
 			for _, ep := range resp.Items {
@@ -404,9 +400,7 @@ func (j *JellyfinClient) GetBulkWatchData() (map[TMDbKey]*WatchData, error) {
 	for _, user := range users {
 		userData, err := j.GetBulkWatchDataForUser(user.ID, user.Name)
 		if err != nil {
-			slog.Error("Failed to fetch Jellyfin watch data for user",
-				"component", "jellyfin", "user", user.Name, "error", err)
-			continue
+			return nil, fmt.Errorf("jellyfin watch data of user %q: %w", user.Name, err)
 		}
 
 		for key, wd := range userData {
@@ -446,9 +440,7 @@ func (j *JellyfinClient) GetWatchlistItems() (map[TMDbKey]bool, error) {
 	for _, user := range users {
 		favs, err := j.GetFavoritedItems(user.ID)
 		if err != nil {
-			slog.Error("Failed to fetch Jellyfin favorites for user",
-				"component", "jellyfin", "user", user.Name, "error", err)
-			continue
+			return nil, fmt.Errorf("jellyfin watchlist of user %q: %w", user.Name, err)
 		}
 		for key := range favs {
 			merged[key] = true
@@ -596,16 +588,14 @@ func (j *JellyfinClient) GetCollectionMemberships() (map[TMDbKey][]string, error
 		childEndpoint := fmt.Sprintf("/Users/%s/Items?ParentId=%s&Fields=ProviderIds", adminUserID, boxSet.ID)
 		childBody, childErr := j.doRequest(childEndpoint)
 		if childErr != nil {
-			slog.Error("Failed to fetch Jellyfin box set children", "component", "integrations",
-				"boxSet", boxSet.Name, "error", childErr)
-			continue
+			return nil, fmt.Errorf("failed to fetch Jellyfin box set %q: %w", boxSet.Name, childErr)
 		}
 
 		var childResp struct {
 			Items []jellyfinItem `json:"Items"`
 		}
 		if childErr := json.Unmarshal(childBody, &childResp); childErr != nil {
-			continue
+			return nil, fmt.Errorf("failed to parse Jellyfin box set %q: %w", boxSet.Name, childErr)
 		}
 
 		for _, child := range childResp.Items {

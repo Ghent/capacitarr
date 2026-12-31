@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/url"
 	"sort"
 	"strings"
@@ -219,9 +218,7 @@ func (e *EmbyClient) GetBulkWatchDataForUser(userID, userName string) (map[TMDbK
 			)
 			body, err := e.doRequest(endpoint)
 			if err != nil {
-				slog.Error("Failed to fetch Emby episode watch data",
-					"component", "emby", "user", userName, "error", err)
-				break
+				return result, fmt.Errorf("failed to fetch Emby episodes: %w", err)
 			}
 
 			var resp struct {
@@ -229,9 +226,7 @@ func (e *EmbyClient) GetBulkWatchDataForUser(userID, userName string) (map[TMDbK
 				TotalRecordCount int        `json:"TotalRecordCount"`
 			}
 			if err := json.Unmarshal(body, &resp); err != nil {
-				slog.Error("Failed to parse Emby episode response",
-					"component", "emby", "error", err)
-				break
+				return result, fmt.Errorf("failed to parse Emby episodes: %w", err)
 			}
 
 			for _, ep := range resp.Items {
@@ -376,9 +371,7 @@ func (e *EmbyClient) GetBulkWatchData() (map[TMDbKey]*WatchData, error) {
 	for _, user := range users {
 		userData, err := e.GetBulkWatchDataForUser(user.ID, user.Name)
 		if err != nil {
-			slog.Error("Failed to fetch Emby watch data for user",
-				"component", "emby", "user", user.Name, "error", err)
-			continue
+			return nil, fmt.Errorf("emby watch data of user %q: %w", user.Name, err)
 		}
 
 		for key, wd := range userData {
@@ -418,9 +411,7 @@ func (e *EmbyClient) GetWatchlistItems() (map[TMDbKey]bool, error) {
 	for _, user := range users {
 		favs, err := e.GetFavoritedItems(user.ID)
 		if err != nil {
-			slog.Error("Failed to fetch Emby favorites for user",
-				"component", "emby", "user", user.Name, "error", err)
-			continue
+			return nil, fmt.Errorf("emby watchlist of user %q: %w", user.Name, err)
 		}
 		for key := range favs {
 			merged[key] = true
@@ -518,16 +509,14 @@ func (e *EmbyClient) GetCollectionMemberships() (map[TMDbKey][]string, error) {
 		childEndpoint := fmt.Sprintf("/Users/%s/Items?ParentId=%s&Fields=ProviderIds", adminUserID, boxSet.ID)
 		childBody, childErr := e.doRequest(childEndpoint)
 		if childErr != nil {
-			slog.Error("Failed to fetch Emby box set children", "component", "integrations",
-				"boxSet", boxSet.Name, "error", childErr)
-			continue
+			return nil, fmt.Errorf("failed to fetch Emby box set %q: %w", boxSet.Name, childErr)
 		}
 
 		var childResp struct {
 			Items []embyItem `json:"Items"`
 		}
 		if childErr := json.Unmarshal(childBody, &childResp); childErr != nil {
-			continue
+			return nil, fmt.Errorf("failed to parse Emby box set %q: %w", boxSet.Name, childErr)
 		}
 
 		for _, child := range childResp.Items {

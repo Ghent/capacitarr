@@ -97,6 +97,7 @@ The engine run deletes items whose countdown has ended. Before it deletes any su
 - An item that a rule protects now is saved instead.
 - A snoozed item is not deleted.
 - If an enabled app or media server cannot be reached, expired items wait for the next run.
+- If data is missing that decides whether media is protected, nothing is deleted, not even at the critical threshold. See [When a Service Is Down](scoring.md#when-a-service-is-down).
 
 Rules are checked once more right before each item is deleted, in every mode. An "always keep" rule that you add while items wait in the deletion queue therefore still protects them.
 

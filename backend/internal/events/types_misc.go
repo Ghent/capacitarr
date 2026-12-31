@@ -171,8 +171,22 @@ func (e RecycleBinOnEvent) EventMessage() string {
 	return fmt.Sprintf("Nothing is cleaned up automatically at %s: %s", e.MountPath, strings.Join(reasons, ", and "))
 }
 
+// DataMissingEvent is published when cleanup of every disk group is paused, because
+// integrations did not provide data that decides whether media is protected.
+type DataMissingEvent struct {
+	Missing []string `json:"missing"` // For example "requests from Seerr"
+}
+
+// EventType implements Event.
+func (e DataMissingEvent) EventType() string { return "data_missing" }
+
+// EventMessage implements Event.
+func (e DataMissingEvent) EventMessage() string {
+	return "Nothing is cleaned up automatically, because data that protects media is missing: " + strings.Join(e.Missing, ", ")
+}
+
 // DiskGroupResumedEvent is published when cleanup of a disk group continues after
-// DeletionStuckEvent or RecycleBinOnEvent.
+// DeletionStuckEvent, RecycleBinOnEvent, or DataMissingEvent.
 type DiskGroupResumedEvent struct {
 	DiskGroupID uint   `json:"diskGroupId"`
 	MountPath   string `json:"mountPath"`

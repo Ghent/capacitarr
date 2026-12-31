@@ -503,6 +503,23 @@ func TestNotificationDispatch_RecycleBinOn(t *testing.T) {
 	}
 }
 
+func TestNotificationDispatch_DataMissing(t *testing.T) {
+	channels := &mockChannelProvider{
+		configs: []db.NotificationConfig{
+			{ID: 1, Type: "discord", Name: "Test", Enabled: true, NotificationLevel: "critical"},
+		},
+	}
+	svc, mock := newTestDispatch(t, channels)
+
+	svc.bus.Publish(events.DataMissingEvent{Missing: []string{"requests from Seerr", "labels from Plex"}})
+	time.Sleep(200 * time.Millisecond)
+
+	alerts := mock.getAlerts()
+	if len(alerts) != 1 || !strings.Contains(alerts[0].Message, "requests from Seerr, labels from Plex") {
+		t.Fatalf("got %+v, want one alert that names what is missing", alerts)
+	}
+}
+
 func TestNotificationDispatch_DiskChoiceNeeded(t *testing.T) {
 	channels := &mockChannelProvider{
 		configs: []db.NotificationConfig{

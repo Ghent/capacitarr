@@ -179,6 +179,20 @@ When multiple rules match the same item, `always_keep` takes absolute precedence
 
 For all other effects, modifiers **multiply together**. For example, if an item matches both a `prefer_keep` (×0.2) and a `lean_remove` (×1.5) rule, the combined modifier is 0.2 × 1.5 = **0.30** — the keep effect dominates.
 
+### When a Service Is Down
+
+Some rules use data from other services, such as requests from Seerr or the watch history from Plex. If such a service does not answer, Capacitarr cannot tell which media an `always_keep` rule protects. It then pauses the cleanup of **all** disks until a run gets the data again. The activity feed, the **Rules** page, and a notification say what is missing.
+
+- One failed service is enough, even if another one provides the same kind of data. Each service knows different plays and requests.
+- During a long outage, your disks can fill up. If the service will not come back, turn off its integration or the rules that need it. Those rules then no longer protect any media.
+- Rules with other effects only change the score, so they do not pause the cleanup.
+- Dry runs continue, but may select media that a rule protects.
+- You can still delete media yourself. Capacitarr checks it against the last complete data, and does not delete it if it cannot tell whether a rule protects it.
+
+The same happens if collection deletion is on for a media server, and that server, Radarr, or Sonarr does not answer. One of the missing items could protect its whole collection.
+
+If you connected Plex with a token that does not belong to the server's owner, Plex may refuse access to the history. Capacitarr then only knows the plays of that user, and media that others watched is not protected.
+
 ### Rule Matching
 
 Rules match media items by comparing a **field** against a **value** using an **operator**:

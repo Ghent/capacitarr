@@ -3115,6 +3115,14 @@ components:
             files would still take up space
           items:
             $ref: "#/components/schemas/RecycleBin"
+        missingData:
+          type: array
+          description: >-
+            Data that integrations did not provide in the last run, although a
+            rule or a collection needs it to protect media. Automatic cleanup is
+            paused while there is any. It is the same for every disk group
+          items:
+            $ref: "#/components/schemas/MissingData"
         integrations:
           type: array
           items:
@@ -3133,6 +3141,22 @@ components:
           type: string
           format: date-time
       required: [id, mountPath, diskNumber, totalBytes, usedBytes, thresholdPct, targetPct, mode, awaitingDiskChoice]
+
+    MissingData:
+      type: object
+      properties:
+        integrationId:
+          type: integer
+        name:
+          type: string
+          description: Name of the integration
+          example: Seerr
+        kind:
+          type: string
+          enum: [watch_data, request_data, watchlist_data, collection_data, label_data, added_date_data, media]
+          description: >-
+            What is missing. `media` stands for the media items of an app
+      required: [integrationId, name, kind]
 
     RecycleBin:
       type: object
