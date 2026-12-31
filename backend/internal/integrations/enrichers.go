@@ -135,8 +135,7 @@ func (e *TautulliEnricher) Priority() int { return 10 }
 func (e *TautulliEnricher) EnrichmentCapability() string { return EnrichCapWatchData }
 
 // Enrich implements Enricher by fetching all Tautulli history in bulk and
-// aggregating by rating key. This replaces the previous per-item query pattern
-// (N HTTP calls) with a single paginated bulk fetch (1-20 HTTP calls).
+// aggregating by rating key.
 //
 // Uses the TMDb→RatingKey map to translate *arr TMDb IDs into Plex rating keys,
 // and a reverse map (ratingKey→TMDb ID) to match aggregated history back to items.

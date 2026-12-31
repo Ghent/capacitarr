@@ -256,7 +256,8 @@ func arrResolveTagNames(tagIDs []int, tagMap map[int]string) []string {
 }
 
 // arrSimpleDelete performs a simple HTTP DELETE to an *arr service endpoint.
-// Used by Radarr, Lidarr, and Readarr for straightforward item deletion.
+// The app answers before the files are gone, so use arrDeletion to delete an item with
+// its files. Readarr does not do that yet.
 func arrSimpleDelete(baseURL, apiKey, endpoint string) error {
 	req, err := http.NewRequestWithContext(context.Background(), "DELETE", baseURL+endpoint, nil)
 	if err != nil {

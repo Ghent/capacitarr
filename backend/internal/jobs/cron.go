@@ -58,7 +58,6 @@ func processSunset(reg *services.Registry) {
 		slog.Error("Failed to build integration registry for sunset cron", "component", "jobs", "error", registryErr)
 	}
 
-	// Load preferences and weights early — needed by the poster overlay step
 	prefs, prefsErr := reg.Settings.GetPreferences()
 	if prefsErr != nil {
 		slog.Error("Failed to load preferences for sunset cron", "component", "jobs", "error", prefsErr)

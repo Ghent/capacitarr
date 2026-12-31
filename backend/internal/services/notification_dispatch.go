@@ -47,8 +47,7 @@ type digestEnrichment struct {
 
 // NotificationDispatchService dispatches notifications via the Sender
 // interface. Cycle digest notifications are flushed explicitly by the poller
-// via FlushCycleDigest(), which replaces the previous event-based two-gate
-// accumulation pattern for simpler and more reliable delivery.
+// via FlushCycleDigest().
 //
 // Immediate alerts (errors, mode changes, server started, threshold breached,
 // update available) are dispatched via the event bus without delay.

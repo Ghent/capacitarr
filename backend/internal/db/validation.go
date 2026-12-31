@@ -87,7 +87,7 @@ func MediaKey(name, mediaType string) string {
 }
 
 // ItemKey is the hold identity: (integration_id, external_id), scoped by
-// disk_group_id at the call site. Never title + type (spec §2 / §4.2).
+// disk_group_id at the call site. Never title + type.
 func ItemKey(integrationID uint, externalID string) string {
 	return strconv.FormatUint(uint64(integrationID), 10) + "\x00" + externalID
 }

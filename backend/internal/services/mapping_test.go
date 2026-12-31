@@ -455,7 +455,7 @@ func TestMappingService_TouchedBefore(t *testing.T) {
 	}
 }
 
-// ─── Phase 2: Search Fallback Tests ─────────────────────────────────────────
+// ─── Search Fallback Tests ─────────────────────────────────────────
 
 func TestMappingService_ResolveWithSearch_DBHit(t *testing.T) {
 	database := setupTestDB(t)
@@ -603,7 +603,7 @@ func TestMappingService_InvalidateAndResolve_NoMatch(t *testing.T) {
 	}
 }
 
-// ─── Phase 3: IsNotFoundError Tests ─────────────────────────────────────────
+// ─── IsNotFoundError Tests ─────────────────────────────────────────
 
 func TestIsNotFoundError_TypedError(t *testing.T) {
 	err := &integrations.NotFoundError{URL: "http://plex:32400/library/metadata/123"}

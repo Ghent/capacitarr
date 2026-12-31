@@ -30,7 +30,7 @@ type PosterOverlayService struct {
 // PosterDeps holds dependencies for poster overlay operations.
 type PosterDeps struct {
 	Registry *integrations.IntegrationRegistry
-	Mapping  *MappingService // Persistent TMDb→NativeID mapping; replaces ephemeral BuildTMDbToNativeIDMaps()
+	Mapping  *MappingService // Persistent TMDb→NativeID mapping
 }
 
 // NewPosterOverlayService creates a new poster overlay service with a filesystem

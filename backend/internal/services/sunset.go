@@ -26,15 +26,13 @@ type SunsetService struct {
 }
 
 // SunsetDeps holds service dependencies for label management and deletion handoff.
-// Follows the same pattern as ExecuteApprovalDeps in approval.go.
-// SettingsReader is the existing interface defined in deletion.go — reuse it.
 type SunsetDeps struct {
 	Registry      *integrations.IntegrationRegistry
 	Deletion      *DeletionService
 	Engine        *EngineService
 	Settings      SettingsReader
 	PosterOverlay *PosterOverlayService // Optional: if set, posters are applied on create and restored on cancel
-	Mapping       *MappingService       // Persistent TMDb→NativeID mapping; replaces ephemeral BuildMappingMaps()
+	Mapping       *MappingService       // Persistent TMDb→NativeID mapping
 	RunStatsID    uint                  // The engine run that queues deletions
 	Keep          map[uint]bool         // Holds that Escalate must not release, see Review
 }
@@ -45,7 +43,7 @@ func NewSunsetService(database *gorm.DB, bus *events.EventBus) *SunsetService {
 }
 
 // QueueSunset creates a new sunset_queue entry with a deletion_date.
-// Applies sunset label and poster overlay on create (spec §9.1).
+// Applies sunset label and poster overlay on create.
 func (s *SunsetService) QueueSunset(item db.SunsetQueueItem, deps SunsetDeps) error {
 	if err := s.db.Create(&item).Error; err != nil {
 		return fmt.Errorf("create sunset queue item: %w", err)
@@ -75,7 +73,7 @@ func (s *SunsetService) QueueSunset(item db.SunsetQueueItem, deps SunsetDeps) er
 }
 
 // BulkQueueSunset creates multiple sunset entries in a transaction.
-// Applies labels and poster overlays on create (spec §9.1).
+// Applies labels and poster overlays on create.
 func (s *SunsetService) BulkQueueSunset(items []db.SunsetQueueItem, deps SunsetDeps) (int, error) {
 	if len(items) == 0 {
 		return 0, nil
@@ -612,9 +610,8 @@ func (s *SunsetService) removeLabel(item db.SunsetQueueItem, label string, regis
 
 // processExpiredItem handles a single expired/escalated item: claims expired_at,
 // then queues for deletion. Comms (labels/posters) stay until a live delete
-// succeeds. Simulate / kill switch unclaims via SunsetQueueCleaner so the hold
-// is not consumed (spec §6.3). The row stays until RemoveCompleted after a
-// live delete.
+// succeeds. A dry run releases the claim (SunsetQueueCleaner), so the hold is not
+// used up. The row stays until RemoveCompleted after a live delete.
 //
 // expired_at is claimed with a compare-and-swap (WHERE expired_at IS NULL)
 // so that an item cannot be handed off twice.
@@ -638,7 +635,7 @@ func (s *SunsetService) processExpiredItem(item db.SunsetQueueItem, deps SunsetD
 
 	// Hand off to DeletionService intake layer — it handles client resolution,
 	// config lookup, and factor parsing internally. Do not strip labels/posters
-	// here: a simulated delete must keep household comms (spec §6.3 / §15.5).
+	// here: a simulated delete must keep them.
 	if deps.Deletion == nil {
 		slog.Warn("Skipping sunset item expiry — deletion service unavailable (will retry)",
 			"component", "services", "mediaName", item.MediaName)
