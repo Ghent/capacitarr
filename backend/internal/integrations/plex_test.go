@@ -13,7 +13,7 @@ const testPlexPathMoviesAll = "/library/sections/1/all"
 
 func TestPlexClient_TestConnection_Success(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/identity" {
+		if r.URL.Path != testPlexPathSections {
 			t.Errorf("Unexpected path: %s", r.URL.Path)
 		}
 		// Plex sends token as query param
@@ -21,7 +21,7 @@ func TestPlexClient_TestConnection_Success(t *testing.T) {
 			t.Errorf("Missing or wrong Plex token in query params")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"MediaContainer":{"machineIdentifier":"abc123","version":"1.32.0"}}`))
+		_, _ = w.Write([]byte(`{"MediaContainer":{"Directory":[]}}`))
 	}))
 	defer srv.Close()
 
@@ -31,8 +31,13 @@ func TestPlexClient_TestConnection_Success(t *testing.T) {
 	}
 }
 
+// Plex answers /identity even without a valid token, so it cannot tell if one works.
 func TestPlexClient_TestConnection_Unauthorized(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/identity" {
+			_, _ = w.Write([]byte(`{"MediaContainer":{"version":"1.32.0"}}`))
+			return
+		}
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer srv.Close()
@@ -366,11 +371,11 @@ func TestPlexClient_GetLibrarySections(t *testing.T) {
 
 func TestPlexClient_URLTrailingSlash(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/identity" {
-			t.Errorf("Expected /identity, got %s", r.URL.Path)
+		if r.URL.Path != testPlexPathSections {
+			t.Errorf("Expected %s, got %s", testPlexPathSections, r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"MediaContainer":{"machineIdentifier":"test","version":"1.0"}}`))
+		_, _ = w.Write([]byte(`{"MediaContainer":{"Directory":[]}}`))
 	}))
 	defer srv.Close()
 

@@ -51,9 +51,10 @@ func (p *PlexClient) doRequest(endpoint string) ([]byte, error) {
 	return DoAPIRequest(fullURL, "Accept", "application/json")
 }
 
-// TestConnection verifies the Plex server is reachable and the token is valid.
+// TestConnection verifies the Plex server is reachable and the token is valid. It asks
+// for the libraries, because Plex answers /identity even without a valid token.
 func (p *PlexClient) TestConnection() error {
-	_, err := p.doRequest("/identity")
+	_, err := p.doRequest("/library/sections")
 	return err
 }
 
