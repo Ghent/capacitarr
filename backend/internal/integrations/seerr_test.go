@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 )
 
@@ -143,41 +144,13 @@ func TestSeerrClient_GetRequestedMedia(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetRequestedMedia should succeed: %v", err)
 	}
-	if len(requests) != 3 {
-		t.Fatalf("Expected 3 requests, got %d", len(requests))
+	want := []MediaRequest{
+		{Key: movieKey(550), RequestedBy: "Alice"},
+		{Key: showKey(1399), RequestedBy: "bob456"}, // Without a display name
+		{Key: movieKey(680), RequestedBy: "Carol"},  // The media type comes from the request
 	}
-
-	// First request: movie with displayName
-	if requests[0].MediaType != "movie" {
-		t.Errorf("Expected media type 'movie', got %q", requests[0].MediaType)
-	}
-	if requests[0].TMDbID != 550 {
-		t.Errorf("Expected TMDbID 550, got %d", requests[0].TMDbID)
-	}
-	if requests[0].Status != 2 {
-		t.Errorf("Expected status 2 (approved), got %d", requests[0].Status)
-	}
-	if requests[0].RequestedBy != "Alice" {
-		t.Errorf("Expected requestedBy 'Alice', got %q", requests[0].RequestedBy)
-	}
-
-	// Second request: TV with empty displayName — should fall back to username
-	if requests[1].MediaType != "tv" {
-		t.Errorf("Expected media type 'tv', got %q", requests[1].MediaType)
-	}
-	if requests[1].RequestedBy != "bob456" {
-		t.Errorf("Expected requestedBy 'bob456' (fallback to username), got %q", requests[1].RequestedBy)
-	}
-	if requests[1].TMDbID != 1399 {
-		t.Errorf("Expected TMDbID 1399, got %d", requests[1].TMDbID)
-	}
-
-	// Third request: empty media.mediaType — should fall back to request type
-	if requests[2].MediaType != "movie" {
-		t.Errorf("Expected media type 'movie' (fallback from request type), got %q", requests[2].MediaType)
-	}
-	if requests[2].Status != 1 {
-		t.Errorf("Expected status 1 (pending), got %d", requests[2].Status)
+	if !reflect.DeepEqual(requests, want) {
+		t.Errorf("requests = %+v, want %+v", requests, want)
 	}
 }
 

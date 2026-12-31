@@ -121,9 +121,9 @@ func TestJellystatClient_GetBulkWatchStats_Success(t *testing.T) {
 	client := NewJellystatClient(srv.URL, testJellystatAPIKey)
 
 	// Build Jellyfin ID → TMDb ID map (jf-item-3 has no mapping)
-	jellyfinIDToTMDb := map[string]int{
-		"jf-item-1": 16320, // Serenity TMDb ID
-		"jf-item-2": 1437,  // Firefly TMDb ID
+	jellyfinIDToTMDb := map[string]TMDbKey{
+		"jf-item-1": movieKey(16320), // Serenity TMDb ID
+		"jf-item-2": showKey(1437),   // Firefly TMDb ID
 	}
 
 	result, err := client.GetBulkWatchStats(jellyfinIDToTMDb)
@@ -137,7 +137,7 @@ func TestJellystatClient_GetBulkWatchStats_Success(t *testing.T) {
 	}
 
 	// Check Serenity
-	serenity, ok := result[16320]
+	serenity, ok := result[movieKey(16320)]
 	if !ok {
 		t.Fatal("Expected Serenity (TMDb 16320) in results")
 	}
@@ -156,7 +156,7 @@ func TestJellystatClient_GetBulkWatchStats_Success(t *testing.T) {
 	}
 
 	// Check Firefly
-	firefly, ok := result[1437]
+	firefly, ok := result[showKey(1437)]
 	if !ok {
 		t.Fatal("Expected Firefly (TMDb 1437) in results")
 	}
@@ -176,7 +176,7 @@ func TestJellystatClient_GetBulkWatchStats_EmptyLibrary(t *testing.T) {
 	defer srv.Close()
 
 	client := NewJellystatClient(srv.URL, testJellystatAPIKey)
-	result, err := client.GetBulkWatchStats(map[string]int{"jf-1": 12345})
+	result, err := client.GetBulkWatchStats(map[string]TMDbKey{"jf-1": movieKey(12345)})
 	if err != nil {
 		t.Fatalf("GetBulkWatchStats should succeed with empty library: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestJellystatClient_GetBulkWatchStats_EmptyMap(t *testing.T) {
 	defer srv.Close()
 
 	client := NewJellystatClient(srv.URL, testJellystatAPIKey)
-	result, err := client.GetBulkWatchStats(map[string]int{})
+	result, err := client.GetBulkWatchStats(map[string]TMDbKey{})
 	if err != nil {
 		t.Fatalf("GetBulkWatchStats should succeed with empty map: %v", err)
 	}
@@ -218,7 +218,7 @@ func TestJellystatClient_GetBulkWatchStats_ZeroPlayCount(t *testing.T) {
 	defer srv.Close()
 
 	client := NewJellystatClient(srv.URL, testJellystatAPIKey)
-	result, err := client.GetBulkWatchStats(map[string]int{"jf-item-1": 16320})
+	result, err := client.GetBulkWatchStats(map[string]TMDbKey{"jf-item-1": movieKey(16320)})
 	if err != nil {
 		t.Fatalf("GetBulkWatchStats should succeed: %v", err)
 	}
@@ -282,13 +282,13 @@ func TestJellystatEnricher_MatchesByTMDbID(t *testing.T) {
 	defer srv.Close()
 
 	client := NewJellystatClient(srv.URL, testJellystatAPIKey)
-	jellyfinMap := map[string]int{"jf-item-1": 16320}
+	jellyfinMap := map[string]TMDbKey{"jf-item-1": movieKey(16320)}
 	enricher := NewJellystatEnricher(client, jellyfinMap)
 
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320},
-		{Title: "Firefly", TMDbID: 1437}, // No match
-		{Title: "No TMDb", TMDbID: 0},    // Skipped
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320},
+		{Title: "Firefly", Type: MediaTypeShow, TMDbID: 1437}, // No match
+		{Title: "No TMDb", Type: MediaTypeMovie, TMDbID: 0},   // Skipped
 	}
 
 	if err := enricher.Enrich(items); err != nil {
@@ -315,9 +315,9 @@ func TestJellystatEnricher_MatchesByTMDbID(t *testing.T) {
 }
 
 func TestJellystatEnricher_EmptyMap_SkipsGracefully(t *testing.T) {
-	enricher := NewJellystatEnricher(nil, map[string]int{})
+	enricher := NewJellystatEnricher(nil, map[string]TMDbKey{})
 	items := []MediaItem{
-		{Title: "Serenity", TMDbID: 16320},
+		{Title: "Serenity", Type: MediaTypeMovie, TMDbID: 16320},
 	}
 	if err := enricher.Enrich(items); err != nil {
 		t.Fatalf("Enrich should succeed with empty map: %v", err)

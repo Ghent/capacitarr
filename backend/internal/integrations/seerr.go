@@ -112,10 +112,13 @@ func (o *SeerrClient) GetRequestedMedia() ([]MediaRequest, error) {
 				mediaType = req.MediaType
 			}
 
+			kind := MediaTypeMovie
+			if mediaType == "tv" {
+				kind = MediaTypeShow
+			}
+
 			allRequests = append(allRequests, MediaRequest{
-				MediaType:   mediaType,
-				TMDbID:      req.Media.TmdbID,
-				Status:      req.Status,
+				Key:         NewTMDbKey(kind, req.Media.TmdbID),
 				RequestedBy: username,
 			})
 		}

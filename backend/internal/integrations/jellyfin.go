@@ -139,29 +139,31 @@ func (j *JellyfinClient) fetchAllUsers() ([]jellyfinUser, error) {
 	return users, nil
 }
 
-// extractTMDbID extracts the TMDb ID from a Jellyfin/Emby item's ProviderIDs map.
-// Returns 0 if the TMDb ID is not present or invalid.
-func extractTMDbID(providerIDs map[string]string) int {
-	tmdbStr, ok := providerIDs["Tmdb"]
-	if !ok || tmdbStr == "" {
-		return 0
-	}
-	id, err := strconv.Atoi(tmdbStr)
+// mediaServerTMDbKey returns the TMDb key of a Jellyfin or Emby item. It is zero for
+// anything but movies and series, because seasons and episodes have IDs of their own.
+func mediaServerTMDbKey(itemType string, providerIDs map[string]string) TMDbKey {
+	id, err := strconv.Atoi(providerIDs["Tmdb"])
 	if err != nil {
-		return 0
+		return TMDbKey{}
 	}
-	return id
+	switch itemType {
+	case "Movie":
+		return NewTMDbKey(MediaTypeMovie, id)
+	case "Series":
+		return NewTMDbKey(MediaTypeShow, id)
+	}
+	return TMDbKey{}
 }
 
 // GetBulkWatchDataForUser fetches all movies and series from Jellyfin's library with their
 // watch data (PlayCount, LastPlayedDate) in a single paginated API call, then supplements
 // with episode-level watch data that may not be reflected on the parent Series item.
 // Returns a map from TMDb ID to watch data, along with the username for user tracking.
-func (j *JellyfinClient) GetBulkWatchDataForUser(userID, userName string) (map[int]*WatchData, error) {
-	result := make(map[int]*WatchData)
+func (j *JellyfinClient) GetBulkWatchDataForUser(userID, userName string) (map[TMDbKey]*WatchData, error) {
+	result := make(map[TMDbKey]*WatchData)
 	// seriesIndex maps Jellyfin item IDs for Series items to their TMDb ID.
 	// Used in the episode pass to find the parent series TMDb ID.
-	seriesIndex := make(map[string]int)
+	seriesIndex := make(map[string]TMDbKey)
 	startIndex := 0
 	pageSize := 500
 
@@ -185,14 +187,14 @@ func (j *JellyfinClient) GetBulkWatchDataForUser(userID, userName string) (map[i
 		}
 
 		for _, item := range resp.Items {
-			tmdbID := extractTMDbID(item.ProviderIDs)
-			if tmdbID == 0 {
+			key := mediaServerTMDbKey(item.Type, item.ProviderIDs)
+			if key.IsZero() {
 				continue // Skip items without TMDb ID
 			}
 
 			// Build series index for episode lookups
 			if item.Type == "Series" && item.ID != "" {
-				seriesIndex[item.ID] = tmdbID
+				seriesIndex[item.ID] = key
 			}
 
 			data := &WatchData{
@@ -215,12 +217,12 @@ func (j *JellyfinClient) GetBulkWatchDataForUser(userID, userName string) (map[i
 			}
 
 			// Keep the entry with the highest play count if there are duplicates
-			if existing, ok := result[tmdbID]; ok {
+			if existing, ok := result[key]; ok {
 				if data.PlayCount > existing.PlayCount {
-					result[tmdbID] = data
+					result[key] = data
 				}
 			} else {
-				result[tmdbID] = data
+				result[key] = data
 			}
 		}
 
@@ -262,8 +264,8 @@ func (j *JellyfinClient) GetBulkWatchDataForUser(userID, userName string) (map[i
 				if ep.SeriesID == "" || ep.UserData.PlayCount == 0 {
 					continue
 				}
-				seriesTMDbID, ok := seriesIndex[ep.SeriesID]
-				if !ok || seriesTMDbID == 0 {
+				seriesKey, ok := seriesIndex[ep.SeriesID]
+				if !ok {
 					continue
 				}
 
@@ -274,7 +276,7 @@ func (j *JellyfinClient) GetBulkWatchDataForUser(userID, userName string) (map[i
 					}
 				}
 
-				if existing, ok := result[seriesTMDbID]; ok {
+				if existing, ok := result[seriesKey]; ok {
 					// Series already in result — supplement with episode data.
 					// Use the higher of series-level or episode-aggregated play count.
 					if ep.UserData.PlayCount > existing.PlayCount {
@@ -298,7 +300,7 @@ func (j *JellyfinClient) GetBulkWatchDataForUser(userID, userName string) (map[i
 					if userName != "" {
 						wd.Users = []string{userName}
 					}
-					result[seriesTMDbID] = wd
+					result[seriesKey] = wd
 				}
 			}
 
@@ -315,8 +317,8 @@ func (j *JellyfinClient) GetBulkWatchDataForUser(userID, userName string) (map[i
 // GetFavoritedItems returns a set of TMDb IDs for items marked as
 // favorites by the user. Jellyfin's Items API supports IsFavorite=true as a
 // filter. The returned map is keyed by TMDb ID for matching against *arr items.
-func (j *JellyfinClient) GetFavoritedItems(userID string) (map[int]bool, error) {
-	result := make(map[int]bool)
+func (j *JellyfinClient) GetFavoritedItems(userID string) (map[TMDbKey]bool, error) {
+	result := make(map[TMDbKey]bool)
 	startIndex := 0
 	pageSize := 500
 
@@ -339,9 +341,9 @@ func (j *JellyfinClient) GetFavoritedItems(userID string) (map[int]bool, error) 
 		}
 
 		for _, item := range resp.Items {
-			tmdbID := extractTMDbID(item.ProviderIDs)
-			if tmdbID > 0 {
-				result[tmdbID] = true
+			key := mediaServerTMDbKey(item.Type, item.ProviderIDs)
+			if !key.IsZero() {
+				result[key] = true
 			}
 		}
 
@@ -388,7 +390,7 @@ func (j *JellyfinClient) resolveAdminUserID() (string, error) {
 // GetBulkWatchData implements WatchDataProvider by iterating all users and
 // aggregating watch data across all of them. Play counts are summed, the most
 // recent LastPlayed is kept, and usernames are unioned into Users.
-func (j *JellyfinClient) GetBulkWatchData() (map[int]*WatchData, error) {
+func (j *JellyfinClient) GetBulkWatchData() (map[TMDbKey]*WatchData, error) {
 	users, err := j.getAllUsers()
 	if err != nil {
 		return nil, fmt.Errorf("jellyfin watch data: %w", err)
@@ -397,7 +399,7 @@ func (j *JellyfinClient) GetBulkWatchData() (map[int]*WatchData, error) {
 		return nil, fmt.Errorf("jellyfin watch data: no users found")
 	}
 
-	merged := make(map[int]*WatchData)
+	merged := make(map[TMDbKey]*WatchData)
 
 	for _, user := range users {
 		userData, err := j.GetBulkWatchDataForUser(user.ID, user.Name)
@@ -407,8 +409,8 @@ func (j *JellyfinClient) GetBulkWatchData() (map[int]*WatchData, error) {
 			continue
 		}
 
-		for tmdbID, wd := range userData {
-			if existing, ok := merged[tmdbID]; ok {
+		for key, wd := range userData {
+			if existing, ok := merged[key]; ok {
 				// Sum play counts across users
 				existing.PlayCount += wd.PlayCount
 				// Keep the most recent LastPlayed
@@ -420,7 +422,7 @@ func (j *JellyfinClient) GetBulkWatchData() (map[int]*WatchData, error) {
 					existing.Users = append(existing.Users, wd.Users...)
 				}
 			} else {
-				merged[tmdbID] = wd
+				merged[key] = wd
 			}
 		}
 	}
@@ -430,7 +432,7 @@ func (j *JellyfinClient) GetBulkWatchData() (map[int]*WatchData, error) {
 
 // GetWatchlistItems implements WatchlistProvider by iterating all users
 // and returning the union of favorited items keyed by TMDb ID.
-func (j *JellyfinClient) GetWatchlistItems() (map[int]bool, error) {
+func (j *JellyfinClient) GetWatchlistItems() (map[TMDbKey]bool, error) {
 	users, err := j.getAllUsers()
 	if err != nil {
 		return nil, fmt.Errorf("jellyfin watchlist: %w", err)
@@ -439,7 +441,7 @@ func (j *JellyfinClient) GetWatchlistItems() (map[int]bool, error) {
 		return nil, fmt.Errorf("jellyfin watchlist: no users found")
 	}
 
-	merged := make(map[int]bool)
+	merged := make(map[TMDbKey]bool)
 
 	for _, user := range users {
 		favs, err := j.GetFavoritedItems(user.ID)
@@ -448,25 +450,25 @@ func (j *JellyfinClient) GetWatchlistItems() (map[int]bool, error) {
 				"component", "jellyfin", "user", user.Name, "error", err)
 			continue
 		}
-		for tmdbID := range favs {
-			merged[tmdbID] = true
+		for key := range favs {
+			merged[key] = true
 		}
 	}
 
 	return merged, nil
 }
 
-// GetItemIDToTMDbIDMap builds a map from Jellyfin Item ID to TMDb ID for all
+// GetItemIDToTMDbKeyMap builds a map from Jellyfin Item ID to TMDb ID for all
 // movies and series in the library. This map is used by the Jellystat enricher
 // to resolve Jellyfin Item IDs (which Jellystat tracks) to TMDb IDs (which *arr
 // items use for matching). Requires an admin user for the Items query.
-func (j *JellyfinClient) GetItemIDToTMDbIDMap() (map[string]int, error) {
+func (j *JellyfinClient) GetItemIDToTMDbKeyMap() (map[string]TMDbKey, error) {
 	adminID, err := j.GetAdminUserID()
 	if err != nil {
 		return nil, fmt.Errorf("jellyfin item ID map: %w", err)
 	}
 
-	result := make(map[string]int)
+	result := make(map[string]TMDbKey)
 	startIndex := 0
 	pageSize := 500
 
@@ -489,9 +491,9 @@ func (j *JellyfinClient) GetItemIDToTMDbIDMap() (map[string]int, error) {
 		}
 
 		for _, item := range resp.Items {
-			tmdbID := extractTMDbID(item.ProviderIDs)
-			if tmdbID > 0 {
-				result[item.ID] = tmdbID
+			key := mediaServerTMDbKey(item.Type, item.ProviderIDs)
+			if !key.IsZero() {
+				result[item.ID] = key
 			}
 		}
 
@@ -550,7 +552,7 @@ func (j *JellyfinClient) GetCollectionNames() ([]string, error) {
 // GetCollectionMemberships fetches all Box Sets from Jellyfin, then fetches their
 // child items to build a TMDb ID → box set name mapping. This bridges Jellyfin Box
 // Set data onto *arr items via the CollectionEnricher. Implements CollectionDataProvider.
-func (j *JellyfinClient) GetCollectionMemberships() (map[int][]string, error) {
+func (j *JellyfinClient) GetCollectionMemberships() (map[TMDbKey][]string, error) {
 	// Find an admin user for API queries (Box Sets may require user context)
 	users, err := j.getAllUsers()
 	if err != nil {
@@ -587,7 +589,7 @@ func (j *JellyfinClient) GetCollectionMemberships() (map[int][]string, error) {
 		return nil, fmt.Errorf("failed to parse Jellyfin box sets: %w", err)
 	}
 
-	result := make(map[int][]string)
+	result := make(map[TMDbKey][]string)
 
 	// For each Box Set, fetch its children and map their TMDb IDs
 	for _, boxSet := range boxSetResp.Items {
@@ -607,9 +609,9 @@ func (j *JellyfinClient) GetCollectionMemberships() (map[int][]string, error) {
 		}
 
 		for _, child := range childResp.Items {
-			tmdbID := extractTMDbID(child.ProviderIDs)
-			if tmdbID > 0 {
-				result[tmdbID] = append(result[tmdbID], boxSet.Name)
+			key := mediaServerTMDbKey(child.Type, child.ProviderIDs)
+			if !key.IsZero() {
+				result[key] = append(result[key], boxSet.Name)
 			}
 		}
 	}
@@ -620,13 +622,13 @@ func (j *JellyfinClient) GetCollectionMemberships() (map[int][]string, error) {
 // GetLabelMemberships implements LabelDataProvider by fetching all items with
 // their Tags field from Jellyfin. Jellyfin "Tags" on items serve the same
 // purpose as Plex "Labels" — user-defined freeform metadata.
-func (j *JellyfinClient) GetLabelMemberships() (map[int][]string, error) {
+func (j *JellyfinClient) GetLabelMemberships() (map[TMDbKey][]string, error) {
 	adminID, err := j.GetAdminUserID()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get Jellyfin admin user for label memberships: %w", err)
 	}
 
-	result := make(map[int][]string)
+	result := make(map[TMDbKey][]string)
 	startIndex := 0
 	pageSize := 500
 
@@ -652,9 +654,9 @@ func (j *JellyfinClient) GetLabelMemberships() (map[int][]string, error) {
 			if len(item.Tags) == 0 {
 				continue
 			}
-			tmdbID := extractTMDbID(item.ProviderIDs)
-			if tmdbID > 0 {
-				result[tmdbID] = item.Tags
+			key := mediaServerTMDbKey(item.Type, item.ProviderIDs)
+			if !key.IsZero() {
+				result[key] = item.Tags
 			}
 		}
 
@@ -830,13 +832,13 @@ func (j *JellyfinClient) RestorePosterImage(itemID string) error {
 // GetTMDbToItemIDMap builds a mapping from TMDb ID to Jellyfin item ID by
 // scanning all movies and series. Used by SunsetService to translate TMDb IDs
 // from *arr items into Jellyfin native IDs for label operations.
-func (j *JellyfinClient) GetTMDbToItemIDMap() (map[int]string, error) {
+func (j *JellyfinClient) GetTMDbToItemIDMap() (map[TMDbKey]string, error) {
 	adminID, err := j.GetAdminUserID()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get Jellyfin admin user for TMDb mapping: %w", err)
 	}
 
-	result := make(map[int]string)
+	result := make(map[TMDbKey]string)
 	startIndex := 0
 	pageSize := 500
 
@@ -859,9 +861,9 @@ func (j *JellyfinClient) GetTMDbToItemIDMap() (map[int]string, error) {
 		}
 
 		for _, item := range resp.Items {
-			tmdbID := extractTMDbID(item.ProviderIDs)
-			if tmdbID > 0 {
-				result[tmdbID] = item.ID
+			key := mediaServerTMDbKey(item.Type, item.ProviderIDs)
+			if !key.IsZero() {
+				result[key] = item.ID
 			}
 		}
 
@@ -877,9 +879,9 @@ func (j *JellyfinClient) GetTMDbToItemIDMap() (map[int]string, error) {
 // SearchByTMDbID searches Jellyfin for an item matching the given TMDb ID.
 // Uses title to narrow the search space, then verifies the TMDb ID in
 // ProviderIds. Returns the Jellyfin item ID.
-func (j *JellyfinClient) SearchByTMDbID(title string, tmdbID int) (string, error) {
-	if title == "" || tmdbID <= 0 {
-		return "", fmt.Errorf("title and tmdbID are required for Jellyfin search")
+func (j *JellyfinClient) SearchByTMDbID(title string, key TMDbKey) (string, error) {
+	if title == "" || key.IsZero() {
+		return "", fmt.Errorf("title and TMDb ID are required for Jellyfin search")
 	}
 
 	adminID, err := j.GetAdminUserID()
@@ -904,12 +906,12 @@ func (j *JellyfinClient) SearchByTMDbID(title string, tmdbID int) (string, error
 	}
 
 	for _, item := range resp.Items {
-		if extractTMDbID(item.ProviderIDs) == tmdbID {
+		if mediaServerTMDbKey(item.Type, item.ProviderIDs) == key {
 			return item.ID, nil
 		}
 	}
 
-	return "", fmt.Errorf("jellyfin search: no item found with TMDb ID %d", tmdbID)
+	return "", fmt.Errorf("jellyfin search: no item found for TMDb %s", key)
 }
 
 var _ Connectable = (*JellyfinClient)(nil)

@@ -15,11 +15,16 @@ type mockSearcher struct {
 	err    error
 }
 
-func (m *mockSearcher) SearchByTMDbID(_ string, _ int) (string, error) {
+func (m *mockSearcher) SearchByTMDbID(_ string, _ integrations.TMDbKey) (string, error) {
 	return m.result, m.err
 }
 
 var _ integrations.NativeIDSearcher = (*mockSearcher)(nil)
+
+var (
+	serenity = integrations.NewTMDbKey(integrations.MediaTypeMovie, 100)
+	firefly  = integrations.NewTMDbKey(integrations.MediaTypeShow, 200)
+)
 
 func TestMappingService_Resolve_Found(t *testing.T) {
 	database := setupTestDB(t)
@@ -41,7 +46,7 @@ func TestMappingService_Resolve_Found(t *testing.T) {
 		t.Fatalf("Failed to seed mapping: %v", err)
 	}
 
-	nativeID, err := svc.Resolve(871799, integrationID)
+	nativeID, err := svc.Resolve(integrations.NewTMDbKey(integrations.MediaTypeMovie, 871799), integrationID)
 	if err != nil {
 		t.Fatalf("Resolve returned error: %v", err)
 	}
@@ -55,7 +60,7 @@ func TestMappingService_Resolve_NotFound(t *testing.T) {
 	bus := newTestBus(t)
 	svc := NewMappingService(database, bus)
 
-	_, err := svc.Resolve(999999, 1)
+	_, err := svc.Resolve(integrations.NewTMDbKey(integrations.MediaTypeMovie, 999999), 1)
 	if err != ErrMappingNotFound {
 		t.Errorf("expected ErrMappingNotFound, got %v", err)
 	}
@@ -78,7 +83,7 @@ func TestMappingService_BulkUpsert_Insert(t *testing.T) {
 	}
 
 	// Verify both are stored
-	nativeID, err := svc.Resolve(100, integrationID)
+	nativeID, err := svc.Resolve(serenity, integrationID)
 	if err != nil {
 		t.Fatalf("Resolve TMDb 100 returned error: %v", err)
 	}
@@ -86,7 +91,7 @@ func TestMappingService_BulkUpsert_Insert(t *testing.T) {
 		t.Errorf("expected plex-100, got %q", nativeID)
 	}
 
-	nativeID, err = svc.Resolve(200, integrationID)
+	nativeID, err = svc.Resolve(firefly, integrationID)
 	if err != nil {
 		t.Fatalf("Resolve TMDb 200 returned error: %v", err)
 	}
@@ -118,7 +123,7 @@ func TestMappingService_BulkUpsert_Update(t *testing.T) {
 		t.Fatalf("BulkUpsert (update) returned error: %v", err)
 	}
 
-	nativeID, err := svc.Resolve(100, integrationID)
+	nativeID, err := svc.Resolve(serenity, integrationID)
 	if err != nil {
 		t.Fatalf("Resolve returned error: %v", err)
 	}
@@ -151,12 +156,38 @@ func TestMappingService_BulkUpsert_Idempotent(t *testing.T) {
 	}
 
 	// Should still resolve correctly
-	nativeID, err := svc.Resolve(100, integrationID)
+	nativeID, err := svc.Resolve(serenity, integrationID)
 	if err != nil {
 		t.Fatalf("Resolve returned error: %v", err)
 	}
 	if nativeID != "plex-100" {
 		t.Errorf("expected plex-100, got %q", nativeID)
+	}
+}
+
+func TestMappingService_MovieAndShowWithTheSameID(t *testing.T) {
+	database := setupTestDB(t)
+	svc := NewMappingService(database, newTestBus(t))
+	integrationID := seedIntegration(t, database)
+	movie := integrations.NewTMDbKey(integrations.MediaTypeMovie, 500)
+	show := integrations.NewTMDbKey(integrations.MediaTypeShow, 500)
+	if err := svc.BulkUpsert([]db.MediaServerMapping{
+		{TmdbID: 500, MediaType: "movie", IntegrationID: integrationID, NativeID: "movie-id", Title: "Serenity"},
+		{TmdbID: 500, MediaType: "show", IntegrationID: integrationID, NativeID: "show-id", Title: "Firefly"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[integrations.TMDbKey]string{movie: "movie-id", show: "show-id"} {
+		if got, err := svc.Resolve(key, integrationID); err != nil || got != want {
+			t.Errorf("Resolve(%s) = %q, %v; want %q", key, got, err, want)
+		}
+	}
+
+	if err := svc.Invalidate(movie, integrationID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.Resolve(show, integrationID); err != nil || got != "show-id" {
+		t.Errorf("the show has the ID %q (error %v) after the movie was invalidated", got, err)
 	}
 }
 
@@ -202,7 +233,7 @@ func TestMappingService_DeleteStale(t *testing.T) {
 	}
 
 	// Verify it's gone
-	_, err = svc.Resolve(100, integrationID)
+	_, err = svc.Resolve(serenity, integrationID)
 	if err != ErrMappingNotFound {
 		t.Errorf("expected ErrMappingNotFound after delete, got %v", err)
 	}
@@ -242,7 +273,7 @@ func TestMappingService_GarbageCollect_MaxAge(t *testing.T) {
 	}
 
 	// Fresh mapping should survive
-	nativeID, err := svc.Resolve(100, integrationID)
+	nativeID, err := svc.Resolve(serenity, integrationID)
 	if err != nil {
 		t.Fatalf("Fresh mapping should survive GC: %v", err)
 	}
@@ -251,7 +282,7 @@ func TestMappingService_GarbageCollect_MaxAge(t *testing.T) {
 	}
 
 	// Stale mapping should be gone
-	_, err = svc.Resolve(200, integrationID)
+	_, err = svc.Resolve(firefly, integrationID)
 	if err != ErrMappingNotFound {
 		t.Errorf("stale mapping should be deleted, got %v", err)
 	}
@@ -283,7 +314,7 @@ func TestMappingService_GarbageCollect_Orphaned(t *testing.T) {
 	}
 
 	// Verify mapping exists before deletion
-	if _, err := svc.Resolve(100, ic.ID); err != nil {
+	if _, err := svc.Resolve(serenity, ic.ID); err != nil {
 		t.Fatalf("Mapping should exist before integration deletion: %v", err)
 	}
 
@@ -299,7 +330,7 @@ func TestMappingService_GarbageCollect_Orphaned(t *testing.T) {
 	}
 
 	// The mapping should be gone regardless of whether CASCADE or GC removed it
-	_, resolveErr := svc.Resolve(100, ic.ID)
+	_, resolveErr := svc.Resolve(serenity, ic.ID)
 	if resolveErr != ErrMappingNotFound {
 		t.Errorf("orphaned mapping should be removed, got %v", resolveErr)
 	}
@@ -326,12 +357,12 @@ func TestMappingService_Invalidate(t *testing.T) {
 	}
 
 	// Invalidate it
-	if err := svc.Invalidate(100, integrationID); err != nil {
+	if err := svc.Invalidate(serenity, integrationID); err != nil {
 		t.Fatalf("Invalidate returned error: %v", err)
 	}
 
 	// Should be gone
-	_, err := svc.Resolve(100, integrationID)
+	_, err := svc.Resolve(serenity, integrationID)
 	if err != ErrMappingNotFound {
 		t.Errorf("expected ErrMappingNotFound after invalidation, got %v", err)
 	}
@@ -387,7 +418,7 @@ func TestMappingService_InvalidateAndResolve_Recovers(t *testing.T) {
 
 	// Searcher finds the item at a new native ID
 	searcher := &mockSearcher{result: "new-correct-id"}
-	nativeID, err := svc.InvalidateAndResolve(100, integrationID, "Serenity", searcher)
+	nativeID, err := svc.InvalidateAndResolve(serenity, integrationID, "Serenity", searcher)
 	if err != nil {
 		t.Fatalf("InvalidateAndResolve returned error: %v", err)
 	}
@@ -396,7 +427,7 @@ func TestMappingService_InvalidateAndResolve_Recovers(t *testing.T) {
 	}
 
 	// Verify the stale mapping was replaced
-	stored, storeErr := svc.Resolve(100, integrationID)
+	stored, storeErr := svc.Resolve(serenity, integrationID)
 	if storeErr != nil {
 		t.Fatalf("Re-discovered mapping should be stored: %v", storeErr)
 	}
@@ -422,13 +453,13 @@ func TestMappingService_InvalidateAndResolve_NoMatch(t *testing.T) {
 
 	// Searcher also fails — item was removed from media server
 	searcher := &mockSearcher{err: fmt.Errorf("plex search: no item found")}
-	_, err := svc.InvalidateAndResolve(100, integrationID, "Serenity", searcher)
+	_, err := svc.InvalidateAndResolve(serenity, integrationID, "Serenity", searcher)
 	if err != ErrMappingNotFound {
 		t.Errorf("expected ErrMappingNotFound, got %v", err)
 	}
 
 	// Stale mapping should be deleted
-	_, resolveErr := svc.Resolve(100, integrationID)
+	_, resolveErr := svc.Resolve(serenity, integrationID)
 	if resolveErr != ErrMappingNotFound {
 		t.Errorf("stale mapping should be deleted after failed re-resolve, got %v", resolveErr)
 	}

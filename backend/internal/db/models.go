@@ -476,9 +476,9 @@ func (MediaCache) TableName() string {
 // than no data).
 type MediaServerMapping struct {
 	TmdbID        int       `gorm:"primaryKey;column:tmdb_id" json:"tmdbId"`
+	MediaType     string    `gorm:"primaryKey;column:media_type" json:"mediaType"` // "movie" or "show"
 	IntegrationID uint      `gorm:"primaryKey;column:integration_id" json:"integrationId"`
 	NativeID      string    `gorm:"not null;column:native_id" json:"nativeId"`
-	MediaType     string    `gorm:"not null;default:'movie';column:media_type" json:"mediaType"`
 	Title         string    `gorm:"not null;default:'';column:title" json:"title"`
 	UpdatedAt     time.Time `gorm:"not null;column:updated_at" json:"updatedAt"`
 }

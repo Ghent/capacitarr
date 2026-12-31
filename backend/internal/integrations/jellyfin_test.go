@@ -289,7 +289,7 @@ func TestJellyfinClient_GetBulkWatchDataForUser(t *testing.T) {
 	}
 
 	// Items are keyed by TMDb ID
-	movie, ok := data[16320]
+	movie, ok := data[movieKey(16320)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 16320 key in data map")
 	}
@@ -312,7 +312,7 @@ func TestJellyfinClient_GetBulkWatchDataForUser(t *testing.T) {
 	}
 
 	// Item without DateCreated
-	movie2, ok := data[99999]
+	movie2, ok := data[movieKey(99999)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 99999 key in data map")
 	}
@@ -321,7 +321,7 @@ func TestJellyfinClient_GetBulkWatchDataForUser(t *testing.T) {
 	}
 
 	// Unwatched item
-	newMovie, ok := data[55555]
+	newMovie, ok := data[movieKey(55555)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 55555 key in data map")
 	}
@@ -380,7 +380,7 @@ func TestJellyfinClient_GetBulkWatchDataForUser_DuplicateTMDbKeepsHigherPlayCoun
 	}
 
 	// Should keep the entry with higher play count
-	movie, ok := data[16320]
+	movie, ok := data[movieKey(16320)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 16320 key in data map")
 	}
@@ -456,7 +456,7 @@ func TestJellyfinClient_GetBulkWatchDataForUser_SkipsMissingTMDbID(t *testing.T)
 	if len(data) != 1 {
 		t.Errorf("Expected 1 valid item, got %d", len(data))
 	}
-	if _, ok := data[16320]; !ok {
+	if _, ok := data[movieKey(16320)]; !ok {
 		t.Error("Expected TMDb ID 16320 key in data map")
 	}
 }
@@ -525,7 +525,7 @@ func TestJellyfinClient_GetBulkWatchDataForUser_EpisodeAggregation(t *testing.T)
 	}
 
 	// Series should have episode-level watch data promoted
-	series, ok := data[1437]
+	series, ok := data[showKey(1437)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 1437 (Firefly) in data map")
 	}
@@ -544,7 +544,7 @@ func TestJellyfinClient_GetBulkWatchDataForUser_EpisodeAggregation(t *testing.T)
 	}
 
 	// Movie should be unaffected by episode pass
-	movie, ok := data[16320]
+	movie, ok := data[movieKey(16320)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 16320 (Serenity) in data map")
 	}
@@ -598,10 +598,10 @@ func TestJellyfinClient_GetFavoritedItems(t *testing.T) {
 	if len(favs) != 2 {
 		t.Fatalf("Expected 2 favorited items, got %d", len(favs))
 	}
-	if !favs[16320] {
+	if !favs[movieKey(16320)] {
 		t.Error("Expected TMDb ID 16320 (Serenity) in favorites map")
 	}
-	if !favs[1437] {
+	if !favs[showKey(1437)] {
 		t.Error("Expected TMDb ID 1437 (Firefly) in favorites map")
 	}
 }
@@ -653,7 +653,7 @@ func TestJellyfinClient_GetFavoritedItems_SkipsMissingTMDbID(t *testing.T) {
 	if len(favs) != 1 {
 		t.Fatalf("Expected 1 favorite (missing TMDb IDs skipped), got %d", len(favs))
 	}
-	if !favs[16320] {
+	if !favs[movieKey(16320)] {
 		t.Error("Expected TMDb ID 16320 in favorites map")
 	}
 }
@@ -671,25 +671,25 @@ func TestJellyfinClient_GetFavoritedItems_APIError(t *testing.T) {
 	}
 }
 
-func TestExtractTMDbID(t *testing.T) {
+func TestMediaServerTMDbKey(t *testing.T) {
 	tests := []struct {
 		name        string
+		itemType    string
 		providerIDs map[string]string
-		want        int
+		want        TMDbKey
 	}{
-		{"valid TMDb ID", map[string]string{"Tmdb": "16320"}, 16320},
-		{"missing TMDb key", map[string]string{"Imdb": "tt1234567"}, 0},
-		{"empty TMDb value", map[string]string{"Tmdb": ""}, 0},
-		{"invalid TMDb value", map[string]string{"Tmdb": "notanumber"}, 0},
-		{"nil map", nil, 0},
-		{"empty map", map[string]string{}, 0},
+		{"movie", "Movie", map[string]string{"Tmdb": "16320"}, movieKey(16320)},
+		{"series", "Series", map[string]string{"Tmdb": "16320"}, showKey(16320)},
+		{"episode has an ID of its own", "Episode", map[string]string{"Tmdb": "16320"}, TMDbKey{}},
+		{"missing TMDb key", "Movie", map[string]string{"Imdb": "tt1234567"}, TMDbKey{}},
+		{"empty TMDb value", "Movie", map[string]string{"Tmdb": ""}, TMDbKey{}},
+		{"invalid TMDb value", "Movie", map[string]string{"Tmdb": "notanumber"}, TMDbKey{}},
+		{"nil map", "Movie", nil, TMDbKey{}},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := extractTMDbID(tt.providerIDs)
-			if got != tt.want {
-				t.Errorf("extractTMDbID(%v) = %d, want %d", tt.providerIDs, got, tt.want)
+			if got := mediaServerTMDbKey(tt.itemType, tt.providerIDs); got != tt.want {
+				t.Errorf("mediaServerTMDbKey(%q, %v) = %v, want %v", tt.itemType, tt.providerIDs, got, tt.want)
 			}
 		})
 	}
@@ -738,7 +738,7 @@ func TestJellyfinClient_GetBulkWatchData_MultiUserAggregation(t *testing.T) {
 		t.Fatalf("GetBulkWatchData should succeed: %v", err)
 	}
 
-	movie, ok := data[16320]
+	movie, ok := data[movieKey(16320)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 16320 in aggregated data")
 	}
@@ -797,10 +797,10 @@ func TestJellyfinClient_GetWatchlistItems_MultiUserUnion(t *testing.T) {
 	if len(favs) != 2 {
 		t.Fatalf("Expected 2 watchlist items (union), got %d", len(favs))
 	}
-	if !favs[16320] {
+	if !favs[movieKey(16320)] {
 		t.Error("Expected TMDb ID 16320 (Serenity) in watchlist")
 	}
-	if !favs[1437] {
+	if !favs[showKey(1437)] {
 		t.Error("Expected TMDb ID 1437 (Firefly) in watchlist")
 	}
 }
@@ -931,10 +931,10 @@ func TestJellyfinClient_GetLabelMemberships_Success(t *testing.T) {
 	if len(labelMap) != 2 {
 		t.Fatalf("Expected 2 entries (items with tags), got %d", len(labelMap))
 	}
-	if labels := labelMap[16320]; len(labels) != 2 || labels[0] != "4K DV" || labels[1] != "Keep" {
+	if labels := labelMap[movieKey(16320)]; len(labels) != 2 || labels[0] != "4K DV" || labels[1] != "Keep" {
 		t.Errorf("Expected tags [4K DV, Keep] for TMDb 16320, got %v", labels)
 	}
-	if labels := labelMap[1437]; len(labels) != 1 || labels[0] != "Award Winner" {
+	if labels := labelMap[showKey(1437)]; len(labels) != 1 || labels[0] != "Award Winner" {
 		t.Errorf("Expected tags [Award Winner] for TMDb 1437, got %v", labels)
 	}
 }

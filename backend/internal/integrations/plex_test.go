@@ -493,7 +493,7 @@ func TestPlexClient_GetBulkWatchData_Movies(t *testing.T) {
 	}
 
 	// Verify keyed by TMDb ID
-	movie1, ok := watchMap[16320]
+	movie1, ok := watchMap[movieKey(16320)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 16320 key in watch map")
 	}
@@ -509,7 +509,7 @@ func TestPlexClient_GetBulkWatchData_Movies(t *testing.T) {
 	}
 
 	// Unwatched movie should still be in map with PlayCount=0
-	movie2, ok := watchMap[99999]
+	movie2, ok := watchMap[movieKey(99999)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 99999 key in watch map")
 	}
@@ -569,7 +569,7 @@ func TestPlexClient_GetBulkWatchData_Shows(t *testing.T) {
 		t.Fatalf("GetBulkWatchData should succeed: %v", err)
 	}
 
-	show, ok := watchMap[1437]
+	show, ok := watchMap[showKey(1437)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 1437 key in watch map")
 	}
@@ -630,7 +630,7 @@ func TestPlexClient_GetBulkWatchData_DuplicateTMDbID(t *testing.T) {
 	}
 
 	// Should keep the entry with the highest play count
-	serenity, ok := watchMap[16320]
+	serenity, ok := watchMap[movieKey(16320)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 16320 key in watch map")
 	}
@@ -699,7 +699,7 @@ func TestPlexClient_GetBulkWatchData_SkipsMissingTMDbGUID(t *testing.T) {
 	if len(watchMap) != 1 {
 		t.Fatalf("Expected 1 entry (missing TMDb GUIDs skipped), got %d", len(watchMap))
 	}
-	if _, ok := watchMap[16320]; !ok {
+	if _, ok := watchMap[movieKey(16320)]; !ok {
 		t.Error("Expected TMDb ID 16320 key in watch map")
 	}
 }
@@ -799,7 +799,7 @@ func TestPlexClient_GetOnDeckItems(t *testing.T) {
 			}
 			return
 		}
-		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{}`)) // No libraries
 	}))
 	defer srv.Close()
 
@@ -811,55 +811,31 @@ func TestPlexClient_GetOnDeckItems(t *testing.T) {
 	if len(onDeck) != 2 {
 		t.Fatalf("Expected 2 on-deck items, got %d", len(onDeck))
 	}
-	if !onDeck[16320] {
+	if !onDeck[movieKey(16320)] {
 		t.Error("Expected TMDb ID 16320 (Serenity) in on-deck map")
 	}
-	if !onDeck[99999] {
+	if !onDeck[movieKey(99999)] {
 		t.Error("Expected TMDb ID 99999 (Serenity 2) in on-deck map")
 	}
 }
 
+// The TMDb ID of an episode is its own, so it can be the same as that of a movie.
 func TestPlexClient_GetOnDeckItems_Episodes(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/library/onDeck" {
-			resp := plexMediaResponse{}
-			resp.MediaContainer.Metadata = []plexMetadata{
-				{
-					RatingKey:        "301",
-					Title:            "The Train Job",
-					Type:             "episode",
-					GrandparentTitle: "Firefly",
-					GUIDs:            []plexGUID{{ID: "tmdb://1437"}},
-				},
-				{
-					RatingKey:        "302",
-					Title:            "Bushwhacked",
-					Type:             "episode",
-					GrandparentTitle: "Firefly",
-					GUIDs:            []plexGUID{{ID: "tmdb://1437"}},
-				},
-			}
-			if err := json.NewEncoder(w).Encode(resp); err != nil {
-				t.Fatalf("Failed to encode: %v", err)
-			}
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
-
-	client := NewPlexClient(srv.URL, "test-token")
-	onDeck, err := client.GetOnDeckItems()
+	responses := map[string]string{
+		"/library/onDeck": `{"MediaContainer":{"Metadata":[
+			{"ratingKey":"301","type":"episode","title":"The Train Job","grandparentRatingKey":"102","Guid":[{"id":"tmdb://16320"}]},
+			{"ratingKey":"302","type":"episode","title":"Bushwhacked","grandparentRatingKey":"102","Guid":[{"id":"tmdb://16321"}]},
+			{"ratingKey":"401","type":"episode","title":"Not in the library","grandparentRatingKey":"999","Guid":[{"id":"tmdb://16322"}]}]}}`,
+		"/library/sections": `{"MediaContainer":{"Directory":[{"key":"1","type":"show"}]}}`,
+		"/library/sections/1/all": `{"MediaContainer":{"Metadata":[
+			{"ratingKey":"102","type":"show","title":"Firefly","Guid":[{"id":"tmdb://1437"}]}]}}`,
+	}
+	onDeck, err := NewPlexClient(serveJSON(t, responses), "test-token").GetOnDeckItems()
 	if err != nil {
-		t.Fatalf("GetOnDeckItems should succeed: %v", err)
+		t.Fatal(err)
 	}
-	// Both episodes from the same show share TMDb ID 1437, so result is deduplicated
-	if len(onDeck) != 1 {
-		t.Fatalf("Expected 1 on-deck item (deduplicated by TMDb ID), got %d", len(onDeck))
-	}
-	if !onDeck[1437] {
-		t.Error("Expected TMDb ID 1437 (Firefly) in on-deck map")
+	if len(onDeck) != 1 || !onDeck[showKey(1437)] {
+		t.Errorf("on deck = %v, want only Firefly", onDeck)
 	}
 }
 
@@ -887,7 +863,7 @@ func TestPlexClient_GetOnDeckItems_SkipsMissingTMDbGUID(t *testing.T) {
 			}
 			return
 		}
-		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{}`)) // No libraries
 	}))
 	defer srv.Close()
 
@@ -899,7 +875,7 @@ func TestPlexClient_GetOnDeckItems_SkipsMissingTMDbGUID(t *testing.T) {
 	if len(onDeck) != 1 {
 		t.Fatalf("Expected 1 on-deck item (missing TMDb GUID skipped), got %d", len(onDeck))
 	}
-	if !onDeck[16320] {
+	if !onDeck[movieKey(16320)] {
 		t.Error("Expected TMDb ID 16320 in on-deck map")
 	}
 }
@@ -911,7 +887,7 @@ func TestPlexClient_GetOnDeckItems_Empty(t *testing.T) {
 			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[]}}`))
 			return
 		}
-		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{}`)) // No libraries
 	}))
 	defer srv.Close()
 
@@ -994,7 +970,7 @@ func TestPlexClient_GetOnDeckItems_RatingArray(t *testing.T) {
 			_, _ = w.Write([]byte(plexOnDeckRatingArrayJSON))
 			return
 		}
-		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{}`)) // No libraries
 	}))
 	defer srv.Close()
 
@@ -1003,7 +979,7 @@ func TestPlexClient_GetOnDeckItems_RatingArray(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOnDeckItems should succeed with Rating array present: %v", err)
 	}
-	if !onDeck[16320] {
+	if !onDeck[movieKey(16320)] {
 		t.Errorf("expected TMDb ID 16320 in on-deck map, got %v", onDeck)
 	}
 }
@@ -1017,7 +993,7 @@ func TestPlexClient_GetOnDeckItems_RequestsIncludeGuids(t *testing.T) {
 			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[]}}`))
 			return
 		}
-		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{}`)) // No libraries
 	}))
 	defer srv.Close()
 
@@ -1193,11 +1169,11 @@ func TestPlexClient_GetTMDbToRatingKeyMap(t *testing.T) {
 	if len(tmdbMap) != 2 {
 		t.Fatalf("Expected 2 entries, got %d", len(tmdbMap))
 	}
-	if tmdbMap[16320] != "101" {
-		t.Errorf("Expected TMDb 16320 → ratingKey '101', got %q", tmdbMap[16320])
+	if tmdbMap[movieKey(16320)] != "101" {
+		t.Errorf("Expected TMDb 16320 → ratingKey '101', got %q", tmdbMap[movieKey(16320)])
 	}
-	if tmdbMap[1437] != "102" {
-		t.Errorf("Expected TMDb 1437 → ratingKey '102', got %q", tmdbMap[1437])
+	if tmdbMap[movieKey(1437)] != "102" {
+		t.Errorf("Expected TMDb 1437 → ratingKey '102', got %q", tmdbMap[movieKey(1437)])
 	}
 }
 
@@ -1263,13 +1239,13 @@ func TestPlexClient_GetLabelMemberships_Success(t *testing.T) {
 	if len(labelMap) != 2 {
 		t.Fatalf("Expected 2 entries (items with labels), got %d", len(labelMap))
 	}
-	if labels := labelMap[16320]; len(labels) != 2 || labels[0] != "4K DV" || labels[1] != "Keep" {
+	if labels := labelMap[movieKey(16320)]; len(labels) != 2 || labels[0] != "4K DV" || labels[1] != "Keep" {
 		t.Errorf("Expected labels [4K DV, Keep] for TMDb 16320, got %v", labels)
 	}
-	if labels := labelMap[1437]; len(labels) != 1 || labels[0] != "Award Winner" {
+	if labels := labelMap[movieKey(1437)]; len(labels) != 1 || labels[0] != "Award Winner" {
 		t.Errorf("Expected labels [Award Winner] for TMDb 1437, got %v", labels)
 	}
-	if _, ok := labelMap[55555]; ok {
+	if _, ok := labelMap[movieKey(55555)]; ok {
 		t.Error("Item with no labels should not appear in label map")
 	}
 }
@@ -1788,7 +1764,7 @@ func TestPlexClient_GetBulkWatchData_MultiUserAggregation(t *testing.T) {
 		t.Fatalf("GetBulkWatchData should succeed: %v", err)
 	}
 
-	wd, ok := watchMap[16320]
+	wd, ok := watchMap[movieKey(16320)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 16320 in watch map")
 	}
@@ -1849,7 +1825,7 @@ func TestPlexClient_GetBulkWatchData_EpisodeAggregation(t *testing.T) {
 		t.Fatalf("GetBulkWatchData should succeed: %v", err)
 	}
 
-	wd, ok := watchMap[1437]
+	wd, ok := watchMap[showKey(1437)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 1437 (Firefly) in watch map")
 	}
@@ -1913,7 +1889,7 @@ func TestPlexClient_GetBulkWatchData_HistoryFallback(t *testing.T) {
 		t.Fatalf("GetBulkWatchData should succeed via fallback: %v", err)
 	}
 
-	wd, ok := watchMap[16320]
+	wd, ok := watchMap[movieKey(16320)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 16320 in watch map (fallback)")
 	}
@@ -1984,7 +1960,7 @@ func TestPlexClient_GetBulkWatchData_AccountsFallback(t *testing.T) {
 		t.Fatalf("GetBulkWatchData should succeed: %v", err)
 	}
 
-	wd, ok := watchMap[16320]
+	wd, ok := watchMap[movieKey(16320)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 16320 in watch map")
 	}
@@ -2035,7 +2011,7 @@ func TestPlexClient_GetBulkWatchData_UnwatchedItemsIncluded(t *testing.T) {
 	}
 
 	// Watched item
-	watched, ok := watchMap[16320]
+	watched, ok := watchMap[movieKey(16320)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 16320 in watch map")
 	}
@@ -2044,7 +2020,7 @@ func TestPlexClient_GetBulkWatchData_UnwatchedItemsIncluded(t *testing.T) {
 	}
 
 	// Unwatched item should have zero play count
-	unwatched, ok := watchMap[99999]
+	unwatched, ok := watchMap[movieKey(99999)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 99999 in watch map")
 	}

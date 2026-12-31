@@ -6,7 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"strings"
+	"strconv"
 
 	"capacitarr/internal/db"
 	"capacitarr/internal/events"
@@ -54,12 +54,13 @@ func NewPosterOverlayService(database *gorm.DB, bus *events.EventBus, cacheDir s
 // This prevents overlay stacking (downloading our own overlaid poster and
 // overlaying again) and ensures the cached original is always clean.
 func (s *PosterOverlayService) UpdateOverlay(item db.SunsetQueueItem, daysRemaining int, style string, deps PosterDeps) error {
-	if deps.Registry == nil || item.TmdbID == nil {
+	key := sunsetTMDbKey(item)
+	if deps.Registry == nil || key.IsZero() {
 		return nil
 	}
 
 	// ── Obtain the clean original poster ─────────────────────────────────
-	cacheKey := s.cacheKeyForCanonical(item)
+	cacheKey := canonicalPosterKey(key)
 	originalData, found, cacheErr := s.cache.Get(cacheKey)
 	if !found || cacheErr != nil {
 		// Download from the canonical source (*arr PosterURL → TMDb CDN)
@@ -97,7 +98,7 @@ func (s *PosterOverlayService) UpdateOverlay(item db.SunsetQueueItem, daysRemain
 	managers := deps.Registry.PosterManagers()
 	searchers := deps.Registry.NativeIDSearchers()
 	for integrationID, mgr := range managers {
-		nativeID, resolveErr := deps.Mapping.Resolve(*item.TmdbID, integrationID)
+		nativeID, resolveErr := deps.Mapping.Resolve(key, integrationID)
 		if resolveErr != nil {
 			continue
 		}
@@ -106,7 +107,7 @@ func (s *PosterOverlayService) UpdateOverlay(item db.SunsetQueueItem, daysRemain
 			// Layer 1: 404 recovery — native ID may be stale
 			if integrations.IsNotFoundError(err) {
 				if searcher, ok := searchers[integrationID]; ok {
-					if newID, reErr := deps.Mapping.InvalidateAndResolve(*item.TmdbID, integrationID, item.MediaName, searcher); reErr == nil {
+					if newID, reErr := deps.Mapping.InvalidateAndResolve(key, integrationID, item.MediaName, searcher); reErr == nil {
 						if retryErr := mgr.UploadPosterImage(newID, overlayData, "image/jpeg"); retryErr == nil {
 							s.bus.Publish(events.PosterOverlayAppliedEvent{
 								MediaName: item.MediaName, IntegrationID: integrationID,
@@ -140,12 +141,13 @@ func (s *PosterOverlayService) UpdateOverlay(item db.SunsetQueueItem, daysRemain
 // media servers. If no canonical cache exists, re-downloads from the *arr PosterURL.
 // Falls back to the media server's native RestorePosterImage as a last resort.
 func (s *PosterOverlayService) RestoreOriginal(item db.SunsetQueueItem, deps PosterDeps) error {
-	if deps.Registry == nil || item.TmdbID == nil {
+	key := sunsetTMDbKey(item)
+	if deps.Registry == nil || key.IsZero() {
 		return nil
 	}
 
 	// Get the clean original from canonical cache or re-download
-	cacheKey := s.cacheKeyForCanonical(item)
+	cacheKey := canonicalPosterKey(key)
 	originalData, found, cacheErr := s.cache.Get(cacheKey)
 	if !found || cacheErr != nil {
 		// Try re-downloading from the *arr PosterURL
@@ -164,7 +166,7 @@ func (s *PosterOverlayService) RestoreOriginal(item db.SunsetQueueItem, deps Pos
 	managers := deps.Registry.PosterManagers()
 	searchers := deps.Registry.NativeIDSearchers()
 	for integrationID, mgr := range managers {
-		nativeID, resolveErr := deps.Mapping.Resolve(*item.TmdbID, integrationID)
+		nativeID, resolveErr := deps.Mapping.Resolve(key, integrationID)
 		if resolveErr != nil {
 			continue
 		}
@@ -175,7 +177,7 @@ func (s *PosterOverlayService) RestoreOriginal(item db.SunsetQueueItem, deps Pos
 				// Layer 1: 404 recovery — native ID may be stale
 				if integrations.IsNotFoundError(err) {
 					if searcher, ok := searchers[integrationID]; ok {
-						if newID, reErr := deps.Mapping.InvalidateAndResolve(*item.TmdbID, integrationID, item.MediaName, searcher); reErr == nil {
+						if newID, reErr := deps.Mapping.InvalidateAndResolve(key, integrationID, item.MediaName, searcher); reErr == nil {
 							if mgr.UploadPosterImage(newID, originalData, "image/jpeg") == nil {
 								s.bus.Publish(events.PosterOverlayRestoredEvent{
 									MediaName: item.MediaName, IntegrationID: integrationID,
@@ -226,12 +228,13 @@ func (s *PosterOverlayService) setOverlayActive(item db.SunsetQueueItem, active 
 // demand" banner. Uses the canonical cached original — never downloads from the
 // media server. Called when a sunset item is saved due to score drop.
 func (s *PosterOverlayService) UpdateSavedOverlay(item db.SunsetQueueItem, deps PosterDeps) error {
-	if deps.Registry == nil || item.TmdbID == nil {
+	key := sunsetTMDbKey(item)
+	if deps.Registry == nil || key.IsZero() {
 		return nil
 	}
 
 	// Get the clean original from canonical cache or re-download
-	cacheKey := s.cacheKeyForCanonical(item)
+	cacheKey := canonicalPosterKey(key)
 	originalData, found, cacheErr := s.cache.Get(cacheKey)
 	if !found || cacheErr != nil {
 		if item.PosterURL == "" {
@@ -262,7 +265,7 @@ func (s *PosterOverlayService) UpdateSavedOverlay(item db.SunsetQueueItem, deps 
 	managers := deps.Registry.PosterManagers()
 	searchers := deps.Registry.NativeIDSearchers()
 	for integrationID, mgr := range managers {
-		nativeID, resolveErr := deps.Mapping.Resolve(*item.TmdbID, integrationID)
+		nativeID, resolveErr := deps.Mapping.Resolve(key, integrationID)
 		if resolveErr != nil {
 			continue
 		}
@@ -271,7 +274,7 @@ func (s *PosterOverlayService) UpdateSavedOverlay(item db.SunsetQueueItem, deps 
 			// Layer 1: 404 recovery — native ID may be stale
 			if integrations.IsNotFoundError(uploadErr) {
 				if searcher, ok := searchers[integrationID]; ok {
-					if newID, reErr := deps.Mapping.InvalidateAndResolve(*item.TmdbID, integrationID, item.MediaName, searcher); reErr == nil {
+					if newID, reErr := deps.Mapping.InvalidateAndResolve(key, integrationID, item.MediaName, searcher); reErr == nil {
 						if mgr.UploadPosterImage(newID, savedOverlay, "image/jpeg") == nil {
 							continue
 						}
@@ -342,8 +345,8 @@ func (s *PosterOverlayService) RestoreAll(_ *SunsetService, deps PosterDeps) (in
 	return restored, nil
 }
 
-// ValidateCache checks that cached originals exist on disk for all items with
-// active poster overlays. Logs warnings for missing cache entries.
+// ValidateCache checks that the originals of all items with an active poster
+// overlay are cached and logs a warning for missing ones.
 // Called at startup — does not require the integration registry.
 func (s *PosterOverlayService) ValidateCache() {
 	var items []db.SunsetQueueItem
@@ -356,41 +359,18 @@ func (s *PosterOverlayService) ValidateCache() {
 	if len(items) == 0 {
 		return
 	}
+	s.renameUntypedOriginals(items)
 
-	// List all cached files and build a lookup set
-	cachedKeys, err := s.cache.ListAll()
-	if err != nil {
-		slog.Error("Failed to list poster cache directory",
-			"component", "services", "error", err)
-		return
-	}
-	cachedSet := make(map[string]bool, len(cachedKeys))
-	for _, k := range cachedKeys {
-		cachedSet[k] = true
-	}
-
-	// Check each active-overlay item. Since we don't know which integration ID
-	// was used, we check whether ANY cache key matches this item's TMDb ID.
-	// Cache keys are formatted as "{integrationID}_{tmdbID}_orig.jpg".
 	missing := 0
 	for _, item := range items {
-		if item.TmdbID == nil {
+		key := sunsetTMDbKey(item)
+		if key.IsZero() || s.cache.Has(canonicalPosterKey(key)) {
 			continue
 		}
-		tmdbStr := fmt.Sprintf("_%d_", *item.TmdbID)
-		found := false
-		for _, k := range cachedKeys {
-			if len(k) > 0 && strings.Contains(k, tmdbStr) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			missing++
-			slog.Warn("Poster cache missing for item with active overlay",
-				"component", "services", "mediaName", item.MediaName,
-				"tmdbId", *item.TmdbID, "cacheDir", s.cache.Dir())
-		}
+		missing++
+		slog.Warn("Poster cache missing for item with active overlay",
+			"component", "services", "mediaName", item.MediaName,
+			"tmdb", key, "cacheDir", s.cache.Dir())
 	}
 
 	if missing > 0 {
@@ -403,14 +383,43 @@ func (s *PosterOverlayService) ValidateCache() {
 	}
 }
 
-// cacheKeyForCanonical generates a cache key for the canonical (TMDb CDN)
-// original poster. Not tied to any specific media server integration.
-func (s *PosterOverlayService) cacheKeyForCanonical(item db.SunsetQueueItem) string {
-	tmdbID := 0
-	if item.TmdbID != nil {
-		tmdbID = *item.TmdbID
+// renameUntypedOriginals gives originals cached by v4.1.0 and earlier their current
+// name. The old name had only the TMDb ID, so a movie and a show could share it. Such
+// a file may show either of them: it is deleted, and the originals are downloaded again.
+func (s *PosterOverlayService) renameUntypedOriginals(items []db.SunsetQueueItem) {
+	owners := make(map[int]map[integrations.TMDbKey]bool)
+	for _, item := range items {
+		if key := sunsetTMDbKey(item); !key.IsZero() {
+			if owners[key.ID] == nil {
+				owners[key.ID] = make(map[integrations.TMDbKey]bool)
+			}
+			owners[key.ID][key] = true
+		}
 	}
-	return poster.CacheKey(0, tmdbID, "canonical")
+	for id, keys := range owners {
+		oldName := poster.CacheKey(0, strconv.Itoa(id), "canonical")
+		if !s.cache.Has(oldName) {
+			continue
+		}
+		var err error
+		if len(keys) > 1 {
+			err = s.cache.Delete(oldName)
+		} else {
+			for key := range keys {
+				err = s.cache.Rename(oldName, canonicalPosterKey(key))
+			}
+		}
+		if err != nil {
+			slog.Error("Failed to update the name of a cached poster",
+				"component", "services", "file", oldName, "error", err)
+		}
+	}
+}
+
+// canonicalPosterKey returns the cache key of the original poster from the *arr app.
+// It is the same for all media servers.
+func canonicalPosterKey(key integrations.TMDbKey) string {
+	return poster.CacheKey(0, key.String(), "canonical")
 }
 
 // downloadPoster fetches a poster image from a URL (typically TMDb CDN).

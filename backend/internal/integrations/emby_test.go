@@ -96,6 +96,7 @@ func TestEmbyClient_GetBulkWatchDataForUser(t *testing.T) {
 			"Items": [
 				{
 					"Name": "Serenity",
+					"Type":"Movie",
 					"DateCreated": "2024-09-01T10:00:00Z",
 					"ProviderIds": {"Tmdb": "16320"},
 					"UserData": {
@@ -106,6 +107,7 @@ func TestEmbyClient_GetBulkWatchDataForUser(t *testing.T) {
 				},
 				{
 					"Name": "Serenity 2",
+					"Type":"Movie",
 					"ProviderIds": {"Tmdb": "99999"},
 					"UserData": {
 						"PlayCount": 2,
@@ -115,6 +117,7 @@ func TestEmbyClient_GetBulkWatchDataForUser(t *testing.T) {
 				},
 				{
 					"Name": "Unwatched Movie",
+					"Type":"Movie",
 					"DateCreated": "2024-12-25T08:00:00Z",
 					"ProviderIds": {"Tmdb": "55555"},
 					"UserData": {
@@ -139,7 +142,7 @@ func TestEmbyClient_GetBulkWatchDataForUser(t *testing.T) {
 	}
 
 	// Check Serenity (keyed by TMDb ID)
-	movie, ok := data[16320]
+	movie, ok := data[movieKey(16320)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 16320 in result")
 	}
@@ -162,7 +165,7 @@ func TestEmbyClient_GetBulkWatchDataForUser(t *testing.T) {
 	}
 
 	// Item without DateCreated
-	movie2, ok := data[99999]
+	movie2, ok := data[movieKey(99999)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 99999 in result")
 	}
@@ -171,7 +174,7 @@ func TestEmbyClient_GetBulkWatchDataForUser(t *testing.T) {
 	}
 
 	// Check unwatched movie
-	unwatched, ok := data[55555]
+	unwatched, ok := data[movieKey(55555)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 55555 in result")
 	}
@@ -199,8 +202,8 @@ func TestEmbyClient_GetBulkWatchDataForUser_Pagination(t *testing.T) {
 			// First page: return 2 items with TotalRecordCount=3 to trigger pagination
 			_, _ = w.Write([]byte(`{
 				"Items": [
-					{"Name": "Movie A", "ProviderIds": {"Tmdb": "111"}, "UserData": {"PlayCount": 1, "Played": true}},
-					{"Name": "Movie B", "ProviderIds": {"Tmdb": "222"}, "UserData": {"PlayCount": 2, "Played": true}}
+					{"Name": "Movie A", "Type": "Movie", "ProviderIds": {"Tmdb": "111"}, "UserData": {"PlayCount": 1, "Played": true}},
+					{"Name": "Movie B", "Type": "Movie", "ProviderIds": {"Tmdb": "222"}, "UserData": {"PlayCount": 2, "Played": true}}
 				],
 				"TotalRecordCount": 3
 			}`))
@@ -208,7 +211,7 @@ func TestEmbyClient_GetBulkWatchDataForUser_Pagination(t *testing.T) {
 			// Second page: final item
 			_, _ = w.Write([]byte(`{
 				"Items": [
-					{"Name": "Movie C", "ProviderIds": {"Tmdb": "333"}, "UserData": {"PlayCount": 0, "Played": false}}
+					{"Name": "Movie C", "Type": "Movie", "ProviderIds": {"Tmdb": "333"}, "UserData": {"PlayCount": 0, "Played": false}}
 				],
 				"TotalRecordCount": 3
 			}`))
@@ -224,10 +227,10 @@ func TestEmbyClient_GetBulkWatchDataForUser_Pagination(t *testing.T) {
 	if len(data) != 3 {
 		t.Fatalf("Expected 3 entries after pagination, got %d", len(data))
 	}
-	if _, ok := data[111]; !ok {
+	if _, ok := data[movieKey(111)]; !ok {
 		t.Error("Expected TMDb ID 111 key")
 	}
-	if _, ok := data[333]; !ok {
+	if _, ok := data[movieKey(333)]; !ok {
 		t.Error("Expected TMDb ID 333 key")
 	}
 }
@@ -237,8 +240,8 @@ func TestEmbyClient_GetBulkWatchDataForUser_DuplicateTMDbKeepsHigherPlayCount(t 
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{
 			"Items": [
-				{"Name": "Serenity", "ProviderIds": {"Tmdb": "16320"}, "UserData": {"PlayCount": 1, "Played": true}},
-				{"Name": "Serenity (Special Edition)", "ProviderIds": {"Tmdb": "16320"}, "UserData": {"PlayCount": 5, "Played": true}}
+				{"Name": "Serenity", "Type": "Movie", "ProviderIds": {"Tmdb": "16320"}, "UserData": {"PlayCount": 1, "Played": true}},
+				{"Name": "Serenity (Special Edition)", "Type": "Movie", "ProviderIds": {"Tmdb": "16320"}, "UserData": {"PlayCount": 5, "Played": true}}
 			],
 			"TotalRecordCount": 2
 		}`))
@@ -250,7 +253,7 @@ func TestEmbyClient_GetBulkWatchDataForUser_DuplicateTMDbKeepsHigherPlayCount(t 
 	if err != nil {
 		t.Fatalf("GetBulkWatchDataForUser should succeed: %v", err)
 	}
-	movie, ok := data[16320]
+	movie, ok := data[movieKey(16320)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 16320 key")
 	}
@@ -282,8 +285,8 @@ func TestEmbyClient_GetBulkWatchDataForUser_SkipsMissingTMDbID(t *testing.T) {
 		_, _ = w.Write([]byte(`{
 			"Items": [
 				{"Name": "No Provider IDs", "UserData": {"PlayCount": 1, "Played": true}},
-				{"Name": "Only IMDB", "ProviderIds": {"Imdb": "tt1234567"}, "UserData": {"PlayCount": 2, "Played": true}},
-				{"Name": "Serenity", "ProviderIds": {"Tmdb": "16320"}, "UserData": {"PlayCount": 3, "Played": true}}
+				{"Name": "Only IMDB", "Type": "Movie", "ProviderIds": {"Imdb": "tt1234567"}, "UserData": {"PlayCount": 2, "Played": true}},
+				{"Name": "Serenity", "Type": "Movie", "ProviderIds": {"Tmdb": "16320"}, "UserData": {"PlayCount": 3, "Played": true}}
 			],
 			"TotalRecordCount": 3
 		}`))
@@ -299,7 +302,7 @@ func TestEmbyClient_GetBulkWatchDataForUser_SkipsMissingTMDbID(t *testing.T) {
 	if len(data) != 1 {
 		t.Fatalf("Expected 1 entry (missing TMDb IDs skipped), got %d", len(data))
 	}
-	if _, ok := data[16320]; !ok {
+	if _, ok := data[movieKey(16320)]; !ok {
 		t.Error("Expected TMDb ID 16320 key")
 	}
 }
@@ -364,7 +367,7 @@ func TestEmbyClient_GetBulkWatchDataForUser_EpisodeAggregation(t *testing.T) {
 	}
 
 	// Series should have episode-level watch data promoted
-	series, ok := data[1437]
+	series, ok := data[showKey(1437)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 1437 (Firefly) in data map")
 	}
@@ -383,7 +386,7 @@ func TestEmbyClient_GetBulkWatchDataForUser_EpisodeAggregation(t *testing.T) {
 	}
 
 	// Movie should be unaffected by episode pass
-	movie, ok := data[16320]
+	movie, ok := data[movieKey(16320)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 16320 (Serenity) in data map")
 	}
@@ -501,8 +504,8 @@ func TestEmbyClient_GetFavoritedItems(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{
 				"Items": [
-					{"Name": "Serenity", "ProviderIds": {"Tmdb": "16320"}},
-					{"Name": "Firefly", "ProviderIds": {"Tmdb": "1437"}}
+					{"Name": "Serenity", "Type": "Movie", "ProviderIds": {"Tmdb": "16320"}},
+					{"Name": "Firefly", "Type": "Series", "ProviderIds": {"Tmdb": "1437"}}
 				],
 				"TotalRecordCount": 2
 			}`))
@@ -520,10 +523,10 @@ func TestEmbyClient_GetFavoritedItems(t *testing.T) {
 	if len(favs) != 2 {
 		t.Fatalf("Expected 2 favorited items, got %d", len(favs))
 	}
-	if !favs[16320] {
+	if !favs[movieKey(16320)] {
 		t.Error("Expected TMDb ID 16320 (Serenity) in favorites map")
 	}
-	if !favs[1437] {
+	if !favs[showKey(1437)] {
 		t.Error("Expected TMDb ID 1437 (Firefly) in favorites map")
 	}
 }
@@ -556,8 +559,8 @@ func TestEmbyClient_GetFavoritedItems_SkipsMissingTMDbID(t *testing.T) {
 			_, _ = w.Write([]byte(`{
 				"Items": [
 					{"Name": "No IDs"},
-					{"Name": "Only IMDB", "ProviderIds": {"Imdb": "tt1234567"}},
-					{"Name": "Serenity", "ProviderIds": {"Tmdb": "16320"}}
+					{"Name": "Only IMDB", "Type": "Movie", "ProviderIds": {"Imdb": "tt1234567"}},
+					{"Name": "Serenity", "Type": "Movie", "ProviderIds": {"Tmdb": "16320"}}
 				],
 				"TotalRecordCount": 3
 			}`))
@@ -575,7 +578,7 @@ func TestEmbyClient_GetFavoritedItems_SkipsMissingTMDbID(t *testing.T) {
 	if len(favs) != 1 {
 		t.Fatalf("Expected 1 favorite (missing TMDb IDs skipped), got %d", len(favs))
 	}
-	if !favs[16320] {
+	if !favs[movieKey(16320)] {
 		t.Error("Expected TMDb ID 16320 in favorites map")
 	}
 }
@@ -607,6 +610,7 @@ func TestEmbyClient_GetBulkWatchData_MultiUserAggregation(t *testing.T) {
 				"Items": [
 					{
 						"Name":"Serenity",
+						"Type":"Movie",
 						"ProviderIds":{"Tmdb":"16320"},
 						"UserData":{"PlayCount":3,"LastPlayedDate":"2024-01-15T20:30:00Z","Played":true}
 					}
@@ -618,6 +622,7 @@ func TestEmbyClient_GetBulkWatchData_MultiUserAggregation(t *testing.T) {
 				"Items": [
 					{
 						"Name":"Serenity",
+						"Type":"Movie",
 						"ProviderIds":{"Tmdb":"16320"},
 						"UserData":{"PlayCount":2,"LastPlayedDate":"2024-02-20T15:00:00Z","Played":true}
 					}
@@ -636,7 +641,7 @@ func TestEmbyClient_GetBulkWatchData_MultiUserAggregation(t *testing.T) {
 		t.Fatalf("GetBulkWatchData should succeed: %v", err)
 	}
 
-	movie, ok := data[16320]
+	movie, ok := data[movieKey(16320)]
 	if !ok {
 		t.Fatal("Expected TMDb ID 16320 in aggregated data")
 	}
@@ -669,14 +674,14 @@ func TestEmbyClient_GetWatchlistItems_MultiUserUnion(t *testing.T) {
 		case "/Users/user-1/Items":
 			_, _ = w.Write([]byte(`{
 				"Items": [
-					{"Name":"Serenity","ProviderIds":{"Tmdb":"16320"}}
+					{"Name":"Serenity", "Type": "Movie","ProviderIds":{"Tmdb":"16320"}}
 				],
 				"TotalRecordCount": 1
 			}`))
 		case "/Users/user-2/Items":
 			_, _ = w.Write([]byte(`{
 				"Items": [
-					{"Name":"Firefly","ProviderIds":{"Tmdb":"1437"}}
+					{"Name":"Firefly", "Type": "Series","ProviderIds":{"Tmdb":"1437"}}
 				],
 				"TotalRecordCount": 1
 			}`))
@@ -695,10 +700,10 @@ func TestEmbyClient_GetWatchlistItems_MultiUserUnion(t *testing.T) {
 	if len(favs) != 2 {
 		t.Fatalf("Expected 2 watchlist items (union), got %d", len(favs))
 	}
-	if !favs[16320] {
+	if !favs[movieKey(16320)] {
 		t.Error("Expected TMDb ID 16320 (Serenity) in watchlist")
 	}
-	if !favs[1437] {
+	if !favs[showKey(1437)] {
 		t.Error("Expected TMDb ID 1437 (Firefly) in watchlist")
 	}
 }
@@ -867,10 +872,10 @@ func TestEmbyClient_GetLabelMemberships_Success(t *testing.T) {
 	if len(labelMap) != 2 {
 		t.Fatalf("Expected 2 entries (items with tags), got %d", len(labelMap))
 	}
-	if labels := labelMap[16320]; len(labels) != 2 || labels[0] != "4K DV" || labels[1] != "Keep" {
+	if labels := labelMap[movieKey(16320)]; len(labels) != 2 || labels[0] != "4K DV" || labels[1] != "Keep" {
 		t.Errorf("Expected tags [4K DV, Keep] for TMDb 16320, got %v", labels)
 	}
-	if labels := labelMap[1437]; len(labels) != 1 || labels[0] != "Award Winner" {
+	if labels := labelMap[showKey(1437)]; len(labels) != 1 || labels[0] != "Award Winner" {
 		t.Errorf("Expected tags [Award Winner] for TMDb 1437, got %v", labels)
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"capacitarr/internal/db"
 	"capacitarr/internal/events"
 	"capacitarr/internal/integrations"
-	"capacitarr/internal/poster"
 
 	"gorm.io/gorm"
 )
@@ -649,7 +648,7 @@ func TestBulkQueueSunset_AppliesPosterOnCreate(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("seed mapping: %v", err)
 	}
-	if err := overlay.cache.Store(poster.CacheKey(0, tmdbID, "canonical"), createTestPosterJPEG(300, 450)); err != nil {
+	if err := overlay.cache.Store(canonicalPosterKey(integrations.NewTMDbKey(integrations.MediaTypeMovie, tmdbID)), createTestPosterJPEG(300, 450)); err != nil {
 		t.Fatalf("seed poster cache: %v", err)
 	}
 
@@ -701,7 +700,7 @@ func TestQueueSunset_AppliesPosterOnCreate(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("seed mapping: %v", err)
 	}
-	if err := overlay.cache.Store(poster.CacheKey(0, tmdbID, "canonical"), createTestPosterJPEG(300, 450)); err != nil {
+	if err := overlay.cache.Store(canonicalPosterKey(integrations.NewTMDbKey(integrations.MediaTypeMovie, tmdbID)), createTestPosterJPEG(300, 450)); err != nil {
 		t.Fatalf("seed poster cache: %v", err)
 	}
 

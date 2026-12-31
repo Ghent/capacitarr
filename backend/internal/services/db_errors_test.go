@@ -100,7 +100,7 @@ func TestPosterOverlay_FailedFlagWriteIsAnError(t *testing.T) {
 		t.Errorf("RestoreOriginal error = %v, want the database error", err)
 	}
 	// The restore is tried again, so the original must still be cached.
-	if _, found, err := svc.cache.Get(svc.cacheKeyForCanonical(item)); err != nil || !found {
+	if _, found, err := svc.cache.Get(canonicalPosterKey(sunsetTMDbKey(item))); err != nil || !found {
 		t.Errorf("cached original: found = %v, err = %v", found, err)
 	}
 }

@@ -15,7 +15,7 @@ import (
 )
 
 // ErrMappingNotFound is returned when a TMDb→NativeID mapping does not exist
-// in the database for the requested (tmdbID, integrationID) pair.
+// in the database for the requested (TMDb key, integrationID) pair.
 var ErrMappingNotFound = errors.New("mapping not found")
 
 // MappingService manages persistent TMDb ID → media server native ID mappings.
@@ -34,12 +34,12 @@ func NewMappingService(database *gorm.DB, bus *events.EventBus) *MappingService 
 	return &MappingService{db: database}
 }
 
-// Resolve returns the native ID for a TMDb ID on a specific media server.
+// Resolve returns the native ID for a movie or show on a specific media server.
 // Returns ErrMappingNotFound if no mapping exists. This is a DB-only lookup
 // with no external API calls.
-func (s *MappingService) Resolve(tmdbID int, integrationID uint) (string, error) {
+func (s *MappingService) Resolve(key integrations.TMDbKey, integrationID uint) (string, error) {
 	var m db.MediaServerMapping
-	err := s.db.Where("tmdb_id = ? AND integration_id = ?", tmdbID, integrationID).First(&m).Error
+	err := s.db.Where("tmdb_id = ? AND media_type = ? AND integration_id = ?", key.ID, key.Kind, integrationID).First(&m).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", ErrMappingNotFound
 	}
@@ -76,10 +76,11 @@ func (s *MappingService) BulkUpsert(mappings []db.MediaServerMapping) error {
 		err := s.db.Clauses(clause.OnConflict{
 			Columns: []clause.Column{
 				{Name: "tmdb_id"},
+				{Name: "media_type"},
 				{Name: "integration_id"},
 			},
 			DoUpdates: clause.AssignmentColumns([]string{
-				"native_id", "media_type", "title", "updated_at",
+				"native_id", "title", "updated_at",
 			}),
 		}).Create(&batch).Error
 		if err != nil {
@@ -151,10 +152,10 @@ func (s *MappingService) GarbageCollect(maxAge time.Duration) (int64, error) {
 	return totalDeleted, nil
 }
 
-// Invalidate deletes the mapping for a specific (tmdbID, integrationID) pair.
+// Invalidate deletes the mapping for a specific (TMDb key, integrationID) pair.
 // Used by Layer 1 (passive 404 verification) when a native ID is detected as stale.
-func (s *MappingService) Invalidate(tmdbID int, integrationID uint) error {
-	result := s.db.Where("tmdb_id = ? AND integration_id = ?", tmdbID, integrationID).
+func (s *MappingService) Invalidate(key integrations.TMDbKey, integrationID uint) error {
+	result := s.db.Where("tmdb_id = ? AND media_type = ? AND integration_id = ?", key.ID, key.Kind, integrationID).
 		Delete(&db.MediaServerMapping{})
 	if result.Error != nil {
 		return fmt.Errorf("invalidate mapping: %w", result.Error)
@@ -165,11 +166,11 @@ func (s *MappingService) Invalidate(tmdbID int, integrationID uint) error {
 // InvalidateAndResolve deletes a stale mapping and attempts to re-discover
 // the native ID via targeted search. Used by Layer 1 (passive 404 verification)
 // when a poster upload or label operation gets a 404 from the media server.
-func (s *MappingService) InvalidateAndResolve(tmdbID int, integrationID uint, title string, searcher integrations.NativeIDSearcher) (string, error) {
+func (s *MappingService) InvalidateAndResolve(key integrations.TMDbKey, integrationID uint, title string, searcher integrations.NativeIDSearcher) (string, error) {
 	// Delete the stale mapping
-	if err := s.Invalidate(tmdbID, integrationID); err != nil {
+	if err := s.Invalidate(key, integrationID); err != nil {
 		slog.Warn("Failed to invalidate stale mapping",
-			"component", "services", "tmdbID", tmdbID, "integrationID", integrationID, "error", err)
+			"component", "services", "tmdb", key, "integrationID", integrationID, "error", err)
 	}
 
 	if searcher == nil || title == "" {
@@ -177,21 +178,22 @@ func (s *MappingService) InvalidateAndResolve(tmdbID int, integrationID uint, ti
 	}
 
 	// Attempt targeted search
-	nativeID, searchErr := searcher.SearchByTMDbID(title, tmdbID)
+	nativeID, searchErr := searcher.SearchByTMDbID(title, key)
 	if searchErr != nil {
 		return "", ErrMappingNotFound
 	}
 
 	// Store the new mapping
 	mapping := db.MediaServerMapping{
-		TmdbID:        tmdbID,
+		TmdbID:        key.ID,
+		MediaType:     string(key.Kind),
 		IntegrationID: integrationID,
 		NativeID:      nativeID,
 		Title:         title,
 	}
 	if upsertErr := s.BulkUpsert([]db.MediaServerMapping{mapping}); upsertErr != nil {
 		slog.Warn("Failed to store re-discovered mapping",
-			"component", "services", "tmdbID", tmdbID, "integrationID", integrationID, "error", upsertErr)
+			"component", "services", "tmdb", key, "integrationID", integrationID, "error", upsertErr)
 	}
 
 	return nativeID, nil

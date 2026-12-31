@@ -5,11 +5,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // Cache stores original poster images on the filesystem so they can be
-// restored after overlay removal. Keyed by "{integrationID}_{tmdbID}_{hash}.jpg".
+// restored after overlay removal. Keyed by "{integrationID}_{media}_{hash}.jpg".
 type Cache struct {
 	dir string
 }
@@ -23,9 +22,10 @@ func NewCache(dir string) (*Cache, error) {
 	return &Cache{dir: dir}, nil
 }
 
-// CacheKey generates a filesystem-safe key for a poster.
-func CacheKey(integrationID uint, tmdbID int, contentHash string) string {
-	return fmt.Sprintf("%d_%d_%s.jpg", integrationID, tmdbID, contentHash)
+// CacheKey generates a filesystem-safe key for a poster. media identifies the movie
+// or show, for example "movie_16320".
+func CacheKey(integrationID uint, media, contentHash string) string {
+	return fmt.Sprintf("%d_%s_%s.jpg", integrationID, media, contentHash)
 }
 
 // Store saves poster image data to the cache.
@@ -52,6 +52,14 @@ func (c *Cache) Get(key string) ([]byte, bool, error) {
 	return data, true, nil
 }
 
+// Rename moves a cached poster to another key.
+func (c *Cache) Rename(oldKey, newKey string) error {
+	if err := os.Rename(filepath.Join(c.dir, oldKey), filepath.Join(c.dir, newKey)); err != nil {
+		return fmt.Errorf("rename poster cache %s: %w", oldKey, err)
+	}
+	return nil
+}
+
 // Delete removes a cached poster.
 func (c *Cache) Delete(key string) error {
 	path := filepath.Join(c.dir, key)
@@ -66,22 +74,6 @@ func (c *Cache) Has(key string) bool {
 	path := filepath.Join(c.dir, key)
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-// ListAll returns all cache entry keys (filenames without directory).
-func (c *Cache) ListAll() ([]string, error) {
-	entries, err := os.ReadDir(c.dir)
-	if err != nil {
-		return nil, fmt.Errorf("list poster cache: %w", err)
-	}
-
-	var keys []string
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".jpg") {
-			keys = append(keys, entry.Name())
-		}
-	}
-	return keys, nil
 }
 
 // Dir returns the cache directory path.

@@ -521,17 +521,26 @@ func (s *SunsetService) MigrateLabel(oldLabel, newLabel string, registry *integr
 
 // ─── Internal helpers ───────────────────────────────────────────────────────
 
+// sunsetTMDbKey returns the TMDb key of a queued item, zero if it has none.
+func sunsetTMDbKey(item db.SunsetQueueItem) integrations.TMDbKey {
+	if item.TmdbID == nil {
+		return integrations.TMDbKey{}
+	}
+	return integrations.TMDbKeyOf(integrations.MediaType(item.MediaType), *item.TmdbID)
+}
+
 // applyLabel applies the sunset label to an item across all LabelManager-capable
 // media servers. Returns true if at least one media server succeeded.
 // Errors are logged but not propagated (label is best-effort).
 func (s *SunsetService) applyLabel(item db.SunsetQueueItem, label string, registry *integrations.IntegrationRegistry, mapping *MappingService) bool {
-	if registry == nil || item.TmdbID == nil || mapping == nil {
+	key := sunsetTMDbKey(item)
+	if registry == nil || key.IsZero() || mapping == nil {
 		return false
 	}
 	anySuccess := false
 	searchers := registry.NativeIDSearchers()
 	for integrationID, mgr := range registry.LabelManagers() {
-		nativeID, err := mapping.Resolve(*item.TmdbID, integrationID)
+		nativeID, err := mapping.Resolve(key, integrationID)
 		if err != nil {
 			continue
 		}
@@ -539,7 +548,7 @@ func (s *SunsetService) applyLabel(item db.SunsetQueueItem, label string, regist
 			// Layer 1: 404 recovery — native ID may be stale
 			if integrations.IsNotFoundError(err) {
 				if searcher, ok := searchers[integrationID]; ok {
-					if newID, reErr := mapping.InvalidateAndResolve(*item.TmdbID, integrationID, item.MediaName, searcher); reErr == nil {
+					if newID, reErr := mapping.InvalidateAndResolve(key, integrationID, item.MediaName, searcher); reErr == nil {
 						if mgr.AddLabel(newID, label) == nil {
 							anySuccess = true
 							s.bus.Publish(events.SunsetLabelAppliedEvent{
@@ -570,12 +579,13 @@ func (s *SunsetService) applyLabel(item db.SunsetQueueItem, label string, regist
 // removeLabel removes the sunset label from an item across all LabelManager-capable
 // media servers.
 func (s *SunsetService) removeLabel(item db.SunsetQueueItem, label string, registry *integrations.IntegrationRegistry, mapping *MappingService) {
-	if registry == nil || item.TmdbID == nil || mapping == nil {
+	key := sunsetTMDbKey(item)
+	if registry == nil || key.IsZero() || mapping == nil {
 		return
 	}
 	searchers := registry.NativeIDSearchers()
 	for integrationID, mgr := range registry.LabelManagers() {
-		nativeID, err := mapping.Resolve(*item.TmdbID, integrationID)
+		nativeID, err := mapping.Resolve(key, integrationID)
 		if err != nil {
 			continue
 		}
@@ -583,7 +593,7 @@ func (s *SunsetService) removeLabel(item db.SunsetQueueItem, label string, regis
 			// Layer 1: 404 recovery — native ID may be stale
 			if integrations.IsNotFoundError(err) {
 				if searcher, ok := searchers[integrationID]; ok {
-					if newID, reErr := mapping.InvalidateAndResolve(*item.TmdbID, integrationID, item.MediaName, searcher); reErr == nil {
+					if newID, reErr := mapping.InvalidateAndResolve(key, integrationID, item.MediaName, searcher); reErr == nil {
 						if mgr.RemoveLabel(newID, label) == nil {
 							s.bus.Publish(events.SunsetLabelRemovedEvent{
 								MediaName: item.MediaName, IntegrationID: integrationID, Label: label,

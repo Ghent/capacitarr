@@ -69,13 +69,13 @@ type jellystatLibraryItem struct {
 
 // GetBulkWatchStats fetches all library items with watch statistics from Jellystat.
 // Since Jellystat tracks items by Jellyfin Item ID, TMDb resolution requires the
-// jellyfinIDToTMDbID map (built from JellyfinClient's ProviderIDs during the same
+// jellyfinIDToTMDbKey map (built from JellyfinClient's ProviderIDs during the same
 // poll cycle). Returns a map keyed by TMDb ID.
-func (j *JellystatClient) GetBulkWatchStats(jellyfinIDToTMDbID map[string]int) (map[int]*WatchData, error) {
-	if len(jellyfinIDToTMDbID) == 0 {
+func (j *JellystatClient) GetBulkWatchStats(jellyfinIDToTMDbKey map[string]TMDbKey) (map[TMDbKey]*WatchData, error) {
+	if len(jellyfinIDToTMDbKey) == 0 {
 		slog.Debug("Jellystat bulk watch stats skipped — no Jellyfin ID→TMDb ID mappings available",
 			"component", "jellystat")
-		return make(map[int]*WatchData), nil
+		return make(map[TMDbKey]*WatchData), nil
 	}
 
 	body, err := j.doRequest("/api/getItemsWithStats")
@@ -88,12 +88,12 @@ func (j *JellystatClient) GetBulkWatchStats(jellyfinIDToTMDbID map[string]int) (
 		return nil, fmt.Errorf("failed to parse Jellystat items: %w", err)
 	}
 
-	result := make(map[int]*WatchData)
+	result := make(map[TMDbKey]*WatchData)
 	skippedNoMapping := 0
 
 	for _, item := range items {
-		tmdbID, ok := jellyfinIDToTMDbID[item.ID]
-		if !ok || tmdbID == 0 {
+		key, ok := jellyfinIDToTMDbKey[item.ID]
+		if !ok {
 			skippedNoMapping++
 			continue
 		}
@@ -121,12 +121,12 @@ func (j *JellystatClient) GetBulkWatchStats(jellyfinIDToTMDbID map[string]int) (
 		}
 
 		// Merge: keep higher play count if duplicate TMDb ID (shouldn't happen normally)
-		if existing, ok := result[tmdbID]; ok {
+		if existing, ok := result[key]; ok {
 			if wd.PlayCount > existing.PlayCount {
-				result[tmdbID] = wd
+				result[key] = wd
 			}
 		} else {
-			result[tmdbID] = wd
+			result[key] = wd
 		}
 	}
 
