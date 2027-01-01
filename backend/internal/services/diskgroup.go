@@ -481,27 +481,31 @@ func (s *DiskGroupService) ReconcileActiveDisks(active map[db.DiskID]bool) (int6
 // Called by the poller after upserting disk groups to track which integrations
 // use each one. Links of offline integrations stay as they are, because nothing
 // shows whether those still use the disk.
+//
+// If it fails, all links stay as they were. Without its link, an integration seems to
+// have no disk group, and a manual delete would ignore the mode of its disk.
 func (s *DiskGroupService) SyncIntegrationLinks(diskGroupID uint, integrationIDs []uint, offline ...uint) error {
-	stale := s.db.Where("disk_group_id = ?", diskGroupID)
-	if len(offline) > 0 {
-		stale = stale.Where("integration_id NOT IN ?", offline)
-	}
-	if err := stale.Delete(&db.DiskGroupIntegration{}).Error; err != nil {
-		return fmt.Errorf("failed to clear integration links for disk group %d: %w", diskGroupID, err)
-	}
-
-	// Insert new links
-	for _, intID := range integrationIDs {
-		link := db.DiskGroupIntegration{
-			DiskGroupID:   diskGroupID,
-			IntegrationID: intID,
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		stale := tx.Where("disk_group_id = ?", diskGroupID)
+		if len(offline) > 0 {
+			stale = stale.Where("integration_id NOT IN ?", offline)
 		}
-		if err := s.db.Create(&link).Error; err != nil {
-			return fmt.Errorf("failed to create integration link (dg=%d, int=%d): %w", diskGroupID, intID, err)
+		if err := stale.Delete(&db.DiskGroupIntegration{}).Error; err != nil {
+			return fmt.Errorf("failed to clear integration links for disk group %d: %w", diskGroupID, err)
 		}
-	}
 
-	return nil
+		// Insert new links
+		for _, intID := range integrationIDs {
+			link := db.DiskGroupIntegration{
+				DiskGroupID:   diskGroupID,
+				IntegrationID: intID,
+			}
+			if err := tx.Create(&link).Error; err != nil {
+				return fmt.Errorf("failed to create integration link (dg=%d, int=%d): %w", diskGroupID, intID, err)
+			}
+		}
+		return nil
+	})
 }
 
 // DiskGroupWithIntegrations is a disk group enriched with its associated integration info.
