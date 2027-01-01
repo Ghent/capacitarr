@@ -31,7 +31,7 @@ Every notification event has a fixed tier. A channel receives an event if its le
 | Cycle Digest | Normal | Summary of each engine run with stats and disk usage |
 | Update Available | Normal | A newer Capacitarr release was detected on GitHub |
 | Server Started | Normal | Capacitarr has started and is ready to accept requests |
-| Dry-Run Digest | Verbose | Cycle digest for dry-run mode engine runs |
+| Dry-Run Digest | Verbose | Cycle digest if all disk groups are in dry-run mode |
 | Integration Recovery | Verbose | An integration has recovered from a previous failure |
 
 ### Modes and Notification Routing
@@ -39,7 +39,7 @@ Every notification event has a fixed tier. A channel receives an event if its le
 Execution modes (auto, approval, sunset, dry-run) are **not** separate notification categories. The mode determines the **content** of a digest (title, description, stats) but not whether it gets sent. Routing is determined solely by the channel's notification level and the event's tier:
 
 - **Auto**, **approval**, and **sunset** cycle digests all map to the `cycle_digest` event (tier: Normal)
-- **Dry-run** cycle digests map to the `dry_run_digest` event (tier: Verbose)
+- **Dry-run** cycle digests map to the `dry_run_digest` event (tier: Verbose). A digest is only a dry-run digest if all disk groups are in dry-run mode
 - **Sunset escalation** fires as a `threshold_breached` alert (tier: Critical) — not a separate sunset event
 - **Sunset misconfigured** fires as an `error` alert (tier: Critical) — not a separate sunset event
 - **Disk choice needed** also fires as an `error` alert (tier: Critical)
@@ -84,7 +84,7 @@ The digest is sent when the run ends, and the deletions follow afterwards. The *
 
 The bar shows the usage before the deletions and the threshold, or the target if items were sent for deletion in auto mode. If a newer Capacitarr version is available, a version banner is appended to the digest.
 
-The notification tier determines which channels receive the digest: auto/approval/sunset digests are sent to channels at **Normal** or higher, while dry-run digests are only sent to channels at the **Verbose** level.
+The notification tier determines which channels receive the digest: auto/approval/sunset digests are sent to channels at **Normal** or higher, while dry-run digests are only sent to channels at the **Verbose** level. If only some of your disk groups are in dry-run mode, channels at **Normal** get the digest without those disk groups.
 
 ### Instant Alerts
 
