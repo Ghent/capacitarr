@@ -290,11 +290,12 @@ func (h *IntegrationHealthService) recordFailure(id uint, err error) {
 		state.NotificationSent = true
 	}
 
-	// Snapshot for events/DB updates
+	// Snapshot for the DB update, the events, and the log
 	intType := state.IntegrationType
 	name := state.Name
 	url := state.URL
 	errMsg := state.LastError
+	nextCheck := state.NextCheck
 	attempt := failures
 
 	h.mu.Unlock()
@@ -335,7 +336,7 @@ func (h *IntegrationHealthService) recordFailure(id uint, err error) {
 		"integrationID", id,
 		"name", name,
 		"failures", failures,
-		"nextCheck", state.NextCheck.Format(time.RFC3339))
+		"nextCheck", nextCheck.Format(time.RFC3339))
 }
 
 // recordSuccess handles a health check or reported success for an integration.
