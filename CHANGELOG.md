@@ -1,3 +1,120 @@
+## [4.2.0] - 2027-01-01
+
+<sub>*"I swear by my pretty floral bonnet, I will end you." — Mal*</sub>
+
+Capacitarr now pauses cleanup when it could otherwise delete too much or the wrong media. After the upgrade, check the disk cards on the Rules page. If cleanup of a disk is paused, its card says why. Your disks can fill up until you fix the cause.
+
+### Before You Upgrade
+
+This release changes the database. Capacitarr saves a copy in `/config/backups/` first. If it cannot, it does not start, and the log says why. The usual cause is a full disk.
+
+To undo the upgrade, see [Going Back to the Previous Version](https://github.com/Ghent/capacitarr/blob/main/docs/getting-started/deployment.md#going-back-to-the-previous-version).
+
+### Recycle Bins in Radarr, Sonarr, Lidarr, and Readarr
+
+If an app has its recycle bin on, cleanup of every disk that the app uses is now paused. Files in a recycle bin still take up space, so the disk stayed full and every run deleted more media.
+
+To let cleanup continue, empty the recycle bin folder and then turn the recycle bin off. Without a recycle bin, deleted files cannot be restored. The steps are in [Recycle Bins](https://github.com/Ghent/capacitarr/blob/main/docs/getting-started/configuration.md#recycle-bins).
+
+### Apps That Use the Same Path
+
+The known issue from v4.1.0 is fixed. You can now choose which disk each app uses, without changing any paths.
+
+If apps at the same path report different sizes or free space, cleanup of that disk is paused until you choose. Go to Rules, find the path under Disk Thresholds, and click Choose disks. If the apps use different disks, give each disk its own number. Those disks then go to dry-run mode, so check their thresholds and set the mode again. If the apps share one disk, give them all the same number. Some pooled storage, such as ZFS, reports different numbers for one disk.
+
+Capacitarr cannot detect different disks that have nearly the same size and free space. If you have such disks, click Change disks and choose them yourself. See [Apps With the Same Mount Path](https://github.com/Ghent/capacitarr/blob/main/docs/getting-started/configuration.md#apps-with-the-same-mount-path).
+
+### Rules That Need Plex, Seerr, or Another Service
+
+If an "always keep" rule uses data from a service that does not answer, cleanup of all disks is now paused until it does. Earlier versions went on without the data and could delete media that the rule protects. The same applies if collection deletion is on for a media server, and that server, Radarr, or Sonarr does not answer.
+
+Go to Settings, open Integrations, and check that every integration works. Turn off those you no longer use. Plex can now show an error that earlier versions missed, because its sign-in is no longer valid. In that case, sign in again. See [When a Service Is Down](https://github.com/Ghent/capacitarr/blob/main/docs/guides/scoring.md#when-a-service-is-down).
+
+### Shows and Seasons in Sonarr
+
+Earlier versions could delete a whole show although Show-Level Only was off. Now only single seasons are deleted. If you want whole shows to be deleted, turn on Show-Level Only for that Sonarr integration.
+
+Files that were already deleted are not restored. To see what was deleted, open the History tab in the Library.
+
+### Known Issue: Collections From Radarr
+
+Capacitarr does not recognize Radarr's collections. An "always keep" rule for one does not protect its movies, and collection deletion for Radarr has no effect. Earlier versions are also affected. Collections from your media server are not.
+
+Until this is fixed, protect these movies with a rule for their title or tag instead. Also turn off collection deletion for Radarr. Otherwise, whole collections can be deleted once it works. Follow [#216](https://github.com/Ghent/capacitarr/issues/216) for progress.
+
+## Highlights in v4.2.0
+
+### Same Titles Are Kept Apart
+
+Movies and shows with the same title are now kept apart on the approval and library pages. Approving one season, or picking one show in the Library, no longer affects the others.
+
+### Cleanup Stops When There Is Enough Space
+
+Sunset mode now counts the items that are already on the countdown before it adds more. Several runs in a row no longer delete more than the disk needs.
+
+### More Reliable Approvals
+
+Approval mode no longer comes up empty when a run selects about 1,000 items. If an approved deletion fails or is cancelled, the item returns to the queue.
+
+### Full Watch History From Tracearr
+
+Capacitarr now reads the whole history and counts plays for seasons. Before, media that people had watched could look unwatched and be deleted sooner.
+
+### Clearer Notifications
+
+The summary of a run now says how many items were sent for deletion or need your approval, and whether cleanup of a disk is paused. Messages also arrive if the address of a Discord or Apprise channel redirects.
+
+### Plex Sign-In and Phones
+
+"Sign in with Plex" works again. The dashboard, Rules, and Settings pages now fit on phone screens.
+
+## What's Changed in v4.2.0
+
+### 🚀 Features
+
+- *(rules)* Choose which disk each app uses ([373c781](https://github.com/Ghent/capacitarr/commit/373c7813ce40bae58d4ecd5d0c33c5d1bfcb5d5e))
+- *(engine)* Pause cleanup while an app has its recycle bin on ([1a3e56e](https://github.com/Ghent/capacitarr/commit/1a3e56ed6db75222fb9cebc67e70decf361af2a4))
+- *(ui)* Warn when an app has its recycle bin on ([f72a70d](https://github.com/Ghent/capacitarr/commit/f72a70dca4c4d45953cfbd6a3a0c8a6f99e39951))
+- *(dashboard)* Link each failing integration to its settings ([b19ce8d](https://github.com/Ghent/capacitarr/commit/b19ce8d4a2ca6a854f3d2bd07b76676e45925aec))
+
+### 🐛 Bug Fixes
+
+- *(engine)* Delete single seasons instead of the whole show ([f807155](https://github.com/Ghent/capacitarr/commit/f807155bb22fed21025bf4259aab368d9e2e31f1)) ([#174](https://github.com/Ghent/capacitarr/issues/174))
+- *(deletion)* Queue items again after their deletion was cancelled ([02d2c30](https://github.com/Ghent/capacitarr/commit/02d2c3098665cbb6ecff4b5ac61592f2f9bea1f2)) ([#173](https://github.com/Ghent/capacitarr/issues/173))
+- *(engine)* Pause cleanup when apps disagree about a disk ([9795a85](https://github.com/Ghent/capacitarr/commit/9795a854d6f7943ac42975e19318265e9c9e968b))
+- *(engine)* Keep different disks with nested mount paths apart ([a5ceceb](https://github.com/Ghent/capacitarr/commit/a5ceceb964aff57466774f0e28ff30227a1a507d))
+- *(engine)* Stop repeated runs from deleting too much ([01918d3](https://github.com/Ghent/capacitarr/commit/01918d3d18564c3b6b011c1ebd73aa486dcd9b22)) ([#177](https://github.com/Ghent/capacitarr/issues/177))
+- *(deletion)* Keep items that a rule protects while they are queued ([5e5ea7d](https://github.com/Ghent/capacitarr/commit/5e5ea7dccb6f45cee68314c761a2e53205a47db7)) ([#181](https://github.com/Ghent/capacitarr/issues/181))
+- *(engine)* Count Tracearr plays for seasons ([446a543](https://github.com/Ghent/capacitarr/commit/446a5433e1345e9f690d69dee4f9cf2d1062f93a))
+- *(ui)* Keep all Settings tabs reachable on phones ([8cae098](https://github.com/Ghent/capacitarr/commit/8cae098ae8ca1162172b6fc026e849935abfd2c4)) ([#154](https://github.com/Ghent/capacitarr/issues/154))
+- *(ui)* Make the dashboard and Rules page fit on phones ([b72cd15](https://github.com/Ghent/capacitarr/commit/b72cd15f5e60c84338d7bb6f365b1d09684e721c))
+- *(engine)* Read the full Tracearr watch history ([4e1f7fe](https://github.com/Ghent/capacitarr/commit/4e1f7fe94001900ec203755692323e7bc2d05a19))
+- *(engine)* Respect the settings of every disk that holds part of a collection ([081a491](https://github.com/Ghent/capacitarr/commit/081a49104b4c7bb5daa117cac1c0515d1a38a5d9))
+- *(approval)* Return items to the queue when their deletion fails or is cancelled ([080ce1d](https://github.com/Ghent/capacitarr/commit/080ce1d4dfd9f620608cd9c02f85d66cbb2b2e60))
+- *(ui)* Show all events in the live activity feed ([93d2748](https://github.com/Ghent/capacitarr/commit/93d2748db1a37f69bb65eca33e3b0b69e0693624))
+- *(integrations)* Keep movies and shows with the same TMDb ID apart ([6fcdfd7](https://github.com/Ghent/capacitarr/commit/6fcdfd7cb126a0c816e73d8651d601e5c50331ee)) ([#192](https://github.com/Ghent/capacitarr/issues/192))
+- *(seerr)* Ignore declined requests ([c1bc16f](https://github.com/Ghent/capacitarr/commit/c1bc16f5d9c4b7e8953c6e6a3453004e5788d859))
+- *(engine)* Free enough space when items are skipped ([721a8f3](https://github.com/Ghent/capacitarr/commit/721a8f35a4e0ee522b5cff595716b9e298dc698a)) ([#193](https://github.com/Ghent/capacitarr/issues/193))
+- *(frontend)* Remove the service worker of older versions ([96d19ea](https://github.com/Ghent/capacitarr/commit/96d19ea3efbe246a697403b3402755ae9c59286e))
+- *(plex)* Make "Sign in with Plex" work again ([808c833](https://github.com/Ghent/capacitarr/commit/808c8331bed8bda2ee6b7108ecab4ad4090b1220))
+- *(plex)* Fail the connection test if the token is rejected ([89f8b71](https://github.com/Ghent/capacitarr/commit/89f8b710707815f7a5714c58f824e519ac88053d))
+- *(engine)* Keep protected media while a service is down ([5b9fd43](https://github.com/Ghent/capacitarr/commit/5b9fd437425e4b9f77eb8609981a3bcfeead3a05)) ([#200](https://github.com/Ghent/capacitarr/issues/200))
+- *(integrations)* Delete media when an app's URL redirects ([6df9998](https://github.com/Ghent/capacitarr/commit/6df9998f2586bdcebc637c19e63edf2515f1c636)) ([#202](https://github.com/Ghent/capacitarr/issues/202))
+- *(sonarr)* Keep new seasons when their files cannot be read ([25e131a](https://github.com/Ghent/capacitarr/commit/25e131a472f0ef08f4b4ef30dba1c068b0e14271)) ([#201](https://github.com/Ghent/capacitarr/issues/201))
+- *(deletion)* Follow the disk's mode after a failed link update ([a8e032f](https://github.com/Ghent/capacitarr/commit/a8e032f73d4d7b67210b6477f254ffd417e7933c)) ([#205](https://github.com/Ghent/capacitarr/issues/205))
+- *(engine)* Delete collections only from servers that have it turned on ([a02e3ae](https://github.com/Ghent/capacitarr/commit/a02e3aef5ca3dcbcfe421a181c142bd7108fdee0)) ([#209](https://github.com/Ghent/capacitarr/issues/209))
+- *(sunset)* Stop deleting more than the disk needs ([05cf563](https://github.com/Ghent/capacitarr/commit/05cf563ae8253304df7550a91e17c52847717276)) ([#198](https://github.com/Ghent/capacitarr/issues/198)) ([#199](https://github.com/Ghent/capacitarr/issues/199))
+- *(sunset)* Keep runs going when a poster server does not answer ([8f5c438](https://github.com/Ghent/capacitarr/commit/8f5c438f696001586a348325148279159ae228d0)) ([#207](https://github.com/Ghent/capacitarr/issues/207))
+- *(approval)* Offer every item when a run selects about 1,000 ([4e49378](https://github.com/Ghent/capacitarr/commit/4e493782c51cab93252f7a73facb39d0d34e9a85)) ([#203](https://github.com/Ghent/capacitarr/issues/203))
+- *(notifications)* Say what a run sent for deletion ([156ca17](https://github.com/Ghent/capacitarr/commit/156ca178a5ceca2689e8bcae7c3eed5176528e7a)) ([#197](https://github.com/Ghent/capacitarr/issues/197))
+- *(notifications)* Say when the cleanup of a disk is paused ([38401de](https://github.com/Ghent/capacitarr/commit/38401de2abb59c54367918966b89a06118af9ea4)) ([#220](https://github.com/Ghent/capacitarr/issues/220))
+- *(approval)* Approve only what you selected ([4d9f39e](https://github.com/Ghent/capacitarr/commit/4d9f39e69bcc550758664323a7ca89a4d1d9a6c7)) ([#218](https://github.com/Ghent/capacitarr/issues/218))
+- *(library)* Select only the show you picked for deletion ([83ff132](https://github.com/Ghent/capacitarr/commit/83ff132788ac219915c3bb92e39748b38efa01e2)) ([#222](https://github.com/Ghent/capacitarr/issues/222))
+- *(help)* Correct what it says about collections, apps, and the audit log ([e411bb8](https://github.com/Ghent/capacitarr/commit/e411bb8b9bb05a9735fefa120d7ae1a72dc430eb))
+- *(notifications)* Correct the Apprise address in the settings and docs ([4a91cd9](https://github.com/Ghent/capacitarr/commit/4a91cd96f1d20c10f1780d9cc558bfde7b2ba739))
+- *(notifications)* Send every summary when only some disks are in dry-run mode ([d6738b5](https://github.com/Ghent/capacitarr/commit/d6738b563f10797670bda7af8ca831ad5d653a24)) ([#219](https://github.com/Ghent/capacitarr/issues/219))
+- *(notifications)* Deliver messages when a channel's URL redirects ([f60393c](https://github.com/Ghent/capacitarr/commit/f60393c9f528a362557dc55f44ded5a03b425ece)) ([#225](https://github.com/Ghent/capacitarr/issues/225))
+
 ## [4.1.0] - 2026-12-30
 
 ## ⚠️ Upgrade Notes for v4.1.0
