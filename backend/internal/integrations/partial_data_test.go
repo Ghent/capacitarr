@@ -51,6 +51,10 @@ func servePages(t *testing.T, pages []page, broken, status int, body string) str
 }
 
 var plexPages = []page{
+	{[]string{"/library/sections/1/all", "label=11"}, `{"MediaContainer":{"Metadata":[{"ratingKey":"1","type":"movie","title":"Serenity","Guid":[{"id":"tmdb://1001"}]}]}}`},
+	{[]string{"/library/sections/1/label"}, `{"MediaContainer":{"Directory":[{"key":"11","title":"Keep"}]}}`},
+	{[]string{"/library/sections/2/all", "label=11"}, `{"MediaContainer":{"size":0}}`},
+	{[]string{"/library/sections/2/label"}, `{"MediaContainer":{"Directory":[{"key":"11","title":"Keep"}]}}`},
 	{[]string{"/library/sections/1/all"}, `{"MediaContainer":{"Metadata":[{"ratingKey":"1","type":"movie","title":"Serenity","Guid":[{"id":"tmdb://1001"}]}]}}`},
 	{[]string{"/library/sections/2/all"}, `{"MediaContainer":{"Metadata":[{"ratingKey":"2","type":"show","title":"Firefly","Guid":[{"id":"tmdb://3001"}]}]}}`},
 	{[]string{"/library/sections"}, `{"MediaContainer":{"Directory":[{"key":"1","type":"movie"},{"key":"2","type":"show"}]}}`},
@@ -89,10 +93,10 @@ func TestMediaServers_ReportEveryFailedRequest(t *testing.T) {
 		client func(url string) any
 	}{
 		{"plex", plexPages, map[string][]int{
-			EnrichCapWatchData:   {0, 1, 2, 4, 5, 6},
-			EnrichCapWatchlist:   {0, 1, 2, 3},
-			EnrichCapCollections: {0, 1, 2},
-			EnrichCapLabels:      {0, 1, 2},
+			EnrichCapWatchData:   {4, 5, 6, 8, 9, 10},
+			EnrichCapWatchlist:   {4, 5, 6, 7},
+			EnrichCapCollections: {4, 5, 6},
+			EnrichCapLabels:      {0, 1, 2, 3, 6},
 		}, func(url string) any { return NewPlexClient(url, "key") }},
 		{"jellyfin", mediaBrowserPages, mediaBrowser, func(url string) any { return NewJellyfinClient(url, "key") }},
 		{"emby", mediaBrowserPages, mediaBrowser, func(url string) any { return NewEmbyClient(url, "key") }},
@@ -138,7 +142,7 @@ func load(client any, data string) error {
 // Only the owner of a Plex server may read the plays and names of all users. With another
 // token, Capacitarr has to do with what it gets, or it would never clean up again.
 func TestPlexClient_TokenWithoutAccessToOtherUsers(t *testing.T) {
-	const firstHistoryPage, laterHistoryPage, accounts = 4, 5, 6
+	const firstHistoryPage, laterHistoryPage, accounts = 8, 9, 10
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound} {
 		for page, allowed := range map[int]bool{firstHistoryPage: true, laterHistoryPage: false, accounts: true} {
 			_, err := NewPlexClient(servePages(t, plexPages, page, status, ""), "key").GetBulkWatchData()

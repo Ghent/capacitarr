@@ -69,7 +69,9 @@ func plexWithSharedID(t *testing.T) *PlexClient {
 			{"ratingKey":"movie-id","type":"movie","title":"Serenity","Guid":[{"id":"tmdb://500"}]}]}}`,
 		"/library/sections/2/all": `{"MediaContainer":{"Metadata":[
 			{"ratingKey":"show-id","type":"show","title":"Firefly","Guid":[{"id":"tmdb://500"}],
-			 "Collection":[{"tag":"Browncoats"}],"Label":[{"tag":"Keep"}]}]}}`,
+			 "Collection":[{"tag":"Browncoats"}]}]}}`,
+		"/library/sections/1/label": `{"MediaContainer":{"size":0}}`,
+		"/library/sections/2/label": `{"MediaContainer":{"Directory":[{"key":"11","title":"Keep"}]}}`,
 		"/library/onDeck": `{"MediaContainer":{"Metadata":[
 			{"ratingKey":"301","type":"episode","grandparentRatingKey":"show-id"}]}}`,
 		"/status/sessions/history/all": `{"MediaContainer":{"size":1,"totalSize":1,"Metadata":[

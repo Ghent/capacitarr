@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,7 +23,7 @@ import (
 // instance and caches the result. Since BuildIntegrationRegistry() creates new client
 // instances each poll cycle, the cache is naturally cycle-scoped and requires no
 // explicit reset. This eliminates ~16 redundant Plex API calls per cycle where
-// multiple enrichers (watch data, collections, labels, TMDb mapping) each independently
+// multiple enrichers (watch data, collections, TMDb mapping) each independently
 // fetched the same library data.
 type PlexClient struct {
 	URL   string
@@ -77,6 +78,20 @@ type plexMediaResponse struct {
 	} `json:"MediaContainer"`
 }
 
+// plexLabelResponse maps /library/sections/{key}/label response
+type plexLabelResponse struct {
+	MediaContainer struct {
+		Directory []plexLabel `json:"Directory"`
+	} `json:"MediaContainer"`
+}
+
+type plexLabel struct {
+	Key   string `json:"key"`
+	Title string `json:"title"`
+}
+
+// plexMetadata is an item of a library. Plex leaves out its labels here, see
+// GetLabelMemberships.
 type plexMetadata struct {
 	RatingKey        string       `json:"ratingKey"`
 	Title            string       `json:"title"`
@@ -100,9 +115,6 @@ type plexMetadata struct {
 	Collection []struct {
 		Tag string `json:"tag"`
 	} `json:"Collection"`
-	Label []struct {
-		Tag string `json:"tag"`
-	} `json:"Label"`
 	Media []struct {
 		Part []struct {
 			File string `json:"file"`
@@ -197,8 +209,8 @@ func plexTMDbKey(m plexMetadata) TMDbKey {
 // Results are cached for the lifetime of this PlexClient instance (one poll cycle).
 // This method is unexported to prevent PlexClient from satisfying the MediaSource interface.
 // Only *arr integrations should implement MediaSource. Internal callers (GetBulkWatchData,
-// GetCollectionMemberships, GetLabelMemberships, GetTMDbToRatingKeyMap, GetCollectionNames,
-// GetLabelNames) all share the same cached result.
+// GetCollectionMemberships, GetTMDbToRatingKeyMap, GetCollectionNames) all share the same
+// cached result.
 func (p *PlexClient) getMediaItems() ([]MediaItem, error) {
 	p.cacheOnce.Do(func() {
 		p.cachedItems, p.cachedItemsErr = p.fetchMediaItems()
@@ -209,37 +221,18 @@ func (p *PlexClient) getMediaItems() ([]MediaItem, error) {
 // fetchMediaItems performs the actual HTTP calls to fetch all movies, shows, and
 // seasons from all Plex libraries. Called once per cycle via getMediaItems().
 func (p *PlexClient) fetchMediaItems() ([]MediaItem, error) {
-	// 1. Get all library sections
-	body, err := p.doRequest("/library/sections")
+	libs, err := p.videoLibraries()
 	if err != nil {
 		return nil, err
 	}
 
-	var libs plexLibraryResponse
-	if err := json.Unmarshal(body, &libs); err != nil {
-		return nil, fmt.Errorf("failed to parse library sections: %w", err)
-	}
-
 	var items []MediaItem
-
-	for _, lib := range libs.MediaContainer.Directory {
-		// Only process movie and show libraries
-		if lib.Type != string(MediaTypeMovie) && lib.Type != string(MediaTypeShow) {
-			continue
-		}
-
-		// 2. Get all items in this library (includeGuids=1 is required for TMDb ID extraction)
-		itemBody, err := p.doRequest(fmt.Sprintf("/library/sections/%s/all?includeGuids=1", lib.Key))
+	for _, lib := range libs {
+		metadata, err := p.fetchLibraryItems(lib, "")
 		if err != nil {
-			return nil, fmt.Errorf("failed to fetch library %q: %w", lib.Title, err)
+			return nil, err
 		}
-
-		var media plexMediaResponse
-		if err := json.Unmarshal(itemBody, &media); err != nil {
-			return nil, fmt.Errorf("failed to parse library %q: %w", lib.Title, err)
-		}
-
-		for _, m := range media.MediaContainer.Metadata {
+		for _, m := range metadata {
 			item := plexMetadataToMediaItem(m)
 			if item != nil {
 				items = append(items, *item)
@@ -248,6 +241,54 @@ func (p *PlexClient) fetchMediaItems() ([]MediaItem, error) {
 	}
 
 	return items, nil
+}
+
+// videoLibraries returns the movie and show libraries.
+func (p *PlexClient) videoLibraries() ([]PlexLibrarySection, error) {
+	sections, err := p.GetLibrarySections()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(sections, func(lib PlexLibrarySection) bool {
+		return lib.Type != string(MediaTypeMovie) && lib.Type != string(MediaTypeShow)
+	}), nil
+}
+
+// fetchLibraryItems returns the movies or shows of a library. With a label key, it
+// returns only those with that label.
+func (p *PlexClient) fetchLibraryItems(lib PlexLibrarySection, labelKey string) ([]plexMetadata, error) {
+	// includeGuids=1 is required for TMDb ID extraction
+	endpoint := fmt.Sprintf("/library/sections/%s/all?includeGuids=1", lib.Key)
+	if labelKey != "" {
+		endpoint += "&label=" + url.QueryEscape(labelKey)
+	}
+	body, err := p.doRequest(endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch library %q: %w", lib.Title, err)
+	}
+
+	var media plexMediaResponse
+	if err := json.Unmarshal(body, &media); err != nil {
+		return nil, fmt.Errorf("failed to parse library %q: %w", lib.Title, err)
+	}
+	return media.MediaContainer.Metadata, nil
+}
+
+// fetchLabels returns the labels that Plex names for a library. Some may not be on any
+// of its items.
+func (p *PlexClient) fetchLabels(lib PlexLibrarySection) ([]plexLabel, error) {
+	body, err := p.doRequest(fmt.Sprintf("/library/sections/%s/label", lib.Key))
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch labels of library %q: %w", lib.Title, err)
+	}
+
+	var labels plexLabelResponse
+	if err := json.Unmarshal(body, &labels); err != nil {
+		return nil, fmt.Errorf("failed to parse labels of library %q: %w", lib.Title, err)
+	}
+	return slices.DeleteFunc(labels.MediaContainer.Directory, func(label plexLabel) bool {
+		return strings.TrimSpace(label.Title) == ""
+	}), nil
 }
 
 func plexMetadataToMediaItem(m plexMetadata) *MediaItem {
@@ -273,12 +314,6 @@ func plexMetadataToMediaItem(m plexMetadata) *MediaItem {
 	collections := make([]string, 0, len(m.Collection))
 	for _, c := range m.Collection {
 		collections = append(collections, c.Tag)
-	}
-
-	// Build labels list
-	labels := make([]string, 0, len(m.Label))
-	for _, l := range m.Label {
-		labels = append(labels, l.Tag)
 	}
 
 	// Pick best rating
@@ -328,7 +363,6 @@ func plexMetadataToMediaItem(m plexMetadata) *MediaItem {
 		LastPlayed:  lastPlayed,
 		AddedAt:     addedAt,
 		Collections: collections,
-		Labels:      labels,
 	}
 
 	// Show/season specifics
@@ -766,19 +800,36 @@ func (p *PlexClient) GetCollectionMemberships() (map[TMDbKey][]string, error) {
 	return result, nil
 }
 
-// GetLabelMemberships implements LabelDataProvider by scanning all Plex
-// libraries and building a TMDb ID → label names map from metadata.
-// This bridges Plex label data onto *arr items via the LabelEnricher.
+// GetLabelMemberships implements LabelDataProvider. Plex does not say in the library list
+// which labels an item has, so this asks for the items with each label. That bridges Plex
+// label data onto *arr items via the LabelEnricher.
 func (p *PlexClient) GetLabelMemberships() (map[TMDbKey][]string, error) {
-	items, err := p.getMediaItems()
+	libs, err := p.videoLibraries()
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch Plex items for label memberships: %w", err)
+		return nil, fmt.Errorf("failed to fetch Plex libraries for label memberships: %w", err)
 	}
 
 	result := make(map[TMDbKey][]string)
-	for _, item := range items {
-		if key := item.TMDbKey(); !key.IsZero() && len(item.Labels) > 0 {
-			result[key] = item.Labels
+	for _, lib := range libs {
+		labels, err := p.fetchLabels(lib)
+		if err != nil {
+			return nil, err
+		}
+		for _, label := range labels {
+			if label.Key == "" { // Or every item of the library would seem to have it
+				return nil, fmt.Errorf("plex gave no key for label %q", label.Title)
+			}
+			items, err := p.fetchLibraryItems(lib, label.Key)
+			if err != nil {
+				return nil, fmt.Errorf("label %q: %w", label.Title, err)
+			}
+			for _, item := range items {
+				key := plexTMDbKey(item)
+				// The same movie can be in several libraries with other labels in each.
+				if !key.IsZero() && !slices.Contains(result[key], label.Title) {
+					result[key] = append(result[key], label.Title)
+				}
+			}
 		}
 	}
 	return result, nil
@@ -787,27 +838,23 @@ func (p *PlexClient) GetLabelMemberships() (map[TMDbKey][]string, error) {
 // GetLabelNames returns a sorted, deduplicated list of label names from all
 // Plex libraries. Used by FetchLabelValues() for rule value autocomplete.
 func (p *PlexClient) GetLabelNames() ([]string, error) {
-	items, err := p.getMediaItems()
+	libs, err := p.videoLibraries()
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch Plex items for labels: %w", err)
+		return nil, fmt.Errorf("failed to fetch Plex libraries for label names: %w", err)
 	}
 
-	seen := make(map[string]bool)
-	for _, item := range items {
-		for _, lbl := range item.Labels {
-			name := strings.TrimSpace(lbl)
-			if name != "" {
-				seen[name] = true
-			}
+	names := []string{}
+	for _, lib := range libs {
+		labels, err := p.fetchLabels(lib)
+		if err != nil {
+			return nil, err
+		}
+		for _, label := range labels {
+			names = append(names, strings.TrimSpace(label.Title))
 		}
 	}
-
-	names := make([]string, 0, len(seen))
-	for name := range seen {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names, nil
+	slices.Sort(names)
+	return slices.Compact(names), nil
 }
 
 // doRequestWithMethod creates an HTTP request with a custom method (PUT, POST)
