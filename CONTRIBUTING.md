@@ -60,6 +60,53 @@ For the full architecture documentation with diagrams, see [docs/reference/archi
 
 Large or multi-session work is planned in a GitHub issue. Product code and published docs should state still-true constraints directly.
 
+### GitHub Issues Workflow
+
+Every issue has a type and a priority. Maintainers set both, so you do not need to choose them when you open an issue.
+
+**Type** says what kind of work it is. Do not add a label that says the same thing.
+
+| Type | Use for |
+|---|---|
+| Bug | Something does not work as it should |
+| Feature | Something new that users can notice |
+| Refactor | A change to how something that already exists is built or works, including redesigns |
+| Task | Other work, such as tooling, tests, or docs |
+| Support | A question or a request for help |
+
+**Priority** says how much the issue affects users.
+
+| Priority | Use for |
+|---|---|
+| Urgent | Media is deleted against the user's settings, or deletion is broken for a whole setup |
+| High | The wrong media or too much media is deleted, engine runs are blocked, or a fix for one of these depends on the issue |
+| Medium | Wrong or misleading behavior that does not delete media, and larger improvements |
+| Low | Cleanup, convenience, and niche features |
+
+When creating or updating an issue:
+
+1. Set the type and the priority if they are missing. Change them only if the update makes them wrong.
+2. Explain the priority in a `## Priority` section, after `## Goal` or at the end if there is no goal. Name the effect on users, how likely it is, a workaround, or the issue that depends on it. Leave the rest of the description as it is if someone else wrote it.
+
+   ```markdown
+   ## Priority
+
+   **High.** One or two sentences that explain why.
+   ```
+
+3. When the priority changes, update the field and the section together.
+4. Add the `response-needed` label if the issue needs more information.
+
+To set both from the command line, replace `<N>` with the issue number. The `--type` option needs [GitHub CLI](https://cli.github.com/) 2.94.0 or later. Priority is an issue field, not a label, and `gh issue` has no option for it, so it is set through the API:
+
+```bash
+gh issue edit <N> --type Bug
+
+# 52257839 is the ID of the Priority field. Use POST: PUT replaces all field values.
+echo '{"issue_field_values":[{"field_id":52257839,"value":"High"}]}' |
+  gh api -X POST 'repos/{owner}/{repo}/issues/<N>/issue-field-values' --input -
+```
+
 ### Code Standards
 
 - **Go backend**: Follow `gofmt` formatting; `golangci-lint` is run automatically via Docker
@@ -144,7 +191,7 @@ The `make ci` command runs the same checks using the same Docker images, so if i
 
 ## Questions?
 
-If you have questions about contributing, open an issue with the `question` label.
+If you have questions about contributing, open an issue.
 
 ## Support
 
