@@ -1841,7 +1841,7 @@ export interface components {
              * @description Non-null when no integration currently reports this mount
              */
             staleSince?: string | null;
-            /** @description True while automatic cleanup is paused, because the integrations report different numbers and may be on different disks */
+            /** @description True while automatic cleanup is paused, because the integrations report different numbers, or only some of them report a size, and may be on different disks */
             awaitingDiskChoice: boolean;
             /** @description Deletions that an app has not confirmed. Automatic cleanup is paused while there are any. They are forgotten when Capacitarr restarts */
             stuckDeletions?: components["schemas"]["StuckDeletion"][];

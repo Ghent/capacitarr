@@ -3101,7 +3101,8 @@ components:
           type: boolean
           description: >-
             True while automatic cleanup is paused, because the integrations
-            report different numbers and may be on different disks
+            report different numbers, or only some of them report a size, and
+            may be on different disks
         stuckDeletions:
           type: array
           description: >-

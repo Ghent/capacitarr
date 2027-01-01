@@ -37,7 +37,7 @@ func wantFree(t *testing.T, d *Disk, want int64) {
 
 func TestDiskAt_UsesMostSpecificMount(t *testing.T) {
 	root, media, tv := NewDisk(GB, 0), NewDisk(GB, 0), NewDisk(GB, 0)
-	mounts := []Mount{{"/", root}, {"/media", media}, {"/media/tv", tv}}
+	mounts := []Mount{{Path: "/", Disk: root}, {Path: "/media", Disk: media}, {Path: "/media/tv", Disk: tv}}
 	for path, want := range map[string]*Disk{
 		"/media/tv/Firefly":  tv,
 		"/media/tv2/Firefly": media,
@@ -233,7 +233,7 @@ func TestArr_RecycleBin(t *testing.T) {
 			t.Run(tt.name+", "+app, func(t *testing.T) {
 				media, bin := NewDisk(100*GB, 0), NewDisk(100*GB, tt.binUsed)
 				storage := Storage{
-					Mounts:      []Mount{{"/media", media}, {"/bin", bin}},
+					Mounts:      []Mount{{Path: "/media", Disk: media}, {Path: "/bin", Disk: bin}},
 					RootFolders: []string{"/media/library"},
 					RecycleBin:  tt.bin,
 				}

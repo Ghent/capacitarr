@@ -213,10 +213,13 @@ func TestLab_ModeChangeWhileItemsAreQueued(t *testing.T) {
 }
 
 // Apps that report the same path but different numbers may be on different disks
-// (#147). Deleting from the wrong one frees nothing on the full one, so nothing may
-// be deleted until the user says which apps share a disk.
+// (#147). So may an app whose disk size is unknown (#249). Deleting from the wrong one
+// frees nothing on the full one, so nothing may be deleted until the user says which
+// apps share a disk.
 func TestLab_DisagreeingAppsAreNotCleanedUp(t *testing.T) {
-	for _, scenario := range []string{"different-disks", "equal-size-disks", "three-apps", "nested-paths"} {
+	for _, scenario := range []string{
+		"different-disks", "equal-size-disks", "three-apps", "nested-paths", "unknown-disk-size", "unlisted-disk",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			p, reg, lab := setupLab(t, scenario, db.ModeAuto)
 			// A response is only sent once its observer returns. Sonarr's nearly empty
@@ -313,6 +316,55 @@ func TestLab_ChosenDisksAreCleanedUpSeparately(t *testing.T) {
 				// the needed 150 GB would end up below this range.
 				if left := g.UsedBytes / testlab.GB; g.DiskNumber == 1 && (left > 750 || left <= 670) {
 					t.Errorf("disk 1 has %d GB left in use, want just under 750", left)
+				}
+			}
+		})
+	}
+}
+
+// An app that reports no disk size can still be on a disk of its own. Once the user
+// says so, only the full disk of the other app is cleaned up.
+func TestLab_ChosenDiskOfUnknownSizeIsSpared(t *testing.T) {
+	for _, scenario := range []string{"unknown-disk-size", "unlisted-disk"} {
+		t.Run(scenario, func(t *testing.T) {
+			p, reg, lab := setupLab(t, scenario, db.ModeAuto)
+			group := onlyDiskGroup(t, p, reg)
+			users, err := reg.DiskGroup.ListDiskUsers(group.ID)
+			if err != nil || len(users) != 2 {
+				t.Fatalf("users = %+v (error %v), want Radarr and Sonarr", users, err)
+			}
+			disks := make(map[uint]int)
+			for _, u := range users {
+				disks[u.IntegrationID] = map[string]int{"radarr": 1, "sonarr": 2}[u.Name]
+			}
+			if err := reg.DiskGroup.ChooseDisks(group.ID, disks); err != nil {
+				t.Fatal(err)
+			}
+			// Choosing disks sets both to dry-run.
+			if err := reg.DB.Model(&db.DiskGroup{}).Where("1 = 1").Update("mode", db.ModeAuto).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			for range 2 {
+				p.poll()
+				waitForEmptyQueue(t, reg)
+			}
+			changes := lab.Requests(testlab.Changes)
+			if len(changes) == 0 {
+				t.Error("nothing was deleted from the full disk")
+			}
+			for _, r := range changes {
+				if r.Service != "radarr" {
+					t.Errorf("deleted from %s, which is on the other disk: %s %s", r.Service, r.Method, r.URI)
+				}
+			}
+			groups, err := reg.DiskGroup.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, g := range groups {
+				if g.AwaitingDiskChoice {
+					t.Errorf("the user is asked again for %s", g.DiskID())
 				}
 			}
 		})

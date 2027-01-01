@@ -34,6 +34,16 @@ func Scenarios() []Scenario {
 			Build:   equalSizeDisks,
 		},
 		{
+			Name:    "unknown-disk-size",
+			Summary: "Like different-disks, but Sonarr reports its disk with a size of 0. See #249.",
+			Build:   func() *Lab { return unknownShowDisk(Mount{NoSize: true}) },
+		},
+		{
+			Name:    "unlisted-disk",
+			Summary: "Like different-disks, but Sonarr does not report its disk at all. See #249.",
+			Build:   func() *Lab { return unknownShowDisk(Mount{Unlisted: true}) },
+		},
+		{
 			Name:    "three-apps",
 			Summary: "Two Radarrs share a full disk (90%) and Sonarr has its own, all at /media. See #147.",
 			Build:   threeApps,
@@ -94,6 +104,15 @@ func differentDisks() *Lab {
 	return New(
 		Entry{"radarr", NewRadarr(movies, sampleMovies()...)},
 		Entry{"sonarr", NewSonarr(shows, sampleShows()...)},
+	)
+}
+
+// unknownShowDisk is differentDisks with a Sonarr that reports its disk as in mount.
+func unknownShowDisk(mount Mount) *Lab {
+	mount.Path, mount.Disk = "/media", NewDisk(800*GB, 50*GB)
+	return New(
+		Entry{"radarr", NewRadarr(Storage{Mounts: []Mount{{Path: "/media", Disk: NewDisk(1000*GB, 700*GB)}}}, sampleMovies()...)},
+		Entry{"sonarr", NewSonarr(Storage{Mounts: []Mount{mount}}, sampleShows()...)},
 	)
 }
 

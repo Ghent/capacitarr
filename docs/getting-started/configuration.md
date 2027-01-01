@@ -204,7 +204,9 @@ Every disk whose apps change goes to **dry-run**, so nothing is deleted until yo
 
 If the apps at one path report total or free space that is more than 1% of the disk's size apart, they may be on different disks. Capacitarr then pauses automatic cleanup of that disk, including sunset countdowns, until you choose the disks. Deletions that you start or approve yourself still work. So do dry runs, but until you choose the disks, they may use the wrong disk size.
 
-Some pooled storage, such as ZFS, reports different numbers for one disk. In that case, give all apps the same number. You are only asked again if a new app reports different numbers.
+The same applies if one app reports a size for its disk and another one does not, because there is nothing to compare. To see what an app reports, open **System** → **Status** in that app and look at **Disk Space**.
+
+Some pooled storage, such as ZFS, reports different numbers for one disk. In that case, give all apps the same number. You are only asked again if a new app reports different numbers or no size.
 
 > **Note:** Different disks with nearly the same size and free space cannot be detected. If your apps use different disks at the same path, choose the disks yourself.
 

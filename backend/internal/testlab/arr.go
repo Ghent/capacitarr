@@ -121,10 +121,16 @@ func (a *arr) diskSpace(*http.Request) (any, error) {
 		FreeSpace  int64  `json:"freeSpace"`
 		TotalSpace int64  `json:"totalSpace"`
 	}
-	spaces := make([]space, len(a.storage.Mounts))
-	for i, m := range a.storage.Mounts {
+	spaces := make([]space, 0, len(a.storage.Mounts))
+	for _, m := range a.storage.Mounts {
+		if m.Unlisted {
+			continue
+		}
 		total, free := m.Disk.Space()
-		spaces[i] = space{Path: m.Path, FreeSpace: free, TotalSpace: total}
+		if m.NoSize {
+			total, free = 0, 0
+		}
+		spaces = append(spaces, space{Path: m.Path, FreeSpace: free, TotalSpace: total})
 	}
 	return spaces, nil
 }

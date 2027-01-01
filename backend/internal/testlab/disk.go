@@ -62,6 +62,10 @@ func (d *Disk) remove(bytes int64) {
 type Mount struct {
 	Path string
 	Disk *Disk
+	// NoSize makes the service report the disk with a size of 0.
+	NoSize bool
+	// Unlisted makes the service leave the disk out when it reports its disks.
+	Unlisted bool
 }
 
 // diskAt returns the disk that holds path: that of the most specific mount.
