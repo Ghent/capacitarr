@@ -198,10 +198,6 @@
             {{ $t('help.auditLog.dryRunDesc') }}
           </li>
           <li>
-            <strong class="text-foreground">{{ $t('help.auditLog.queued') }}</strong> —
-            {{ $t('help.auditLog.queuedDesc') }}
-          </li>
-          <li>
             <strong class="text-foreground">{{ $t('help.auditLog.sent') }}</strong> —
             {{ $t('help.auditLog.sentDesc') }}
           </li>
@@ -212,6 +208,10 @@
           <li>
             <strong class="text-foreground">{{ $t('help.auditLog.failed') }}</strong> —
             {{ $t('help.auditLog.failedDesc') }}
+          </li>
+          <li>
+            <strong class="text-foreground">{{ $t('help.auditLog.cancelled') }}</strong> —
+            {{ $t('help.auditLog.cancelledDesc') }}
           </li>
         </ul>
       </HelpSection>
