@@ -1,0 +1,5 @@
+# Commits that git-cliff leaves out of the changelog, by full hash.
+
+# The dashboard charts (#183) were merged before 4.2.0, but are held back for 5.0. The
+# commit that brings them back adds them to the 5.0 changelog, so this stays.
+b369283213a76c60bfb9abe67fb1b73a919b7233

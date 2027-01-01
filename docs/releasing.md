@@ -121,6 +121,7 @@ The changelog is configured in [`cliff.toml`](../cliff.toml) at the project root
   - 🛡️ Security (commits with "security" in the body)
   - ◀️ Revert (`revert`)
 - **Skipped from changelog** — `docs`, `refactor`, `chore`, `test`, `ci`, `style`, `build`
+- **Skipped single commits** — listed by full hash in [`.cliffignore`](../.cliffignore), for example because a feature was held back
 - **Commit links** — each changelog entry links to the commit on GitHub
 - **Sorted oldest-first** — commits within each group appear in chronological order
 

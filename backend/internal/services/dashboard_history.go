@@ -10,6 +10,9 @@ import (
 
 // DashboardHistoryDays is how long engine runs, daily disk usage, and deletion
 // records are kept, and so the longest range of the dashboard charts.
+//
+// The charts themselves are held back until 5.0. Nothing else uses this data yet, but it
+// is collected already, so that the charts open with history.
 const DashboardHistoryDays = 90
 
 // DashboardHistory is the data of the dashboard charts, reduced to a number of

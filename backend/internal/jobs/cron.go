@@ -138,7 +138,7 @@ func Start(reg *services.Registry) *cron.Cron {
 	_, err = c.AddFunc("@weekly", wrapJob("weekly_rollup", func() {
 		slog.Info("Running weekly rollup", "component", "jobs")
 		rollup(reg, "daily", "weekly", 24*time.Hour)
-		// Keep daily snapshots for as long as the dashboard charts show them
+		// Keep daily snapshots for the longest range of the dashboard history
 		if _, pruneErr := reg.Metrics.PruneHistory("daily", time.Now().AddDate(0, 0, -services.DashboardHistoryDays)); pruneErr != nil {
 			slog.Error("Failed to prune daily history", "component", "jobs", "error", pruneErr)
 		}
@@ -158,7 +158,7 @@ func Start(reg *services.Registry) *cron.Cron {
 		slog.Error("Failed to add monthly cron", "component", "jobs", "operation", "add_cron", "error", err)
 	}
 
-	// 5. Prune engine run stats and deletion records that the dashboard charts no longer show
+	// 5. Prune engine run stats and deletion records that are too old for the dashboard history
 	_, err = c.AddFunc("@daily", wrapJob("engine_stats_prune", func() {
 		if deleted, pruneErr := reg.Engine.PruneOldStats(services.DashboardHistoryDays); pruneErr != nil {
 			slog.Error("Failed to prune engine run stats", "component", "jobs", "error", pruneErr)

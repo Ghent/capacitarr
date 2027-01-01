@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   formatBytes,
-  formatDuration,
   diskUsageStatus,
   diskStatusBgClass,
   diskStatusTextClass,
@@ -214,17 +213,5 @@ describe('formatRelativeTime', () => {
     expect(result).not.toBe('Never');
     expect(result).not.toContain('ago');
     expect(result).not.toBe('just now');
-  });
-});
-
-describe('formatDuration', () => {
-  it.each([
-    [0, '0 ms'],
-    [820, '820 ms'],
-    [2100, '2.1 s'],
-    [59_990, '1 min 0 s'],
-    [65_000, '1 min 5 s'],
-  ])('formats %i ms as %s', (ms, text) => {
-    expect(formatDuration(ms)).toBe(text);
   });
 });
