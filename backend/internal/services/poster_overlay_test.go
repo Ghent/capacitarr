@@ -520,6 +520,98 @@ func TestPosterOverlay_DownloadsPosterWhenNotCached(t *testing.T) {
 	}
 }
 
+// ─── Poster server that never answers ───────────────────────────────────────
+
+// An engine run adds the overlay when it puts an item on the countdown. It must go on
+// without the poster, because no other run can start before this one ends (#207).
+func TestPosterOverlay_UnresponsiveServerDoesNotBlock(t *testing.T) {
+	testPoster := createTestPosterJPEG(200, 300)
+	for name, startAnswer := range map[string]bool{"no answer": false, "the answer stops halfway": true} {
+		t.Run(name, func(t *testing.T) {
+			posters, deps, media, show := setupPosterOverlayTestFull(t)
+			if posters.client.Timeout != 30*time.Second {
+				t.Errorf("the timeout is %v, want 30s", posters.client.Timeout)
+			}
+			posters.client.Timeout = 200 * time.Millisecond
+			if err := posters.cache.Delete(canonicalPosterKey(sunsetTMDbKey(show))); err != nil {
+				t.Fatal(err)
+			}
+
+			release := make(chan struct{})
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/serenity.jpg" {
+					http.ServeContent(w, r, "serenity.jpg", time.Time{}, bytes.NewReader(testPoster))
+					return
+				}
+				if startAnswer {
+					w.Header().Set("Content-Length", "1000")
+					w.WriteHeader(http.StatusOK)
+					_ = http.NewResponseController(w).Flush()
+				}
+				<-release
+			}))
+			t.Cleanup(ts.Close)
+			t.Cleanup(func() { close(release) }) // The server cannot close while a request waits
+
+			var mapping db.MediaServerMapping
+			if err := posters.db.First(&mapping).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := posters.db.Create(&db.MediaServerMapping{
+				TmdbID: 16320, IntegrationID: mapping.IntegrationID, NativeID: "plex-16320", MediaType: "movie", Title: "Serenity",
+			}).Error; err != nil {
+				t.Fatal(err)
+			}
+			groupID, movieID := seedDiskGroup(t, posters.db), 16320
+			hold := func(title, mediaType string, tmdbID *int, path string) db.SunsetQueueItem {
+				return db.SunsetQueueItem{
+					MediaName: title, MediaType: mediaType, TmdbID: tmdbID, PosterURL: ts.URL + path, ExternalID: path,
+					IntegrationID: mapping.IntegrationID, DiskGroupID: groupID, Trigger: db.TriggerEngine,
+					Status: db.SunsetStatusPending, DeletionDate: time.Now().UTC().AddDate(0, 0, 30),
+				}
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				_, err := NewSunsetService(posters.db, posters.bus).BulkQueueSunset([]db.SunsetQueueItem{
+					hold("Firefly", "show", show.TmdbID, "/firefly.jpg"),
+					hold("Serenity", "movie", &movieID, "/serenity.jpg"),
+				}, SunsetDeps{
+					Registry: deps.Registry, Mapping: deps.Mapping, PosterOverlay: posters,
+					Settings: NewSettingsService(posters.db, posters.bus),
+				})
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("still waiting for the poster server")
+			}
+
+			var withOverlay []string
+			if err := posters.db.Model(&db.SunsetQueueItem{}).Where("poster_overlay_active = ?", true).Pluck("media_name", &withOverlay).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(withOverlay) != 1 || withOverlay[0] != "Serenity" {
+				t.Errorf("posters changed for %q, want only Serenity", withOverlay)
+			}
+			if _, ok := media.getUploaded("plex-12345"); ok {
+				t.Error("a poster was uploaded for Firefly without its original")
+			}
+			if _, ok := media.getUploaded("plex-16320"); !ok {
+				t.Error("no poster was uploaded for Serenity")
+			}
+			var holds int64
+			if err := posters.db.Model(&db.SunsetQueueItem{}).Count(&holds).Error; err != nil || holds != 2 {
+				t.Errorf("%d items are on the countdown (%v), want 2", holds, err)
+			}
+		})
+	}
+}
+
 // ─── UpdateOverlay with empty PosterURL and no cache ────────────────────────
 
 func TestPosterOverlay_NoPosterURL_NoCache(t *testing.T) {

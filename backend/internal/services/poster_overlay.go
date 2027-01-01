@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"capacitarr/internal/db"
 	"capacitarr/internal/events"
@@ -16,15 +17,20 @@ import (
 	"gorm.io/gorm"
 )
 
+// posterDownloadTimeout is the same as for requests to the apps and media servers. An
+// engine run waits for the download, and no other run can start until then.
+const posterDownloadTimeout = 30 * time.Second
+
 // PosterOverlayService manages poster countdown overlays for sunset queue items.
 // Downloads original posters, composites "Leaving in X days" banners, uploads
 // modified posters, and restores originals on cancel/expire/escalation.
 //
 // Follows the established service pattern: accepts *gorm.DB and *events.EventBus.
 type PosterOverlayService struct {
-	db    *gorm.DB
-	bus   *events.EventBus
-	cache *poster.Cache
+	db     *gorm.DB
+	bus    *events.EventBus
+	cache  *poster.Cache
+	client *http.Client // Downloads the originals
 }
 
 // PosterDeps holds dependencies for poster overlay operations.
@@ -40,7 +46,10 @@ func NewPosterOverlayService(database *gorm.DB, bus *events.EventBus, cacheDir s
 	if err != nil {
 		return nil, fmt.Errorf("init poster cache: %w", err)
 	}
-	return &PosterOverlayService{db: database, bus: bus, cache: cache}, nil
+	return &PosterOverlayService{
+		db: database, bus: bus, cache: cache,
+		client: &http.Client{Timeout: posterDownloadTimeout},
+	}, nil
 }
 
 // UpdateOverlay downloads the clean original poster from the canonical source
@@ -70,7 +79,7 @@ func (s *PosterOverlayService) UpdateOverlay(item db.SunsetQueueItem, daysRemain
 			return nil
 		}
 
-		downloaded, dlErr := downloadPoster(item.PosterURL)
+		downloaded, dlErr := s.downloadPoster(item.PosterURL)
 		if dlErr != nil {
 			slog.Error("Failed to download canonical poster for overlay",
 				"component", "services", "mediaName", item.MediaName,
@@ -152,7 +161,7 @@ func (s *PosterOverlayService) RestoreOriginal(item db.SunsetQueueItem, deps Pos
 	if !found || cacheErr != nil {
 		// Try re-downloading from the *arr PosterURL
 		if item.PosterURL != "" {
-			downloaded, dlErr := downloadPoster(item.PosterURL)
+			downloaded, dlErr := s.downloadPoster(item.PosterURL)
 			if dlErr == nil {
 				originalData = downloaded
 				found = true
@@ -242,7 +251,7 @@ func (s *PosterOverlayService) UpdateSavedOverlay(item db.SunsetQueueItem, deps 
 				"component", "services", "mediaName", item.MediaName)
 			return nil
 		}
-		downloaded, dlErr := downloadPoster(item.PosterURL)
+		downloaded, dlErr := s.downloadPoster(item.PosterURL)
 		if dlErr != nil {
 			slog.Error("Failed to download canonical poster for saved overlay",
 				"component", "services", "mediaName", item.MediaName, "error", dlErr)
@@ -423,13 +432,13 @@ func canonicalPosterKey(key integrations.TMDbKey) string {
 }
 
 // downloadPoster fetches a poster image from a URL (typically TMDb CDN).
-func downloadPoster(posterURL string) ([]byte, error) {
+func (s *PosterOverlayService) downloadPoster(posterURL string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, posterURL, nil) //nolint:gosec // G107: URL is from *arr metadata, not user input
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := s.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("HTTP request failed: %w", err)
 	}
