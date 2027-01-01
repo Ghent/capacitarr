@@ -1,8 +1,9 @@
 /**
  * Approval queue composable — shared state for the approval workflow.
- * The approval_queue table is the single source of truth. Items are grouped
- * by show title for season-level entries (e.g., "Big Mouth - Season 1" through
- * "Big Mouth - Season 8" become one group with 8 seasons).
+ * The approval_queue table is the single source of truth. Seasons are grouped
+ * by show (e.g., "Big Mouth - Season 1" through "Big Mouth - Season 8" become
+ * one group with 8 seasons). Titles are only for display: different media can
+ * have the same one.
  *
  * State is stored via useState so it persists across page navigations
  * and is shared between components on the same page.
@@ -28,6 +29,7 @@ import { useFetchStatus } from './useFetchStatus';
 export interface ApprovalGroup {
   key: string;
   showTitle: string;
+  year?: number;
   type: 'show' | 'movie' | 'artist' | 'book' | string;
   totalSizeBytes: number;
   score: number;
@@ -70,6 +72,11 @@ export function _resetApprovalSSE() {
 function extractShowTitle(mediaName: string): string | null {
   const match = mediaName.match(/^(.+?)\s+-\s+Season\s+\d+$/);
   return match && match[1] ? match[1] : null;
+}
+
+/** The ID of a season's show in its app. A season's ID is "<show ID>-s<number>". */
+function showIdOf(item: ApprovalQueueItem): string | undefined {
+  return item.externalId.match(/^(.+)-s\d+$/)?.[1];
 }
 
 export function useApprovalQueue() {
@@ -122,14 +129,16 @@ export function useApprovalQueue() {
 
       for (const item of allItems) {
         const showTitle = extractShowTitle(item.mediaName);
+        const showId = showIdOf(item);
 
-        if (showTitle && item.mediaType === 'season') {
-          // Season entry — group under the show title
-          const existing = groupMap.get(showTitle);
+        if (showTitle && showId && item.mediaType === 'season') {
+          // Season entry — group under the show
+          const key = `show-${item.integrationId}-${showId}`;
+          const existing = groupMap.get(key);
           if (existing) {
             existing.items.push(item);
           } else {
-            groupMap.set(showTitle, {
+            groupMap.set(key, {
               showTitle,
               type: 'show',
               items: [item],
@@ -138,7 +147,7 @@ export function useApprovalQueue() {
           }
         } else {
           // Standalone item (movie, show without seasons, artist, book, etc.)
-          groupMap.set(item.mediaName, {
+          groupMap.set(`item-${item.id}`, {
             showTitle: item.mediaName,
             type: item.mediaType,
             items: [item],
@@ -211,6 +220,7 @@ export function useApprovalQueue() {
         const approvalGroup: ApprovalGroup = {
           key,
           showTitle: group.showTitle,
+          year: group.items[0]?.year,
           type: group.type,
           totalSizeBytes: totalSize,
           score: bestScore,

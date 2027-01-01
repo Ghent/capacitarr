@@ -2847,6 +2847,11 @@ export interface components {
              * @description When snooze expires (rejected items only)
              */
             snoozedUntil?: string | null;
+            /**
+             * @description Release year. Missing if the app has none or the last run did not find the item.
+             * @example 2008
+             */
+            year?: number;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */

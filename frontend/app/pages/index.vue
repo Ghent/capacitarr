@@ -63,7 +63,11 @@
     <DeletionQueueCard :effective-mode="effectiveMode" />
     <SnoozedItemsCard />
     <SunsetQueueCard :has-sunset-mode="diskGroups.some((g) => g.mode === 'sunset')" />
-    <ApprovalQueueCard v-if="approvalQueueVisible" :recycle-bins="allRecycleBins(diskGroups)" />
+    <ApprovalQueueCard
+      v-if="approvalQueueVisible"
+      :recycle-bins="allRecycleBins(diskGroups)"
+      :integrations="allIntegrations"
+    />
 
     <div
       v-if="diskGroups.length > 0"

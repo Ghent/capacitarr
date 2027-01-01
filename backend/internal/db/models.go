@@ -289,6 +289,7 @@ type ApprovalQueueItem struct {
 	UserInitiated   bool       `gorm:"not null;default:false" json:"userInitiated"`          // True when queued by user via POST /delete (preserved on queue clear)
 	CollectionGroup string     `gorm:"not null;default:''" json:"collectionGroup,omitempty"` // Groups collection members (e.g., "Sonic the Hedgehog Collection")
 	SnoozedUntil    *time.Time `gorm:"column:snoozed_until" json:"snoozedUntil,omitempty"`   // When snooze expires (rejected items)
+	Year            int        `gorm:"-" json:"year,omitempty"`                              // Release year. Not stored, see PreviewService.AddYears
 	CreatedAt       time.Time  `json:"createdAt"`
 	UpdatedAt       time.Time  `json:"updatedAt"`
 }

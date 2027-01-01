@@ -122,6 +122,7 @@ function makeSeasonItem(
     id: season,
     mediaName: `${showTitle} - Season ${season}`,
     mediaType: 'season',
+    externalId: `12-s${season}`,
     sizeBytes: 2_000_000_000,
     score: 5.0 + season,
     ...overrides,
@@ -209,6 +210,7 @@ describe('useApprovalQueue', () => {
           id: 2,
           mediaName: 'Firefly - Season 1',
           mediaType: 'season',
+          externalId: '12-s1',
           status: 'pending',
           score: 6.0,
         }),
@@ -216,6 +218,7 @@ describe('useApprovalQueue', () => {
           id: 3,
           mediaName: 'Firefly - Season 2',
           mediaType: 'season',
+          externalId: '12-s2',
           status: 'pending',
           score: 8.0,
         }),
@@ -257,6 +260,48 @@ describe('useApprovalQueue', () => {
       expect(group.seasons).toHaveLength(3);
       // Best score should be from season 2 (9.0)
       expect(group.score).toBe(9.0);
+    });
+
+    it('keeps movies with the same title apart', async () => {
+      mockApiFetch.mockResolvedValueOnce([
+        makeApprovalItem({ id: 1, externalId: '7', year: 2005 }),
+        makeApprovalItem({ id: 2, externalId: '7', integrationId: 2, year: 2005 }), // Another Radarr
+        makeApprovalItem({ id: 3, externalId: '8', year: 2019 }), // Another movie
+      ]);
+
+      const q = useApprovalQueue();
+      await q.fetchQueue();
+
+      const groups = q.pendingItems.value;
+      expect(groups.map((g) => g.auditIds)).toEqual([[1], [2], [3]]);
+      expect(groups.map((g) => g.year)).toEqual([2005, 2005, 2019]);
+      expect(new Set(groups.map((g) => g.key)).size).toBe(3);
+    });
+
+    it('keeps the seasons of shows with the same title apart', async () => {
+      mockApiFetch.mockResolvedValueOnce([
+        makeSeasonItem('Firefly', 1, { id: 1, score: 9 }),
+        makeSeasonItem('Firefly', 2, { id: 2, score: 9 }),
+        makeSeasonItem('Firefly', 1, { id: 3, score: 8, externalId: '13-s1' }), // Another show
+        makeSeasonItem('Firefly', 1, { id: 4, score: 7, integrationId: 2 }), // Another Sonarr
+      ]);
+
+      const q = useApprovalQueue();
+      await q.fetchQueue();
+
+      expect(q.pendingItems.value.map((g) => g.auditIds)).toEqual([[1, 2], [3], [4]]);
+      expect(q.pendingItems.value.map((g) => g.showTitle)).toEqual([
+        'Firefly',
+        'Firefly',
+        'Firefly',
+      ]);
+
+      mockApiFetch.mockClear();
+      await q.approveGroup(q.pendingItems.value[1] as ApprovalGroup);
+      expect(mockApiFetch.mock.calls).toEqual([
+        ['/approval-queue/{id}/approve', { path: { id: 3 } }],
+      ]);
+      expect(q.pendingItems.value.map((g) => g.auditIds)).toEqual([[1, 2], [4]]);
     });
 
     it('sorts groups by score descending', async () => {

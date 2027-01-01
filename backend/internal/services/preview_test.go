@@ -126,6 +126,37 @@ func TestPreviewService_SetDependencies(t *testing.T) {
 	}
 }
 
+func TestPreviewService_AddYears(t *testing.T) {
+	library := []integrations.MediaItem{
+		{IntegrationID: 1, ExternalID: "7", Title: "Serenity", Year: 2005},
+		{IntegrationID: 1, ExternalID: "8", Title: "Serenity", Year: 2019},
+		{IntegrationID: 2, ExternalID: "7", Title: "Firefly", Year: 2002},
+	}
+	for name, fill := range map[string]func(*PreviewService){
+		"the library of the last run": func(s *PreviewService) { s.SetLibrary(Library{Items: library}) },
+		"the restored preview after a restart": func(s *PreviewService) {
+			s.previewCache = &PreviewResult{Items: []engine.EvaluatedItem{{Item: library[0]}, {Item: library[1]}, {Item: library[2]}}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := NewPreviewService(setupTestDB(t), newTestBus(t))
+			fill(s)
+			entries := []db.ApprovalQueueItem{
+				{IntegrationID: 1, ExternalID: "8"},
+				{IntegrationID: 2, ExternalID: "7"},
+				{IntegrationID: 1, ExternalID: "7"},
+				{IntegrationID: 2, ExternalID: "8"}, // Not in the library
+			}
+			s.AddYears(entries)
+			for i, want := range []int{2019, 2002, 2005, 0} {
+				if entries[i].Year != want {
+					t.Errorf("entry %d: year = %d, want %d", i, entries[i].Year, want)
+				}
+			}
+		})
+	}
+}
+
 func TestPreviewService_SetPreviewCache(t *testing.T) {
 	bus := newTestBus(t)
 	database := setupTestDB(t)
