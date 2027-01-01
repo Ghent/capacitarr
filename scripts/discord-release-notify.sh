@@ -14,48 +14,22 @@ RELEASE_URL="${CI_PROJECT_URL}/releases/tag/${CI_COMMIT_TAG}"
 CHANGELOG_URL="${CI_PROJECT_URL}/blob/main/CHANGELOG.md"
 MAX_LINES=25
 
-# ── Firefly/Serenity quotes with character attribution ──
-# One is selected at random for each release notification.
-# Uses a heredoc so apostrophes are preserved naturally.
-QUOTES=$(cat <<'ENDQUOTES'
-"I aim to misbehave." — Mal
-"Shiny. Let's be bad guys." — Jayne
-"We're still flying. That's not much. It's enough." — Mal
-"You can't take the sky from me." — Theme Song
-"Big damn heroes, sir." — Zoe
-"I swear by my pretty floral bonnet, I will end you." — Mal
-"Also, I can kill you with my brain." — River
-"Curse your sudden but inevitable betrayal!" — Wash
-"If you can't do something smart, do something right." — Shepherd Book
-"No power in the 'verse can stop me." — River
-"We're gonna explode? I don't wanna explode." — Wash
-"I am a leaf on the wind. Watch how I soar." — Wash
-"Everything's shiny, Captain. Not to fret." — Kaylee
-"My days of not taking you seriously are certainly coming to a middle." — Mal
-"Oh god, oh god, we're all gonna die." — Wash
-"I don't believe there's a power in the 'verse that can stop Kaylee from being cheerful." — Kaylee
-"This is my very favorite gun." — Jayne
-"You know what the first rule of flying is? Love." — Mal
-"I believe that woman is planning to shoot me again." — Mal
-"The human body can be drained of blood in 8.6 seconds given adequate vacuuming systems." — River
-"I can hurt you." — Simon
-"This must be what going mad feels like." — Simon
-"One of you is going to fall and die, and I'm not cleaning it up." — Simon
-"I never back down from a fight." — Zoe
-"Every well-bred petty crook knows the small concealable weapons always go to the far left of the place setting." — Inara
-"What did I say to you about barging into my shuttle?" — Inara
-"Mal, if you die, I will kill you." — Inara
-ENDQUOTES
-)
-QUOTE=$(printf '%s\n' "$QUOTES" | grep -v '^$' | shuf -n 1)
+# ── Firefly/Serenity quote ──
+# scripts/release.sh chose it and put it under the version heading.
+QUOTE=$(sed -n 's/^<sub>\*\(.*\)\*<\/sub>$/\1/p' release_notes.md | head -n 1)
+if [ -z "$QUOTE" ]; then
+  QUOTE=$(shuf -n 1 "$(dirname "$0")/release-quotes.txt")
+fi
 
 # ── Transform release notes for Discord markdown ──
+#   - Remove the quote, which has its own field
 #   - Convert [**breaking**] tags to emoji
 #   - Strip commit hash links: ([abc1234](https://...)) → removed
 #   - Convert scope italics: *(scope)* → **scope:**
 #   - Convert ### and #### headers → **bold**
 #   - Convert - bullets → • bullets
 NOTES=$(sed \
+  -e '/^<sub>\*.*\*<\/sub>$/,/^$/d' \
   -e 's/ \[\*\*breaking\*\*\]/ ⚠️ **BREAKING**/g' \
   -e 's/ (\[[a-f0-9]*\]([^)]*))//g' \
   -e 's/\*(\([^)]*\))\*/**\1:**/g' \
