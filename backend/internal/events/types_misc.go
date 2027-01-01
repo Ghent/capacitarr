@@ -112,8 +112,8 @@ func (e TargetNotReachedEvent) EventMessage() string {
 
 // DiskChoiceNeededEvent is published when the user has to say which disk an
 // integration uses. Either cleanup of a disk group is paused, because its
-// integrations report different numbers, or a new integration reports a path that
-// has several disks.
+// integrations report different numbers or only some report a size, or a new
+// integration reports a path that has several disks.
 type DiskChoiceNeededEvent struct {
 	DiskGroupID     uint   `json:"diskGroupId,omitempty"` // The paused group
 	MountPath       string `json:"mountPath"`
@@ -128,7 +128,7 @@ func (e DiskChoiceNeededEvent) EventMessage() string {
 	if e.IntegrationName != "" {
 		return fmt.Sprintf("Nothing is cleaned up for %s until you choose which disk it uses at %s", e.IntegrationName, e.MountPath)
 	}
-	return fmt.Sprintf("Nothing is cleaned up automatically at %s: its apps report different disk sizes or free space, so they may be on different disks", e.MountPath)
+	return fmt.Sprintf("Nothing is cleaned up automatically at %s: its apps report different disk sizes or free space, or one of them reports no size, so they may be on different disks", e.MountPath)
 }
 
 // DeletionStuckEvent is published when cleanup of a disk group is paused, because an

@@ -42,8 +42,8 @@ func loadDiskChoices(tx *gorm.DB) (db.DiskChoices, error) {
 }
 
 // NeedsDiskChoice reports whether the integrations that use a disk may really be on
-// different ones: two of them report different numbers, and the user has not
-// confirmed for both that they share it.
+// different ones: two of them report different numbers, or only one of them reports a
+// size, and the user has not confirmed for both that they share it.
 func NeedsDiskChoice(disk db.DiskID, readings map[uint]integrations.DiskSpace, choices db.DiskChoices) bool {
 	confirmed := choices[disk.MountPath]
 	for a, first := range readings {
@@ -60,9 +60,13 @@ func NeedsDiskChoice(disk db.DiskID, readings map[uint]integrations.DiskSpace, c
 
 // readingsDiffer reports whether total or free space are more than 1% of the disk's
 // size apart. Smaller differences occur on one disk, because the integrations are
-// not asked at the same moment. A total of 0 means that the size is unknown.
+// not asked at the same moment.
+//
+// A total of 0 means that the size is unknown. That differs from every known size,
+// because nothing shows that it is the same disk. Two unknown sizes do not differ:
+// without a size, the disk never counts as full.
 func readingsDiffer(a, b integrations.DiskSpace) bool {
-	if a.TotalBytes <= 0 || b.TotalBytes <= 0 {
+	if a.TotalBytes <= 0 && b.TotalBytes <= 0 {
 		return false
 	}
 	limit := max(a.TotalBytes, b.TotalBytes) / 100
@@ -94,7 +98,7 @@ func (s *DiskGroupService) RequestDiskChoice(group *db.DiskGroup, readings map[u
 		return fmt.Errorf("failed to pause disk group %d: %w", group.ID, err)
 	}
 	if needed {
-		slog.Warn("Paused cleanup, because the integrations on a disk report different numbers",
+		slog.Warn("Paused cleanup, because the integrations on a disk report different numbers or no size",
 			"component", "diskgroup_service", "id", group.ID, "mount", group.MountPath)
 		s.bus.Publish(events.DiskChoiceNeededEvent{DiskGroupID: group.ID, MountPath: group.MountPath})
 	}
