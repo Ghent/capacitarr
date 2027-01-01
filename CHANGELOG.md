@@ -1,3 +1,47 @@
+## [4.2.2] - 2027-01-01
+
+<sub>*"Can't stop the signal, Mal. Everything goes somewhere, and I go everywhere." — Mr. Universe*</sub>
+
+This release fixes rules for Plex labels, which never worked. If you use Plex and have a rule with "Media Server Label" or "Has Label", check it before you upgrade, because it can now change what is deleted. Cleanup runs as soon as Capacitarr starts.
+
+### Rules for Plex Labels
+
+Capacitarr did not recognize any labels in Plex, so every item looked as if it had none. An "always keep" rule for a label protected nothing, and media could be deleted in spite of it. Earlier versions are also affected. Tags in Jellyfin and Emby are not.
+
+These rules now work, including those that favor deletion. Media with such a label can be deleted sooner than before.
+
+Some "always keep" rules protect less than before. With "is not" or "does not contain", or with "Has Label" set to "No", they kept everything in Plex. Now they only keep what they describe, so media that has the label is no longer protected by them.
+
+To see the effect first, go to Settings, open Advanced, and turn off Enable Actual Deletions before you upgrade. Capacitarr then only simulates deletions. See [Media Server Labels](https://github.com/Ghent/capacitarr/blob/main/docs/guides/scoring.md#media-server-labels).
+
+### "Has Label" Is Deprecated
+
+"Has Label" matches any label, even the ones that Capacitarr adds in sunset mode. These now count in Plex too, so an "always keep" rule with this field can keep everything in the sunset queue.
+
+Existing rules keep working, but the field will be removed in a future version and is no longer offered for new rules. The Rules page shows a warning next to rules that use it. Edit them, choose "Media Server Label" instead, and enter the name of your label.
+
+### Upgrading From v4.1.0 or Earlier
+
+Read the [notes for v4.2.0](https://github.com/Ghent/capacitarr/releases/tag/v4.2.0) first. That release changes the database and can also pause cleanup for other reasons. Upgrading from v4.2.0 or v4.2.1 does not change the database.
+
+## Highlights in v4.2.2
+
+### Labels From Plex in the Rule Editor
+
+When you create a rule for "Media Server Label", the editor now suggests the labels that exist in Plex.
+
+### Shows With the Same Title in the History
+
+The History tab in the Library now lists shows with the same title separately and names their app. Entries from before the upgrade are still grouped by title.
+
+## What's Changed in v4.2.2
+
+### 🐛 Bug Fixes
+
+- *(plex)* Recognize labels in rules ([27dea57](https://github.com/Ghent/capacitarr/commit/27dea57e347a54e315b85930dde3efbaa5b5f8b1))
+- *(rules)* Deprecate "Has Label" ([509b047](https://github.com/Ghent/capacitarr/commit/509b047626cd28011d03cd992d02af08428ec66c)) ([#254](https://github.com/Ghent/capacitarr/issues/254))
+- *(audit)* Keep shows with the same title apart ([1cfe268](https://github.com/Ghent/capacitarr/commit/1cfe268caecfc59fde5f158bc3e4355a00a2cce0)) ([#223](https://github.com/Ghent/capacitarr/issues/223))
+
 ## [4.2.1] - 2027-01-01
 
 <sub>*"No power in the 'verse can stop me." — River*</sub>
