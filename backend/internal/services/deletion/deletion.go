@@ -84,7 +84,7 @@ type DeletionService struct {
 	done             chan struct{}
 
 	// Observable state
-	currentlyDeleting atomic.Value // string
+	currentlyDeleting atomic.Pointer[integrations.MediaItem] // nil if idle
 	processed         atomic.Int64
 	failed            atomic.Int64
 
@@ -355,11 +355,18 @@ func (s *DeletionService) Stop() {
 
 // CurrentlyDeleting returns the name of the item currently being deleted, or empty string.
 func (s *DeletionService) CurrentlyDeleting() string {
-	v := s.currentlyDeleting.Load()
-	if v == nil {
+	item := s.currentlyDeleting.Load()
+	if item == nil {
 		return ""
 	}
-	return v.(string)
+	return item.Title
+}
+
+// IsDeleting reports whether this item is currently being deleted. Titles are not
+// unique, so CurrentlyDeleting is only for display.
+func (s *DeletionService) IsDeleting(integrationID uint, externalID string) bool {
+	item := s.currentlyDeleting.Load()
+	return item != nil && item.IntegrationID == integrationID && item.ExternalID == externalID
 }
 
 // Processed returns the total number of items processed (deleted or dry-deleted).

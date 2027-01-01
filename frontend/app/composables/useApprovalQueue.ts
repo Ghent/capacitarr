@@ -24,6 +24,7 @@ import {
   EVENT_APPROVAL_REJECTED,
 } from '~/constants';
 import type { ApprovalQueueItem } from '~/types/api';
+import { showIdOf } from '~/utils/showKey';
 import { useFetchStatus } from './useFetchStatus';
 
 export interface ApprovalGroup {
@@ -72,11 +73,6 @@ export function _resetApprovalSSE() {
 function extractShowTitle(mediaName: string): string | null {
   const match = mediaName.match(/^(.+?)\s+-\s+Season\s+\d+$/);
   return match && match[1] ? match[1] : null;
-}
-
-/** The ID of a season's show in its app. A season's ID is "<show ID>-s<number>". */
-function showIdOf(item: ApprovalQueueItem): string | undefined {
-  return item.externalId.match(/^(.+)-s\d+$/)?.[1];
 }
 
 export function useApprovalQueue() {
@@ -129,7 +125,7 @@ export function useApprovalQueue() {
 
       for (const item of allItems) {
         const showTitle = extractShowTitle(item.mediaName);
-        const showId = showIdOf(item);
+        const showId = showIdOf(item.externalId);
 
         if (showTitle && showId && item.mediaType === 'season') {
           // Season entry — group under the show

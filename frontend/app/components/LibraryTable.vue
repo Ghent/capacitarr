@@ -22,13 +22,18 @@ import { useVirtualizer } from '@tanstack/vue-virtual';
 import type { EvaluatedItem, IntegrationConfig, RecycleBin } from '~/types/api';
 import { formatBytes } from '~/utils/format';
 import { recycleBinsFor } from '~/utils/recycleBin';
+import { showKeyOf } from '~/utils/showKey';
 
 // ---------------------------------------------------------------------------
 // Display Row Types — discriminated union for mixed header/item rows (issue #9)
 // ---------------------------------------------------------------------------
 interface ShowGroupHeader {
   kind: 'header';
+  /** See showKeyOf */
+  showKey: string;
   showTitle: string;
+  /** Year and app, if the title is not unique */
+  details?: string;
   seasonCount: number;
   totalBytes: number;
 }
@@ -72,12 +77,45 @@ const integrationFilter = ref<number | null>(null);
 const dedupedItems = computed(() => {
   const showsWithSeasons = new Set<string>();
   for (const e of props.items) {
-    if (e.item.type === 'season' && e.item.showTitle) {
-      showsWithSeasons.add(e.item.showTitle);
+    if (e.item.type === 'season') {
+      showsWithSeasons.add(showKeyOf(e.item));
     }
   }
-  return props.items.filter((e) => !(e.item.type === 'show' && showsWithSeasons.has(e.item.title)));
+  return props.items.filter(
+    (e) => !(e.item.type === 'show' && showsWithSeasons.has(showKeyOf(e.item))),
+  );
 });
+
+/** Names that several movies or shows have, as in nameOf. */
+const sharedNames = computed(() => {
+  const owners = new Map<string, string>();
+  const shared = new Set<string>();
+  for (const e of dedupedItems.value) {
+    const name = nameOf(e);
+    const owner = showKeyOf(e.item);
+    if ((owners.get(name) ?? owner) !== owner) shared.add(name);
+    owners.set(name, owner);
+  }
+  return shared;
+});
+
+/** A season has the name of its show. */
+function nameOf(e: EvaluatedItem): string {
+  return e.item.showTitle ?? e.item.title;
+}
+
+/** The name of an item's app, if the item's name is not unique */
+function appNameIfShared(e: EvaluatedItem): string | undefined {
+  return sharedNames.value.has(nameOf(e))
+    ? integrationMap.value.get(e.item.integrationId)
+    : undefined;
+}
+
+/** The year and the app of an item, if its name is not unique */
+function detailsIfShared(e: EvaluatedItem): string | undefined {
+  if (!sharedNames.value.has(nameOf(e))) return undefined;
+  return [e.item.year, appNameIfShared(e)].filter(Boolean).join(' · ');
+}
 
 /**
  * Map from media item type to the integration type(s) that produce it.
@@ -190,6 +228,11 @@ const filteredItems = computed(() => {
     if (isShowsFilter.value) {
       const showCmp = (a.item.showTitle ?? '').localeCompare(b.item.showTitle ?? '');
       if (showCmp !== 0) return showCmp;
+      // Keep the seasons of each show together if several shows have this title
+      if (a.item.showTitle) {
+        const keyCmp = showKeyOf(a.item).localeCompare(showKeyOf(b.item));
+        if (keyCmp !== 0) return keyCmp;
+      }
     }
     switch (sortBy.value) {
       case 'title':
@@ -223,6 +266,24 @@ const hasFilters = computed(
 const isShowsFilter = computed(() => typeFilter.value === 'show');
 
 /**
+ * The listed seasons of each show, by showKeyOf. Only for the Shows filter. A show
+ * that is listed as a whole is its own only entry.
+ */
+const seasonsByShow = computed(() => {
+  const shows = new Map<string, EvaluatedItem[]>();
+  for (const entry of filteredItems.value) {
+    const key = showKeyOf(entry.item);
+    const seasons = shows.get(key);
+    if (seasons) {
+      seasons.push(entry);
+    } else {
+      shows.set(key, [entry]);
+    }
+  }
+  return shows;
+});
+
+/**
  * When the Shows filter is active, builds a flat list of DisplayRow items
  * with group headers interspersed between each show's seasons.
  * Otherwise, wraps filteredItems as plain ItemRow entries.
@@ -236,19 +297,19 @@ const displayRows = computed<DisplayRow[]>(() => {
   let currentShow = '';
   for (let i = 0; i < filteredItems.value.length; i++) {
     const entry = filteredItems.value[i]!;
-    const showTitle = entry.item.showTitle ?? entry.item.title;
-    if (showTitle !== currentShow) {
-      // Compute group stats
-      const groupItems = filteredItems.value.filter(
-        (e) => (e.item.showTitle ?? e.item.title) === showTitle,
-      );
+    const showKey = showKeyOf(entry.item);
+    if (showKey !== currentShow) {
+      const showTitle = nameOf(entry);
+      const groupItems = seasonsByShow.value.get(showKey) ?? [];
       rows.push({
         kind: 'header',
+        showKey,
         showTitle,
+        details: detailsIfShared(entry),
         seasonCount: groupItems.length,
         totalBytes: groupItems.reduce((sum, e) => sum + e.item.sizeBytes, 0),
       });
-      currentShow = showTitle;
+      currentShow = showKey;
     }
     rows.push({ kind: 'item', entry, filteredIndex: i });
   }
@@ -266,20 +327,9 @@ const displayRows = computed<DisplayRow[]>(() => {
 const gridItems = computed<EvaluatedItem[]>(() => {
   if (!isShowsFilter.value) return filteredItems.value;
 
-  // Group seasons by showTitle and create one synthetic entry per show
-  const showMap = new Map<string, EvaluatedItem[]>();
-  for (const entry of filteredItems.value) {
-    const key = entry.item.showTitle ?? entry.item.title;
-    const group = showMap.get(key);
-    if (group) {
-      group.push(entry);
-    } else {
-      showMap.set(key, [entry]);
-    }
-  }
-
+  // Create one synthetic entry per show
   const result: EvaluatedItem[] = [];
-  for (const [showTitle, seasons] of showMap) {
+  for (const seasons of seasonsByShow.value.values()) {
     // Use the first season as the base for poster/year/metadata
     const first = seasons[0]!;
     const totalBytes = seasons.reduce((sum, s) => sum + s.item.sizeBytes, 0);
@@ -289,7 +339,7 @@ const gridItems = computed<EvaluatedItem[]>(() => {
     result.push({
       item: {
         ...first.item,
-        title: showTitle,
+        title: nameOf(first),
         type: 'show',
         sizeBytes: totalBytes,
         seasonNumber: undefined,
@@ -306,8 +356,8 @@ const gridItems = computed<EvaluatedItem[]>(() => {
 });
 
 /** Season count for a show-level grid card. */
-function gridSeasonCount(showTitle: string): number {
-  return filteredItems.value.filter((e) => (e.item.showTitle ?? e.item.title) === showTitle).length;
+function gridSeasonCount(entry: EvaluatedItem): number {
+  return seasonsByShow.value.get(showKeyOf(entry.item))?.length ?? 0;
 }
 
 /** Type-safe access into gridItems for the grid virtualizer. */
@@ -447,11 +497,13 @@ function deselectAll() {
   selectedIds.value = new Set();
 }
 
+function selectableSeasons(showKey: string): EvaluatedItem[] {
+  return (seasonsByShow.value.get(showKey) ?? []).filter((e) => !e.isProtected);
+}
+
 /** Toggle all seasons of a show in selection mode (for show-level grid cards and group headers). */
-function toggleShowSeasons(showTitle: string) {
-  const seasons = filteredItems.value.filter(
-    (e) => (e.item.showTitle ?? e.item.title) === showTitle && !e.isProtected,
-  );
+function toggleShowSeasons(showKey: string) {
+  const seasons = selectableSeasons(showKey);
   const allSelected = seasons.every((s) => selectedIds.value.has(itemKey(s)));
   const next = new Set(selectedIds.value);
   for (const s of seasons) {
@@ -465,10 +517,8 @@ function toggleShowSeasons(showTitle: string) {
 }
 
 /** Check if all seasons of a show are selected (for show-level selection indicators). */
-function isShowFullySelected(showTitle: string): boolean {
-  const seasons = filteredItems.value.filter(
-    (e) => (e.item.showTitle ?? e.item.title) === showTitle && !e.isProtected,
-  );
+function isShowFullySelected(showKey: string): boolean {
+  const seasons = selectableSeasons(showKey);
   return seasons.length > 0 && seasons.every((s) => selectedIds.value.has(itemKey(s)));
 }
 
@@ -714,6 +764,7 @@ const tableColumns = computed(() => [
                   :title="getGridEntry(vRow.index * gridCols + (col - 1)).item.title"
                   :poster-url="getGridEntry(vRow.index * gridCols + (col - 1)).item.posterUrl"
                   :year="getGridEntry(vRow.index * gridCols + (col - 1)).item.year"
+                  :app-name="appNameIfShared(getGridEntry(vRow.index * gridCols + (col - 1)))"
                   :media-type="getGridEntry(vRow.index * gridCols + (col - 1)).item.type"
                   :score="
                     getGridEntry(vRow.index * gridCols + (col - 1)).isProtected
@@ -725,7 +776,7 @@ const tableColumns = computed(() => [
                   :queue-status="getGridEntry(vRow.index * gridCols + (col - 1)).queueStatus"
                   :season-count="
                     isShowsFilter
-                      ? gridSeasonCount(getGridEntry(vRow.index * gridCols + (col - 1)).item.title)
+                      ? gridSeasonCount(getGridEntry(vRow.index * gridCols + (col - 1)))
                       : undefined
                   "
                   :collection-name="
@@ -735,7 +786,7 @@ const tableColumns = computed(() => [
                   :selected="
                     isShowsFilter
                       ? isShowFullySelected(
-                          getGridEntry(vRow.index * gridCols + (col - 1)).item.title,
+                          showKeyOf(getGridEntry(vRow.index * gridCols + (col - 1)).item),
                         )
                       : selectedIds.has(itemKey(getGridEntry(vRow.index * gridCols + (col - 1))))
                   "
@@ -743,7 +794,7 @@ const tableColumns = computed(() => [
                     selectionMode
                       ? isShowsFilter
                         ? toggleShowSeasons(
-                            getGridEntry(vRow.index * gridCols + (col - 1)).item.title,
+                            showKeyOf(getGridEntry(vRow.index * gridCols + (col - 1)).item),
                           )
                         : toggleItem(
                             getGridEntry(vRow.index * gridCols + (col - 1)),
@@ -755,7 +806,7 @@ const tableColumns = computed(() => [
                   @select="
                     isShowsFilter
                       ? toggleShowSeasons(
-                          getGridEntry(vRow.index * gridCols + (col - 1)).item.title,
+                          showKeyOf(getGridEntry(vRow.index * gridCols + (col - 1)).item),
                         )
                       : toggleItem(
                           getGridEntry(vRow.index * gridCols + (col - 1)),
@@ -825,7 +876,7 @@ const tableColumns = computed(() => [
                     v-for="vRow in tableVirtualizer.getVirtualItems()"
                     :key="
                       getDisplayRow(vRow.index).kind === 'header'
-                        ? `hdr-${(getDisplayRow(vRow.index) as ShowGroupHeader).showTitle}`
+                        ? `hdr-${(getDisplayRow(vRow.index) as ShowGroupHeader).showKey}`
                         : itemKey((getDisplayRow(vRow.index) as ItemRow).entry)
                     "
                   >
@@ -840,6 +891,12 @@ const tableColumns = computed(() => [
                           <TvIcon class="w-4 h-4 text-primary shrink-0" />
                           <span class="text-sm font-semibold">
                             {{ (getDisplayRow(vRow.index) as ShowGroupHeader).showTitle }}
+                          </span>
+                          <span
+                            v-if="(getDisplayRow(vRow.index) as ShowGroupHeader).details"
+                            class="text-xs text-muted-foreground"
+                          >
+                            {{ (getDisplayRow(vRow.index) as ShowGroupHeader).details }}
                           </span>
                           <UiBadge variant="secondary" class="text-[10px] px-1.5 py-0 tabular-nums">
                             {{ (getDisplayRow(vRow.index) as ShowGroupHeader).seasonCount }}
@@ -860,15 +917,13 @@ const tableColumns = computed(() => [
                         v-if="selectionMode"
                         class="w-10 text-center cursor-pointer"
                         @click.stop="
-                          toggleShowSeasons(
-                            (getDisplayRow(vRow.index) as ShowGroupHeader).showTitle,
-                          )
+                          toggleShowSeasons((getDisplayRow(vRow.index) as ShowGroupHeader).showKey)
                         "
                       >
                         <component
                           :is="
                             isShowFullySelected(
-                              (getDisplayRow(vRow.index) as ShowGroupHeader).showTitle,
+                              (getDisplayRow(vRow.index) as ShowGroupHeader).showKey,
                             )
                               ? CheckSquareIcon
                               : SquareIcon
@@ -895,6 +950,15 @@ const tableColumns = computed(() => [
                         <div class="flex items-center gap-1.5 flex-wrap">
                           <span class="truncate">
                             {{ (getDisplayRow(vRow.index) as ItemRow).entry.item.title }}
+                          </span>
+                          <!-- The app has its own column -->
+                          <span
+                            v-if="
+                              sharedNames.has(nameOf((getDisplayRow(vRow.index) as ItemRow).entry))
+                            "
+                            class="text-xs text-muted-foreground font-normal"
+                          >
+                            {{ (getDisplayRow(vRow.index) as ItemRow).entry.item.year }}
                           </span>
                           <UiBadge
                             v-if="
@@ -1101,7 +1165,12 @@ const tableColumns = computed(() => [
           :key="itemKey(entry)"
           class="flex items-center justify-between text-sm px-2 py-1 rounded hover:bg-muted/50"
         >
-          <span class="truncate flex-1 mr-2">{{ entry.item.title }}</span>
+          <span class="truncate flex-1 mr-2">
+            {{ entry.item.title }}
+            <span v-if="detailsIfShared(entry)" class="text-xs text-muted-foreground">
+              {{ detailsIfShared(entry) }}
+            </span>
+          </span>
           <span class="text-muted-foreground tabular-nums shrink-0">
             {{ formatBytes(entry.item.sizeBytes) }}
           </span>

@@ -23,11 +23,12 @@ func (m *mockApprovalQueueReader) ListQueue(status string, _ int, _ *uint) ([]db
 
 // mockDeletionStateReader implements DeletionStateReader for testing.
 type mockDeletionStateReader struct {
-	current string
+	integrationID uint
+	externalID    string
 }
 
-func (m *mockDeletionStateReader) CurrentlyDeleting() string {
-	return m.current
+func (m *mockDeletionStateReader) IsDeleting(integrationID uint, externalID string) bool {
+	return externalID != "" && m.integrationID == integrationID && m.externalID == externalID
 }
 
 func TestPreviewService_GetPreview_NoIntegrations(t *testing.T) {
@@ -373,17 +374,17 @@ func TestPreviewService_EnrichWithQueueStatus_Pending(t *testing.T) {
 	approvalMock := &mockApprovalQueueReader{
 		items: map[string][]db.ApprovalQueueItem{
 			db.StatusPending: {
-				{ID: 1, MediaName: "Firefly", MediaType: "show", Status: db.StatusPending},
+				{ID: 1, IntegrationID: 1, ExternalID: "7", MediaName: "Firefly", MediaType: "show", Status: db.StatusPending},
 			},
 			db.StatusApproved: {},
 		},
 	}
-	deletionMock := &mockDeletionStateReader{current: ""}
+	deletionMock := &mockDeletionStateReader{}
 	svc.SetQueueDependencies(approvalMock, deletionMock)
 
 	items := []engine.EvaluatedItem{
-		{Item: integrations.MediaItem{Title: "Firefly", Type: integrations.MediaTypeShow}},
-		{Item: integrations.MediaItem{Title: "Serenity", Type: integrations.MediaTypeMovie}},
+		{Item: integrations.MediaItem{IntegrationID: 1, ExternalID: "7", Title: "Firefly", Type: integrations.MediaTypeShow}},
+		{Item: integrations.MediaItem{IntegrationID: 2, ExternalID: "9", Title: "Serenity", Type: integrations.MediaTypeMovie}},
 	}
 
 	svc.EnrichWithQueueStatus(items)
@@ -411,15 +412,15 @@ func TestPreviewService_EnrichWithQueueStatus_Approved(t *testing.T) {
 		items: map[string][]db.ApprovalQueueItem{
 			db.StatusPending: {},
 			db.StatusApproved: {
-				{ID: 2, MediaName: "Serenity", MediaType: "movie", Status: db.StatusApproved},
+				{ID: 2, IntegrationID: 2, ExternalID: "9", MediaName: "Serenity", MediaType: "movie", Status: db.StatusApproved},
 			},
 		},
 	}
-	deletionMock := &mockDeletionStateReader{current: ""}
+	deletionMock := &mockDeletionStateReader{}
 	svc.SetQueueDependencies(approvalMock, deletionMock)
 
 	items := []engine.EvaluatedItem{
-		{Item: integrations.MediaItem{Title: "Serenity", Type: integrations.MediaTypeMovie}},
+		{Item: integrations.MediaItem{IntegrationID: 2, ExternalID: "9", Title: "Serenity", Type: integrations.MediaTypeMovie}},
 	}
 
 	svc.EnrichWithQueueStatus(items)
@@ -441,15 +442,15 @@ func TestPreviewService_EnrichWithQueueStatus_UserInitiated(t *testing.T) {
 		items: map[string][]db.ApprovalQueueItem{
 			db.StatusPending: {},
 			db.StatusApproved: {
-				{ID: 3, MediaName: "Firefly", MediaType: "show", Status: db.StatusApproved, UserInitiated: true},
+				{ID: 3, IntegrationID: 1, ExternalID: "7", MediaName: "Firefly", MediaType: "show", Status: db.StatusApproved, UserInitiated: true},
 			},
 		},
 	}
-	deletionMock := &mockDeletionStateReader{current: ""}
+	deletionMock := &mockDeletionStateReader{}
 	svc.SetQueueDependencies(approvalMock, deletionMock)
 
 	items := []engine.EvaluatedItem{
-		{Item: integrations.MediaItem{Title: "Firefly", Type: integrations.MediaTypeShow}},
+		{Item: integrations.MediaItem{IntegrationID: 1, ExternalID: "7", Title: "Firefly", Type: integrations.MediaTypeShow}},
 	}
 
 	svc.EnrichWithQueueStatus(items)
@@ -468,15 +469,15 @@ func TestPreviewService_EnrichWithQueueStatus_Deleting(t *testing.T) {
 		items: map[string][]db.ApprovalQueueItem{
 			db.StatusPending: {},
 			db.StatusApproved: {
-				{ID: 4, MediaName: "Serenity", MediaType: "movie", Status: db.StatusApproved},
+				{ID: 4, IntegrationID: 2, ExternalID: "9", MediaName: "Serenity", MediaType: "movie", Status: db.StatusApproved},
 			},
 		},
 	}
-	deletionMock := &mockDeletionStateReader{current: "Serenity"}
+	deletionMock := &mockDeletionStateReader{integrationID: 2, externalID: "9"}
 	svc.SetQueueDependencies(approvalMock, deletionMock)
 
 	items := []engine.EvaluatedItem{
-		{Item: integrations.MediaItem{Title: "Serenity", Type: integrations.MediaTypeMovie}},
+		{Item: integrations.MediaItem{IntegrationID: 2, ExternalID: "9", Title: "Serenity", Type: integrations.MediaTypeMovie}},
 	}
 
 	svc.EnrichWithQueueStatus(items)
@@ -500,11 +501,11 @@ func TestPreviewService_EnrichWithQueueStatus_NotInQueue(t *testing.T) {
 			db.StatusApproved: {},
 		},
 	}
-	deletionMock := &mockDeletionStateReader{current: ""}
+	deletionMock := &mockDeletionStateReader{}
 	svc.SetQueueDependencies(approvalMock, deletionMock)
 
 	items := []engine.EvaluatedItem{
-		{Item: integrations.MediaItem{Title: "Firefly", Type: integrations.MediaTypeShow}},
+		{Item: integrations.MediaItem{IntegrationID: 1, ExternalID: "7", Title: "Firefly", Type: integrations.MediaTypeShow}},
 	}
 
 	svc.EnrichWithQueueStatus(items)
@@ -524,13 +525,51 @@ func TestPreviewService_EnrichWithQueueStatus_NilDependencies(t *testing.T) {
 
 	// Do not set queue dependencies — should be a no-op
 	items := []engine.EvaluatedItem{
-		{Item: integrations.MediaItem{Title: "Firefly", Type: integrations.MediaTypeShow}},
+		{Item: integrations.MediaItem{IntegrationID: 1, ExternalID: "7", Title: "Firefly", Type: integrations.MediaTypeShow}},
 	}
 
 	svc.EnrichWithQueueStatus(items)
 
 	if items[0].QueueStatus != "" {
 		t.Errorf("expected empty queueStatus with nil dependencies, got %q", items[0].QueueStatus)
+	}
+}
+
+// Titles are not unique, so an item must not get the status of another one.
+func TestPreviewService_EnrichWithQueueStatus_SameTitle(t *testing.T) {
+	svc := NewPreviewService(setupTestDB(t), newTestBus(t))
+	queued := func(id, integrationID uint, externalID, status string) db.ApprovalQueueItem {
+		return db.ApprovalQueueItem{ID: id, IntegrationID: integrationID, ExternalID: externalID, MediaName: "Serenity", MediaType: "movie", Status: status}
+	}
+	svc.SetQueueDependencies(&mockApprovalQueueReader{items: map[string][]db.ApprovalQueueItem{
+		db.StatusPending:  {queued(1, 1, "1", db.StatusPending)},
+		db.StatusApproved: {queued(2, 2, "1", db.StatusApproved), queued(3, 1, "3", db.StatusApproved)},
+	}}, &mockDeletionStateReader{integrationID: 1, externalID: "3"})
+
+	items := make([]engine.EvaluatedItem, 0, 5)
+	for _, it := range []integrations.MediaItem{
+		{IntegrationID: 1, ExternalID: "1"},
+		{IntegrationID: 2, ExternalID: "1"},
+		{IntegrationID: 1, ExternalID: "3"},
+		{IntegrationID: 1, ExternalID: "2"},
+		{IntegrationID: 2, ExternalID: "3"},
+	} {
+		it.Title, it.Type = "Serenity", integrations.MediaTypeMovie
+		items = append(items, engine.EvaluatedItem{Item: it})
+	}
+	svc.EnrichWithQueueStatus(items)
+
+	for i, want := range []struct {
+		status string
+		id     uint
+	}{{"pending", 1}, {"approved", 2}, {"deleting", 3}, {"", 0}, {"", 0}} {
+		var id uint
+		if items[i].ApprovalQueueID != nil {
+			id = *items[i].ApprovalQueueID
+		}
+		if items[i].QueueStatus != want.status || id != want.id {
+			t.Errorf("item %d: status %q of queue item %d, want %q of %d", i, items[i].QueueStatus, id, want.status, want.id)
+		}
 	}
 }
 
