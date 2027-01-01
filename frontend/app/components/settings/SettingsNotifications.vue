@@ -154,17 +154,21 @@
             type="text"
             :placeholder="
               channelForm.type === 'apprise'
-                ? 'http://apprise:8000/api/notify/mykey/'
+                ? 'http://apprise:8000/notify/mykey'
                 : 'https://discord.com/api/webhooks/...'
             "
           />
+          <p v-if="channelForm.type === 'apprise'" class="text-xs text-muted-foreground">
+            The address of your Apprise server, followed by /notify/ and your key.
+          </p>
         </div>
 
         <div v-if="channelForm.type === 'apprise'" class="space-y-1.5">
           <UiLabel>Tags (optional)</UiLabel>
           <UiInput v-model="channelForm.appriseTags" type="text" placeholder="discord,email" />
           <p class="text-xs text-muted-foreground">
-            Comma-separated Apprise tags to route notifications to specific services.
+            Comma-separated Apprise tags to route notifications to specific services. Without tags,
+            only services that have no tag receive them.
           </p>
         </div>
 
