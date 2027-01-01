@@ -161,6 +161,11 @@ func (e RecycleBinOnEvent) EventType() string { return "recycle_bin_on" }
 
 // EventMessage implements Event.
 func (e RecycleBinOnEvent) EventMessage() string {
+	return fmt.Sprintf("Nothing is cleaned up automatically at %s: %s", e.MountPath, e.Reason())
+}
+
+// Reason says why the cleanup is paused.
+func (e RecycleBinOnEvent) Reason() string {
 	var reasons []string
 	if len(e.On) > 0 {
 		reasons = append(reasons, "the recycle bin is on in "+strings.Join(e.On, ", "))
@@ -168,7 +173,7 @@ func (e RecycleBinOnEvent) EventMessage() string {
 	if len(e.Unknown) > 0 {
 		reasons = append(reasons, "the recycle bin setting could not be read from "+strings.Join(e.Unknown, ", "))
 	}
-	return fmt.Sprintf("Nothing is cleaned up automatically at %s: %s", e.MountPath, strings.Join(reasons, ", and "))
+	return strings.Join(reasons, ", and ")
 }
 
 // DataMissingEvent is published when cleanup of every disk group is paused, because
@@ -182,7 +187,12 @@ func (e DataMissingEvent) EventType() string { return "data_missing" }
 
 // EventMessage implements Event.
 func (e DataMissingEvent) EventMessage() string {
-	return "Nothing is cleaned up automatically, because data that protects media is missing: " + strings.Join(e.Missing, ", ")
+	return "Nothing is cleaned up automatically, because " + e.Reason()
+}
+
+// Reason says why the cleanup is paused.
+func (e DataMissingEvent) Reason() string {
+	return "data that protects media is missing: " + strings.Join(e.Missing, ", ")
 }
 
 // DiskGroupResumedEvent is published when cleanup of a disk group continues after

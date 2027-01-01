@@ -64,6 +64,8 @@ A cycle digest is a single summary notification sent at the end of each engine r
 
 | Mode | Title | Summary |
 |------|-------|---------|
+| *(any mode except dry-run)* | ⚠️ Cleanup Paused | `Cleanup is paused, because …` |
+| *(any mode)* | ⚠️ Cleanup Failed | `Cleanup failed because …` |
 | *(any mode)* | ⚠️ Could Not Free Enough | `… · could not free enough, N.N GB more needed` |
 | **Auto** | 🧹 Cleanup Started | `Sent X items for deletion (N.N GB)` |
 | **Sunset**, if a countdown ended or the disk is above critical | 🧹 Cleanup Started | `X items sent for deletion (N.N GB)` |
@@ -76,7 +78,9 @@ If your disk groups have different results, the digest gets the title that comes
 
 The digest is sent when the run ends, and the deletions follow afterwards. The **Activity Log** shows when they are done. If "Enable Actual Deletions" is turned off in the settings, the summary says that the deletions were only simulated. In approval mode, items that were already waiting for your approval are counted again.
 
-"Could not free enough" means that the disk stays above its target. The activity feed shows how many items were skipped or failed. Check your snoozes and "always keep" rules, or whether something else fills the disk.
+"Cleanup Paused" stays in every digest until the pause ends, even if the disk still has enough space. The digest gives the reason, and the alert at the start of the pause says what to do. "Cleanup Failed" means that the run hit an error, or that a disk in sunset mode has no sunset threshold.
+
+"Could not free enough" means that the disk stays above its target. The activity feed shows how many items were skipped or failed. Check your snoozes and "always keep" rules, or whether something else fills the disk. If the deletion queue is full, the summary says how many items were left for a later run.
 
 The bar shows the usage before the deletions and the threshold, or the target if items were sent for deletion in auto mode. If a newer Capacitarr version is available, a version banner is appended to the digest.
 

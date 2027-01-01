@@ -540,6 +540,9 @@ func (p *Poller) finalizeCycle(pctx *pollContext, totalDeletionsQueued int) {
 			SunsetSaved:        ga.SunsetSaved,
 			QueueFullSkipped:   ga.QueueFullSkipped,
 			MissingBytes:       ga.MissingBytes,
+			CleanupNeeded:      ga.CleanupNeeded,
+			PauseReason:        ga.PauseReason,
+			FailReason:         ga.FailReason,
 		})
 	}
 

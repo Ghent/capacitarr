@@ -153,6 +153,13 @@ func TestGroupDescription(t *testing.T) {
 		{"unknown mode", GroupDigest{Mode: "custom", Evaluated: 10}, "Evaluated 10 items"},
 		{"could not free anything", GroupDigest{Mode: "auto", Evaluated: 10, MissingBytes: 1 << 30}, "Evaluated 10 items · could not free enough, 1.0 GB more needed"},
 		{"could not free enough", GroupDigest{Mode: "approval", Candidates: 3, Evaluated: 50, MissingBytes: 1 << 30}, "your approval (0 B) · could not free enough, 1.0 GB more needed"},
+		{"paused", GroupDigest{Mode: "auto", PauseReason: "the recycle bin is on in Radarr"}, "Cleanup is paused, because the recycle bin is on in Radarr"},
+		{"failed", GroupDigest{Mode: "auto", CleanupNeeded: true, FailReason: "because of an error"}, "Cleanup failed because of an error"},
+		{"approval items that were not saved", GroupDigest{Mode: "approval", Candidates: 3, CleanupNeeded: true, FailReason: "because of an error"}, "Cleanup failed because of an error"},
+		{"failed after a deletion", GroupDigest{Mode: "sunset", Sent: 1, FreedBytes: 1 << 30, FailReason: "because of an error"}, "1 item sent for deletion (1.0 GB) · the rest failed because of an error"},
+		{"queue full", GroupDigest{Mode: "auto", Evaluated: 10, CleanupNeeded: true, QueueFullSkipped: 1}, "Evaluated 10 items · the deletion queue is full, 1 item left for a later run"},
+		{"queue filled up", GroupDigest{Mode: "auto", Sent: 500, CleanupNeeded: true, QueueFullSkipped: 20}, "Sent 500 items for deletion (0 B) · the deletion queue is full, 20 items left for a later run"},
+		{"enough on the countdown", GroupDigest{Mode: "sunset", Evaluated: 10, CleanupNeeded: true}, "Evaluated 10 items — enough is already on the countdown"},
 	}
 
 	for _, tt := range tests {
@@ -160,6 +167,9 @@ func TestGroupDescription(t *testing.T) {
 			got := groupDescription(tt.group)
 			if !strings.Contains(got, tt.contains) {
 				t.Errorf("groupDescription() = %q, want it to contain %q", got, tt.contains)
+			}
+			if tt.group.CleanupNeeded && strings.Contains(got, "within threshold") {
+				t.Errorf("groupDescription() = %q, although the disk is above its threshold", got)
 			}
 		})
 	}
@@ -196,6 +206,9 @@ func TestDigestTitle(t *testing.T) {
 	sunset := GroupDigest{Mode: "sunset", Candidates: 1, SunsetQueued: 1}
 	dryRun := GroupDigest{Mode: ModeDryRun, Candidates: 1}
 	notEnough := GroupDigest{Mode: ModeDryRun, Candidates: 1, MissingBytes: 1}
+	queueFull := GroupDigest{Mode: ModeAuto, CleanupNeeded: true, QueueFullSkipped: 1}
+	failed := GroupDigest{Mode: ModeAuto, FailReason: "because of an error"}
+	paused := GroupDigest{Mode: ModeAuto, PauseReason: "the recycle bin is on"}
 
 	for _, tt := range []struct {
 		want   string
@@ -208,6 +221,10 @@ func TestDigestTitle(t *testing.T) {
 		{titleCleanupStarted, []GroupDigest{quiet, dryRun, sunset, approvals, cleanup}},
 		{titleCleanupStarted, []GroupDigest{approvals, expired}},
 		{titleNotEnough, []GroupDigest{quiet, cleanup, notEnough}},
+		{titleNotEnough, []GroupDigest{quiet, queueFull}},
+		{titleCleanupStarted, []GroupDigest{queueFull, cleanup}},
+		{titleFailed, []GroupDigest{quiet, cleanup, notEnough, failed}},
+		{titlePaused, []GroupDigest{quiet, cleanup, notEnough, failed, paused}},
 	} {
 		if got := digestTitle(tt.groups); got != tt.want {
 			t.Errorf("digestTitle(%+v) = %q, want %q", tt.groups, got, tt.want)
@@ -224,6 +241,14 @@ func TestDigestColor(t *testing.T) {
 		groups := []GroupDigest{{Sent: 5}}
 		if got := digestColor(groups); got != ColorAmber {
 			t.Errorf("expected ColorAmber (%d), got %d", ColorAmber, got)
+		}
+	})
+
+	t.Run("a disk that needs attention returns amber", func(t *testing.T) {
+		for _, g := range []GroupDigest{{PauseReason: "x"}, {FailReason: "x"}, {QueueFullSkipped: 1}} {
+			if got := digestColor([]GroupDigest{{Evaluated: 100}, g}); got != ColorAmber {
+				t.Errorf("%+v: expected ColorAmber (%d), got %d", g, ColorAmber, got)
+			}
 		}
 	})
 

@@ -47,6 +47,13 @@ func (s *DiskGroupService) SetRecycleBins(group *db.DiskGroup, bins []db.Recycle
 		return
 	}
 
+	event := recycleBinOnEvent(*group, bins)
+	slog.Warn("Paused cleanup, because of a recycle bin", "component", "diskgroup_service",
+		"id", group.ID, "mount", event.MountPath, "on", event.On, "unknown", event.Unknown)
+	s.bus.Publish(event)
+}
+
+func recycleBinOnEvent(group db.DiskGroup, bins []db.RecycleBin) events.RecycleBinOnEvent {
 	event := events.RecycleBinOnEvent{DiskGroupID: group.ID, MountPath: group.DiskID().String(), On: []string{}, Unknown: []string{}}
 	for _, bin := range bins {
 		if bin.Unknown {
@@ -55,7 +62,5 @@ func (s *DiskGroupService) SetRecycleBins(group *db.DiskGroup, bins []db.Recycle
 			event.On = append(event.On, bin.Name)
 		}
 	}
-	slog.Warn("Paused cleanup, because of a recycle bin", "component", "diskgroup_service",
-		"id", group.ID, "mount", event.MountPath, "on", event.On, "unknown", event.Unknown)
-	s.bus.Publish(event)
+	return event
 }
