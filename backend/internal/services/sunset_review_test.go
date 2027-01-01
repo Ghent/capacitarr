@@ -87,6 +87,9 @@ func TestReview(t *testing.T) {
 			if queued := tt.want == deleted; (review.Queued == 1) != queued || (review.Freed == 100) != queued {
 				t.Errorf("review = %+v, want queued: %v", review, queued)
 			}
+			if wasSaved := tt.want == saved; (review.Saved == 1) != wasSaved {
+				t.Errorf("review = %+v, want saved: %v", review, wasSaved)
+			}
 		})
 	}
 }
@@ -141,8 +144,8 @@ func TestReview_FailedSaveIsNotPublished(t *testing.T) {
 	ch := svc.bus.Subscribe()
 	defer svc.bus.Unsubscribe(ch)
 	dbtest.Fail(t, database, dbtest.Update, "sunset_queue", 0)
-	if _, err := svc.Review(1, check, SunsetDeps{Settings: settings}); err != nil {
-		t.Fatal(err)
+	if review, err := svc.Review(1, check, SunsetDeps{Settings: settings}); err != nil || review.Saved != 0 {
+		t.Fatalf("review = %+v (error %v), want nothing saved", review, err)
 	}
 	select {
 	case e := <-ch:

@@ -22,6 +22,7 @@ type SunsetCheck struct {
 type SunsetReview struct {
 	Freed  int64         // Size of the items that were queued for deletion
 	Queued int           // Their number
+	Saved  int           // Number of items that are not deleted anymore
 	Keep   map[uint]bool // IDs of the holds that must not be deleted in this run
 }
 
@@ -80,7 +81,9 @@ func (s *SunsetService) Review(diskGroupID uint, check SunsetCheck, deps SunsetD
 			if state.protected {
 				reason = "Protected by a rule"
 			}
-			s.save(hold, state.score, reason, prefs, deps)
+			if s.save(hold, state.score, reason, prefs, deps) {
+				review.Saved++
+			}
 		case due:
 			if s.processExpiredItem(hold, deps) {
 				review.Freed += hold.SizeBytes
@@ -136,8 +139,8 @@ func holdStates(holds []db.SunsetQueueItem, check SunsetCheck) map[uint]holdStat
 }
 
 // save ends the countdown of a hold without deleting its item. The item is shown as
-// saved until CleanupSaved removes the hold.
-func (s *SunsetService) save(item db.SunsetQueueItem, newScore float64, reason string, prefs db.PreferenceSet, deps SunsetDeps) {
+// saved until CleanupSaved removes the hold. It returns false if that failed.
+func (s *SunsetService) save(item db.SunsetQueueItem, newScore float64, reason string, prefs db.PreferenceSet, deps SunsetDeps) bool {
 	// Without this write the hold still leads to a deletion, so it must not be shown
 	// as saved. The next run tries again.
 	if err := s.db.Model(&item).Updates(map[string]any{
@@ -148,7 +151,7 @@ func (s *SunsetService) save(item db.SunsetQueueItem, newScore float64, reason s
 	}).Error; err != nil {
 		slog.Error("Failed to save sunset item",
 			"component", "services", "mediaName", item.MediaName, "error", err)
-		return
+		return false
 	}
 
 	if item.LabelApplied && deps.Registry != nil {
@@ -171,4 +174,5 @@ func (s *SunsetService) save(item db.SunsetQueueItem, newScore float64, reason s
 	})
 	slog.Info("Sunset item saved", "component", "services", "mediaName", item.MediaName, "reason", reason,
 		"originalScore", fmt.Sprintf("%.1f", item.Score), "newScore", fmt.Sprintf("%.1f", newScore))
+	return true
 }

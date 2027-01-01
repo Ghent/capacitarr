@@ -456,7 +456,15 @@ func (p *Poller) processDisks(pctx *pollContext) int {
 	}
 	disks := orchestrator.Disks{Layout: layout, Groups: groups, Unloaded: unloaded}
 	for _, group := range groups {
-		totalDeletionsQueued += p.orch.EvaluateDiskGroup(pctx.acc, group, disks, pctx.fetched.allItems, pctx.fetched.registry, pctx.runStatsID, pctx.prefs, pctx.weights, pctx.rules, pctx.evalCtx)
+		queued := p.orch.EvaluateDiskGroup(pctx.acc, group, disks, pctx.fetched.allItems, pctx.fetched.registry, pctx.runStatsID, pctx.prefs, pctx.weights, pctx.rules, pctx.evalCtx)
+		totalDeletionsQueued += queued
+		if ga := pctx.acc.Groups[group.ID]; ga != nil && group.Mode != db.ModeDryRun {
+			if pctx.prefs.DeletionsEnabled {
+				ga.Sent = queued
+			} else {
+				ga.Simulated = queued
+			}
+		}
 	}
 	p.orch.SettleApprovals(pctx.acc)
 
@@ -525,12 +533,15 @@ func (p *Poller) finalizeCycle(pctx *pollContext, totalDeletionsQueued int) {
 			Mode:               ga.Mode,
 			Evaluated:          int(ga.Evaluated),
 			Candidates:         int(ga.Candidates),
+			Sent:               ga.Sent,
+			Simulated:          ga.Simulated,
 			FreedBytes:         ga.FreedBytes,
 			DiskUsagePct:       ga.DiskUsagePct,
 			DiskThreshold:      ga.DiskThreshold,
 			DiskTargetPct:      ga.DiskTargetPct,
 			CollectionsDeleted: int(ga.Collections),
 			SunsetQueued:       ga.SunsetQueued,
+			SunsetSaved:        ga.SunsetSaved,
 			QueueFullSkipped:   ga.QueueFullSkipped,
 			MissingBytes:       ga.MissingBytes,
 		})

@@ -29,9 +29,8 @@ func TestAppriseSender_SendDigest_Format(t *testing.T) {
 				MountPath:     "/media",
 				Mode:          ModeAuto,
 				Evaluated:     42,
-				Candidates:    5,
-				Deleted:       3,
-				Failed:        1,
+				Candidates:    3,
+				Sent:          3,
 				FreedBytes:    1073741824, // 1 GB
 				DiskUsagePct:  87.5,
 				DiskThreshold: 85.0,
@@ -63,7 +62,7 @@ func TestAppriseSender_SendDigest_Format(t *testing.T) {
 	if !strings.Contains(received.Body, "/media") {
 		t.Error("expected body to contain mount path '/media'")
 	}
-	if !strings.Contains(received.Body, "Deleted 3 of 42") {
+	if !strings.Contains(received.Body, "Sent 3 items for deletion (1.0 GB)") {
 		t.Error("expected body to contain per-group deletion summary")
 	}
 }
@@ -141,7 +140,7 @@ func TestAppriseSender_SendDigest_MultiGroup(t *testing.T) {
 				Mode:          "sunset",
 				Evaluated:     100,
 				SunsetQueued:  8,
-				SunsetExpired: 2,
+				Sent:          2,
 				DiskUsagePct:  62,
 				DiskThreshold: 70,
 			},
@@ -150,7 +149,7 @@ func TestAppriseSender_SendDigest_MultiGroup(t *testing.T) {
 				Mode:          ModeAuto,
 				Evaluated:     234,
 				Candidates:    5,
-				Deleted:       5,
+				Sent:          5,
 				FreedBytes:    45208219648,
 				DiskUsagePct:  72,
 				DiskThreshold: 85,

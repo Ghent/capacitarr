@@ -409,6 +409,7 @@ func (o *Orchestrator) reviewSunset(ectx *evaluationContext, allItems []integrat
 		return services.SunsetReview{}, false
 	}
 	ectx.groupAcc.FreedBytes += review.Freed
+	ectx.groupAcc.SunsetSaved += review.Saved
 	return review, true
 }
 

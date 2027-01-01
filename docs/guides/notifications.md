@@ -60,21 +60,25 @@ Overrides are useful when you want a channel at a lower level (e.g., Critical) t
 
 ### Cycle Digests
 
-A cycle digest is a single summary notification sent after each engine run completes. Each configured disk group gets its own section in the digest, showing group-specific metrics (items evaluated, candidates, freed space, disk usage). The mode of each disk group determines the content template for its section.
-
-Digest titles vary by execution mode:
+A cycle digest is a single summary notification sent at the end of each engine run. Each configured disk group gets its own section in the digest, with a line that says what the run did there and a bar that shows how full the disk is. The mode of each disk group determines the content template for its section.
 
 | Mode | Title | Summary |
 |------|-------|---------|
-| **Auto** | 🧹 Cleanup Complete | `Deleted X of Y evaluated items in Z.Zs, freeing N.N GB` |
-| **Dry-run** | 🔍 Dry-Run Complete | `Candidates X of Y items in Z.Zs — Would free N.N GB` |
-| **Approval** | 📋 Items Queued for Approval | `Queued X of Y items in Z.Zs — Potential N.N GB` |
-| *(no action needed)* | ✅ All Clear | `Evaluated X items — no action needed` |
 | *(any mode)* | ⚠️ Could Not Free Enough | `… · could not free enough, N.N GB more needed` |
+| **Auto** | 🧹 Cleanup Started | `Sent X items for deletion (N.N GB)` |
+| **Sunset**, if a countdown ended or the disk is above critical | 🧹 Cleanup Started | `X items sent for deletion (N.N GB)` |
+| **Approval** | 📋 Items Queued for Approval | `X items need your approval (N.N GB)` |
+| **Sunset** | ☀️ Items Entered Sunset | `X items entered sunset` |
+| **Dry-run** | 🔍 Dry-Run Complete | `X candidates, would free N.N GB` |
+| *(no action needed)* | ✅ All Clear | `Evaluated X items — all within threshold` |
 
-The last one means that the disk stays above its target. The activity feed shows how many items were skipped or failed. Check your snoozes and "always keep" rules, or whether something else fills the disk.
+If your disk groups have different results, the digest gets the title that comes first in this table. In sunset mode, the summary can have several parts, and also says how many items were saved.
 
-Auto-mode digests also include a disk usage progress bar showing the before/after usage percentage and target. If a newer Capacitarr version is available, a version banner is appended to the digest.
+The digest is sent when the run ends, and the deletions follow afterwards. The **Activity Log** shows when they are done. If "Enable Actual Deletions" is turned off in the settings, the summary says that the deletions were only simulated. In approval mode, items that were already waiting for your approval are counted again.
+
+"Could not free enough" means that the disk stays above its target. The activity feed shows how many items were skipped or failed. Check your snoozes and "always keep" rules, or whether something else fills the disk.
+
+The bar shows the usage before the deletions and the threshold, or the target if items were sent for deletion in auto mode. If a newer Capacitarr version is available, a version banner is appended to the digest.
 
 The notification tier determines which channels receive the digest: auto/approval/sunset digests are sent to channels at **Normal** or higher, while dry-run digests are only sent to channels at the **Verbose** level.
 
@@ -193,27 +197,28 @@ If no tags are specified, the notification is sent to **all** notification URLs 
 Cycle digest notifications are rendered as rich embeds in Discord and as Markdown messages for Apprise. Each disk group gets its own section in the digest, showing group-specific metrics. Here's what a multi-group auto-mode digest looks like:
 
 ```
-⚡ Capacitarr v2.0.0 • auto
-─────────────────────────────
-🧹 Cleanup Complete
+⚡ Capacitarr v4.2.0
+🧹 Cleanup Started
 
-Deleted 12 of 97 evaluated items
-in 3.2s, freeing 48.3 GB
-📦 Included 2 collection group deletion(s)
+──── /media/movies · auto ────
+🧹 Sent 12 items for deletion (48.3 GB)
+▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░░ 87% → 80%
 
-▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░░░░░ 72% → 65%
+──── /media/tv · auto ────
+🧹 Evaluated 0 items — all within threshold
+▓▓▓▓▓▓▓▓▓▓▓▓░░░░░░░░ 62% / 85%
 
-📦 v2.1.0 available!
+⏱️ 3.2s · 📦 v4.3.0 available!
 ```
 
 Digest components:
 
-- **Author line:** Shows the Capacitarr version and current execution mode
-- **Title:** Mode-specific title (🧹 Cleanup Complete, 🔍 Dry-Run Complete, 📋 Items Queued, or ✅ All Clear)
-- **Per-group sections:** Each disk group contributes its evaluated items, candidates, deletions, and freed space to the totals
-- **Progress bar:** Visual disk usage indicator (auto mode and all-clear only) showing current percentage and target
+- **Author line:** Shows the Capacitarr version
+- **Title:** Says what the run did, see [Cycle Digests](#cycle-digests)
+- **Per-group sections:** The path and mode of each disk group, and what the run did there
+- **Progress bar:** Visual disk usage indicator showing the current percentage and the threshold or target
 - **Version banner:** Appears when a newer release is available (optional)
 
-The mode of each disk group determines the content template for its section. For example, a group in auto mode shows deletion counts and freed space, while a group in approval mode shows queued items and potential savings. The notification tier determines **which channels** receive the digest — not which groups appear in it.
+The notification tier determines **which channels** receive the digest — not which groups appear in it.
 
 Alert notifications use a similar format with a title, message, and color-coded severity (green for success, blue for info, amber for attention, red for errors).
