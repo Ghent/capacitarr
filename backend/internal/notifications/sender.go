@@ -99,13 +99,12 @@ func (d CycleDigest) TotalCollectionsDeleted() int {
 	return total
 }
 
-// PrimaryMode returns the execution mode from the first group, or empty string
-// if there are no groups. It decides which channels get the digest.
-func (d CycleDigest) PrimaryMode() string {
-	if len(d.Groups) > 0 {
-		return d.Groups[0].Mode
-	}
-	return ""
+// IsDryRun reports whether every group is in dry-run mode. It decides which channels get
+// the digest.
+func (d CycleDigest) IsDryRun() bool {
+	return len(d.Groups) > 0 && !slices.ContainsFunc(d.Groups, func(g GroupDigest) bool {
+		return g.Mode != ModeDryRun
+	})
 }
 
 // AlertType identifies the category of an immediate alert notification.

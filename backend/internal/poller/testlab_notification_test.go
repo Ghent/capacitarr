@@ -2,24 +2,33 @@ package poller
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"capacitarr/internal/db"
+	"capacitarr/internal/notifications"
 	"capacitarr/internal/services"
 	"capacitarr/internal/services/settings"
 	"capacitarr/internal/testlab"
 )
 
-// These tests cover what the summary of a real run says (#197, #220).
+// These tests cover what the summary of a real run says (#197, #220), and who gets it (#219).
 
 // summaries receives what Capacitarr sends to Discord and Apprise.
 type summaries chan string
 
 func receiveSummaries(t *testing.T, reg *services.Registry) summaries {
+	t.Helper()
+	return receiveSummariesAt(t, reg, "verbose")
+}
+
+// receiveSummariesAt is receiveSummaries for channels at another level.
+func receiveSummariesAt(t *testing.T, reg *services.Registry, level string) summaries {
 	t.Helper()
 	received := make(summaries, 10)
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -38,7 +47,7 @@ func receiveSummaries(t *testing.T, reg *services.Registry) summaries {
 	t.Cleanup(server.Close)
 	for _, kind := range []string{"discord", "apprise"} {
 		if _, err := reg.NotificationChannel.Create(db.NotificationConfig{
-			Type: kind, Name: kind, WebhookURL: server.URL, Enabled: true, NotificationLevel: "verbose",
+			Type: kind, Name: kind, WebhookURL: server.URL, Enabled: true, NotificationLevel: level,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -50,16 +59,23 @@ func receiveSummaries(t *testing.T, reg *services.Registry) summaries {
 func (s summaries) want(t *testing.T, texts ...string) {
 	t.Helper()
 	for range 2 {
-		select {
-		case got := <-s:
-			for _, text := range texts {
-				if !strings.Contains(got, text) {
-					t.Errorf("the summary does not say %q:\n%s", text, got)
-				}
+		got := s.next(t)
+		for _, text := range texts {
+			if !strings.Contains(got, text) {
+				t.Errorf("the summary does not say %q:\n%s", text, got)
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("no summary was sent")
 		}
+	}
+}
+
+func (s summaries) next(t *testing.T) string {
+	t.Helper()
+	select {
+	case got := <-s:
+		return got
+	case <-time.After(5 * time.Second):
+		t.Fatal("no summary was sent")
+		return ""
 	}
 }
 
@@ -193,4 +209,65 @@ func TestLab_SummaryWhileTheCountdownRuns(t *testing.T) {
 	received.want(t, "☀️ Items Entered Sunset\n", " entered sunset\n")
 	p.poll()
 	received.want(t, "✅ All Clear\n", " items — enough is already on the countdown\n", "90% / 99%")
+}
+
+// Channels at the default level get the summary of every run, but without the disk in
+// dry-run mode.
+func TestLab_SummaryWithOneDiskInDryRunMode(t *testing.T) {
+	disk := func(path string) testlab.Storage {
+		return testlab.Storage{Mounts: []testlab.Mount{{Path: path, Disk: testlab.NewDisk(100*testlab.GB, 50*testlab.GB)}}}
+	}
+	for _, dryRun := range []string{"/movies", "/tv"} {
+		t.Run(dryRun, func(t *testing.T) {
+			p, reg := connectLab(t, testlab.New(
+				testlab.Entry{Name: "radarr", Service: testlab.NewRadarr(disk("/movies"),
+					testlab.Movie{Title: "Serenity", Year: 2005, Size: 40 * testlab.GB})},
+				testlab.Entry{Name: "sonarr", Service: testlab.NewSonarr(disk("/tv"), testlab.Show{
+					Title: "Firefly", Year: 2002, Seasons: []testlab.Season{{Number: 1, Episodes: 4, EpisodeSize: 10 * testlab.GB}},
+				})},
+			), db.ModeApproval)
+			p.poll()
+			groups, err := reg.DiskGroup.List()
+			if err != nil || len(groups) != 2 {
+				t.Fatalf("disk groups = %+v (error %v), want 2", groups, err)
+			}
+			for _, g := range groups {
+				if g.MountPath != dryRun {
+					continue
+				}
+				if _, err := reg.DiskGroup.UpdateThresholds(g.ID, g.ThresholdPct, g.TargetPct, nil, db.ModeDryRun, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			received := receiveSummariesAt(t, reg, "normal")
+			for range 5 {
+				// Otherwise, the run is skipped and sends no summary.
+				waitForEmptyQueue(t, reg)
+				p.poll()
+				for range 2 {
+					got := received.next(t)
+					if !strings.Contains(got, "1 item needs your approval (40.0 GB)\n") || strings.Contains(got, dryRun) {
+						t.Errorf("want only the disk in approval mode, got:\n%s", got)
+					}
+				}
+			}
+		})
+	}
+}
+
+// The disks are in a map, which Go reads in a random order.
+func TestDigestGroups_SameOrderInEveryRun(t *testing.T) {
+	for range 20 {
+		acc := NewRunAccumulator()
+		for id := uint(5); id > 0; id-- {
+			acc.GetOrCreate(id, fmt.Sprintf("/disk%d", id), db.ModeAuto)
+		}
+		groups := digestGroups(acc)
+		if !slices.IsSortedFunc(groups, func(a, b notifications.GroupDigest) int {
+			return strings.Compare(a.MountPath, b.MountPath)
+		}) || len(groups) != 5 {
+			t.Fatalf("want disk 1 to 5, got %+v", groups)
+		}
+	}
 }

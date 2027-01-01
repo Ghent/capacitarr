@@ -501,29 +501,12 @@ func (p *Poller) processDisks(pctx *pollContext) int {
 	return totalDeletionsQueued
 }
 
-// finalizeCycle persists run stats, flushes notifications, populates the
-// preview cache, and publishes the engine complete event.
-func (p *Poller) finalizeCycle(pctx *pollContext, totalDeletionsQueued int) {
-	p.reg.Deletion.SignalBatchSize(totalDeletionsQueued)
-
-	// Read per-run stats from the accumulator
-	evaluated, candidates, protected, _, freedBytes := pctx.acc.Totals()
-
-	// Store per-disk-group modes on the engine run stats row
-	if pctx.runStatsID > 0 {
-		dgModes := make(map[uint]string, len(pctx.acc.Groups))
-		for groupID, ga := range pctx.acc.Groups {
-			dgModes[groupID] = ga.Mode
-		}
-		if modesErr := p.reg.Engine.SetDiskGroupModes(pctx.runStatsID, dgModes); modesErr != nil {
-			slog.Error("Failed to set disk group modes on run stats",
-				"component", "poller", "error", modesErr)
-		}
-	}
-
-	// Build per-group digest data from the accumulator.
-	groups := make([]notifications.GroupDigest, 0, len(pctx.acc.Groups))
-	for _, ga := range pctx.acc.Groups {
+// digestGroups returns what the summary of a run says about each disk, in the same order
+// in every run.
+func digestGroups(acc *RunAccumulator) []notifications.GroupDigest {
+	groups := make([]notifications.GroupDigest, 0, len(acc.Groups))
+	for _, id := range slices.Sorted(maps.Keys(acc.Groups)) {
+		ga := acc.Groups[id]
 		groups = append(groups, notifications.GroupDigest{
 			MountPath:          ga.MountPath,
 			Mode:               ga.Mode,
@@ -545,10 +528,32 @@ func (p *Poller) finalizeCycle(pctx *pollContext, totalDeletionsQueued int) {
 			FailReason:         ga.FailReason,
 		})
 	}
+	return groups
+}
+
+// finalizeCycle persists run stats, flushes notifications, populates the
+// preview cache, and publishes the engine complete event.
+func (p *Poller) finalizeCycle(pctx *pollContext, totalDeletionsQueued int) {
+	p.reg.Deletion.SignalBatchSize(totalDeletionsQueued)
+
+	// Read per-run stats from the accumulator
+	evaluated, candidates, protected, _, freedBytes := pctx.acc.Totals()
+
+	// Store per-disk-group modes on the engine run stats row
+	if pctx.runStatsID > 0 {
+		dgModes := make(map[uint]string, len(pctx.acc.Groups))
+		for groupID, ga := range pctx.acc.Groups {
+			dgModes[groupID] = ga.Mode
+		}
+		if modesErr := p.reg.Engine.SetDiskGroupModes(pctx.runStatsID, dgModes); modesErr != nil {
+			slog.Error("Failed to set disk group modes on run stats",
+				"component", "poller", "error", modesErr)
+		}
+	}
 
 	// Flush cycle digest notification
 	p.reg.NotificationDispatch.FlushCycleDigest(notifications.CycleDigest{
-		Groups:     groups,
+		Groups:     digestGroups(pctx.acc),
 		DurationMs: time.Since(pctx.pollStart).Milliseconds(),
 	})
 

@@ -155,8 +155,8 @@ func TestNotificationDispatch_FlushCycleDigest_DryRun(t *testing.T) {
 	if len(digests) != 1 {
 		t.Fatalf("expected 1 digest, got %d", len(digests))
 	}
-	if digests[0].PrimaryMode() != db.ModeDryRun {
-		t.Errorf("expected execution mode 'dry-run', got %q", digests[0].PrimaryMode())
+	if got := digests[0].Groups[0].Mode; got != db.ModeDryRun {
+		t.Errorf("expected execution mode 'dry-run', got %q", got)
 	}
 }
 
@@ -296,8 +296,8 @@ func TestNotificationDispatch_ApprovalModeFreedBytes(t *testing.T) {
 	if digests[0].TotalFreedBytes() != 5368709120 {
 		t.Errorf("expected freedBytes=5368709120, got %d", digests[0].TotalFreedBytes())
 	}
-	if digests[0].PrimaryMode() != db.ModeApproval {
-		t.Errorf("expected execution mode 'approval', got %q", digests[0].PrimaryMode())
+	if got := digests[0].Groups[0].Mode; got != db.ModeApproval {
+		t.Errorf("expected execution mode 'approval', got %q", got)
 	}
 	if digests[0].TotalCandidates() != 80 {
 		t.Errorf("expected candidates=80, got %d", digests[0].TotalCandidates())
@@ -345,6 +345,36 @@ func TestNotificationDispatch_DryRunDigestSuppressed(t *testing.T) { //nolint:du
 	}
 }
 
+// A digest is only a dry-run digest if every disk is in dry-run mode (#219).
+func TestNotificationDispatch_DigestWithSeveralDisks(t *testing.T) {
+	for _, tt := range []struct {
+		modes                   []string
+		wantNormal, wantVerbose int
+	}{
+		{[]string{db.ModeAuto, db.ModeDryRun}, 1, 1},
+		{[]string{db.ModeDryRun, db.ModeAuto}, 1, 1},
+		{[]string{db.ModeDryRun, db.ModeDryRun}, 0, 1},
+		{nil, 1, 1},
+	} {
+		t.Run(strings.Join(tt.modes, ", "), func(t *testing.T) {
+			digest := notifications.CycleDigest{}
+			for _, mode := range tt.modes {
+				digest.Groups = append(digest.Groups, makeDigest(mode, 100, 3, 0, 0, 0).Groups...)
+			}
+			for level, want := range map[string]int{"normal": tt.wantNormal, "verbose": tt.wantVerbose} {
+				svc, mock := newTestDispatch(t, &mockChannelProvider{configs: []db.NotificationConfig{
+					{ID: 1, Type: "discord", Name: "Test", Enabled: true, NotificationLevel: level},
+				}})
+				svc.FlushCycleDigest(digest)
+				time.Sleep(200 * time.Millisecond)
+				if got := len(mock.getDigests()); got != want {
+					t.Errorf("a channel at the level %s got %d digests, want %d", level, got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestNotificationDispatch_NonDryRunDigestNotAffected(t *testing.T) {
 	// Channel at "normal" level should receive auto-mode cycle_digest
 	// even though dry_run_digest requires verbose.
@@ -364,8 +394,8 @@ func TestNotificationDispatch_NonDryRunDigestNotAffected(t *testing.T) {
 	if len(digests) != 1 {
 		t.Fatalf("expected 1 digest (auto mode unaffected by dry-run tier), got %d", len(digests))
 	}
-	if digests[0].PrimaryMode() != db.ModeAuto {
-		t.Errorf("expected execution mode 'auto', got %q", digests[0].PrimaryMode())
+	if got := digests[0].Groups[0].Mode; got != db.ModeAuto {
+		t.Errorf("expected execution mode 'auto', got %q", got)
 	}
 }
 
@@ -387,8 +417,8 @@ func TestNotificationDispatch_NonApprovalDigestNotAffected(t *testing.T) {
 	if len(digests) != 1 {
 		t.Fatalf("expected 1 digest (auto mode at normal level), got %d", len(digests))
 	}
-	if digests[0].PrimaryMode() != db.ModeAuto {
-		t.Errorf("expected execution mode 'auto', got %q", digests[0].PrimaryMode())
+	if got := digests[0].Groups[0].Mode; got != db.ModeAuto {
+		t.Errorf("expected execution mode 'auto', got %q", got)
 	}
 }
 

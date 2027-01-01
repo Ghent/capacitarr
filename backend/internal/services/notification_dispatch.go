@@ -319,9 +319,9 @@ func (s *NotificationDispatchService) FlushCycleDigest(digest notifications.Cycl
 }
 
 // dispatchDigest sends the cycle digest to all enabled channels that
-// pass tier resolution for the "cycle_digest" event kind. Dry-run digests
-// use "dry_run_digest" which maps to TierVerbose, so only verbose channels
-// receive them unless overridden.
+// pass tier resolution for the "cycle_digest" event kind. If every disk is in
+// dry-run mode, it is "dry_run_digest", which maps to TierVerbose, so only
+// verbose channels receive it unless overridden.
 func (s *NotificationDispatchService) dispatchDigest(digest notifications.CycleDigest) {
 	configs, err := s.channels.ListEnabled()
 	if err != nil {
@@ -331,7 +331,7 @@ func (s *NotificationDispatchService) dispatchDigest(digest notifications.CycleD
 
 	for _, cfg := range configs {
 		eventKind := "cycle_digest"
-		if digest.PrimaryMode() == notifications.ModeDryRun {
+		if digest.IsDryRun() {
 			eventKind = "dry_run_digest"
 		}
 		level := notifications.ParseLevel(cfg.NotificationLevel)
