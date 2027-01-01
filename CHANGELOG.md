@@ -1,3 +1,27 @@
+## [4.2.1] - 2027-01-01
+
+<sub>*"No power in the 'verse can stop me." — River*</sub>
+
+This release fixes a bug that could delete media from the wrong disk. You are affected if several apps use the same path and one of them reports no disk size.
+
+### Apps That Report No Disk Size
+
+If apps use the same path, such as `/media`, Capacitarr compares their disk sizes and free space to find out whether they may be on different disks. An app that reported no size was treated as sharing the disk of the others. When that disk was full, media of this app could be deleted too, even if it was on a different disk. Earlier versions are also affected.
+
+Cleanup of such a disk is now paused until you choose. After the first run, go to Rules and look for a warning under Disk Thresholds. If there is one, click Choose disks. If the apps use different disks, give each disk its own number. Those disks then go to dry-run mode, so check their thresholds and set the mode again. If the apps share one disk, give them all the same number.
+
+To see what an app reports, open System, then Status in that app, and look at Disk Space. See [Apps With the Same Mount Path](https://github.com/Ghent/capacitarr/blob/main/docs/getting-started/configuration.md#apps-with-the-same-mount-path).
+
+### Upgrading From v4.1.0 or Earlier
+
+Read the [notes for v4.2.0](https://github.com/Ghent/capacitarr/releases/tag/v4.2.0) first. That release changes the database and can also pause cleanup for other reasons. Upgrading from v4.2.0 does not change the database.
+
+## What's Changed in v4.2.1
+
+### 🐛 Bug Fixes
+
+- *(engine)* Pause cleanup when an app reports no disk size ([64611bd](https://github.com/Ghent/capacitarr/commit/64611bd1d1e2b7d485d09ff361e6c63f3b81b197)) ([#249](https://github.com/Ghent/capacitarr/issues/249))
+
 ## [4.2.0] - 2027-01-01
 
 <sub>*"I swear by my pretty floral bonnet, I will end you." — Mal*</sub>
