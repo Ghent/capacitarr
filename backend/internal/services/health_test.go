@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -263,6 +264,31 @@ func TestHealthService_ReportFailure(t *testing.T) {
 
 	if svc.IsHealthy(1) {
 		t.Error("expected integration to be unhealthy after ReportFailure")
+	}
+}
+
+// The poller and the health check can report failures of the same integration at
+// the same time. The race detector, which CI uses, finds access without the lock.
+func TestHealthService_ReportFailure_InParallel(t *testing.T) {
+	database := setupTestDB(t)
+	bus := newTestBus(t)
+	database.Create(&db.IntegrationConfig{
+		Type: "sonarr", Name: "Firefly Sonarr", URL: "http://localhost:8989",
+		APIKey: "key1", Enabled: true,
+	})
+	svc := NewIntegrationHealthService(NewIntegrationService(database, bus), bus)
+	svc.seed()
+
+	const reports = 20
+	var wg sync.WaitGroup
+	for range reports {
+		wg.Go(func() { svc.ReportFailure(1, errors.New("timeout")) })
+	}
+	wg.Wait()
+
+	status := svc.HealthStatus()
+	if len(status) != 1 || status[0].ConsecutiveFailures != reports {
+		t.Errorf("status = %+v, want one integration with %d failures", status, reports)
 	}
 }
 
