@@ -7,9 +7,9 @@ import (
 )
 
 // AppriseSender implements Sender for Apprise notification server delivery.
-// It supports both the stateless API (POST /api/notify/) and the persistent
-// store API (POST /api/notify/{key}/). The user provides the full API endpoint
-// URL in the WebhookURL field; optional comma-separated tags are passed via
+// It supports both the persistent store API (POST /notify/{key}) and the stateless
+// API (POST /notify/), if the server has URLs for it. The user provides the full
+// API endpoint URL in the WebhookURL field; optional comma-separated tags are passed via
 // SenderConfig.AppriseTags for notification routing on the Apprise server.
 type AppriseSender struct{}
 

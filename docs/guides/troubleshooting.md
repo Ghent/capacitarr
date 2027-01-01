@@ -110,16 +110,16 @@ See [notifications.md](notifications.md) for the full notification setup guide.
 ### Common Causes
 
 - **Apprise server not running:** Verify the Apprise container is running and healthy: `docker ps | grep apprise`
-- **Wrong server URL:** The URL should point to the Apprise API root (e.g., `http://apprise:8000`), not to a specific endpoint
+- **Wrong server URL:** The URL must include `/notify/` and your key (e.g., `http://apprise:8000/notify/capacitarr`), see [Apprise URL Format](notifications.md#apprise-url-format)
 - **Network isolation:** If Capacitarr and Apprise are in different Docker networks, they cannot communicate. Ensure both containers are on the same Docker network.
-- **Tags misconfigured:** If you specified Apprise tags but no notification URLs on the Apprise server match those tags, notifications will be silently dropped. Leave tags empty to send to all configured URLs.
+- **Tags misconfigured:** If no notification URL on the Apprise server matches, Apprise rejects the message. Without tags in Capacitarr, only notification URLs without a tag receive it. Enter the tag `all` to send to all of them.
 
 ### Diagnosis
 
 1. Verify the Apprise server is reachable from the Capacitarr container:
 
 ```bash
-docker exec capacitarr wget -qO- http://apprise:8000/api/status
+docker exec capacitarr wget -qO- http://apprise:8000/status
 ```
 
 2. Check Apprise server logs for errors:
@@ -128,12 +128,18 @@ docker exec capacitarr wget -qO- http://apprise:8000/api/status
 docker logs apprise
 ```
 
-3. Test the Apprise API directly:
+3. Test the Apprise API directly. Replace `capacitarr` at the end with your key:
 
 ```bash
 docker exec capacitarr wget -qO- --post-data='{"title":"Test","body":"Hello","type":"info"}' \
-  --header='Content-Type: application/json' http://apprise:8000/api/notify/
+  --header='Content-Type: application/json' http://apprise:8000/notify/capacitarr
 ```
+
+| Error | Meaning |
+|---|---|
+| 404 | Nothing is saved under this key, or the address is wrong |
+| 405 | `/notify/` and the key are missing |
+| 424 | No notification URL matches the tags, or the service behind it did not accept the message |
 
 ## Settings Import Failures
 

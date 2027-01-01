@@ -1200,7 +1200,7 @@ curl -s -X POST -H "X-Api-Key: $CAPACITARR_API_KEY" \
   -d '{
     "type": "apprise",
     "name": "Telegram via Apprise",
-    "webhookUrl": "http://apprise:8000",
+    "webhookUrl": "http://apprise:8000/notify/capacitarr",
     "appriseTags": "telegram",
     "enabled": true,
     "notificationLevel": "important"

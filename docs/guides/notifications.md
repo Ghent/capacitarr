@@ -150,17 +150,29 @@ volumes:
   apprise-config:
 ```
 
-Once running, configure your notification URLs in the Apprise server. Refer to the [Apprise documentation](https://github.com/caronc/apprise/wiki) for supported services and URL formats.
+Once it runs, save the URLs of your notification services under a key. This guide uses the key `capacitarr`. Open `http://localhost:8000/cfg/capacitarr` in your browser and enter one URL per line, for example:
+
+```
+tgram://bottoken/ChatID
+```
+
+Or save them from the command line:
+
+```bash
+curl -X POST --data-urlencode 'urls=tgram://bottoken/ChatID' http://localhost:8000/add/capacitarr
+```
+
+Refer to the [Apprise documentation](https://github.com/caronc/apprise/wiki) for supported services and URL formats.
 
 ### Step 2: Add Channel in Capacitarr
 
 1. Navigate to **Settings** → **Notifications**
 2. Click **Add Channel**
 3. Select **Apprise** as the channel type
-4. Enter the **Apprise Server URL** — this is the base URL of your Apprise API instance (e.g., `http://apprise:8000`)
-5. Optionally enter **Tags** — a comma-separated list of Apprise tags to route the notification to specific destinations (e.g., `telegram,email`). If left empty, all configured notification URLs on the Apprise server receive the message.
+4. Enter the **Apprise Server URL** — the address of your Apprise server, followed by `/notify/` and your key (e.g., `http://apprise:8000/notify/capacitarr`)
+5. Optionally enter **Tags** — a comma-separated list of Apprise tags to route the notification to specific destinations (e.g., `telegram,email`). See [Apprise Tags](#apprise-tags).
 6. Give the channel a descriptive name (e.g., "Telegram via Apprise")
-7. Click **Save**
+7. Click **Add**
 
 ### Step 3: Configure Notification Level
 
@@ -172,25 +184,32 @@ Use the **Test** button to verify the Apprise connection is working.
 
 ### Apprise URL Format
 
-The Apprise Server URL should point to the root of your Apprise API instance. Capacitarr sends notifications to the `POST {url}/api/notify/` endpoint.
+The Apprise Server URL must include `/notify/` and the key under which you saved your notification URLs. Capacitarr sends its notifications to exactly this address. With the address of the server alone, no notifications arrive.
 
 **Examples:**
 
 | Network Setup | URL |
 |---------------|-----|
-| Same Docker network | `http://apprise:8000` |
-| Different host | `http://192.168.1.100:8000` |
-| Behind reverse proxy | `https://apprise.example.com` |
+| Same Docker network | `http://apprise:8000/notify/capacitarr` |
+| Different host | `http://192.168.1.100:8000/notify/capacitarr` |
+| Behind reverse proxy | `https://apprise.example.com/notify/capacitarr` |
 
 ### Apprise Tags
 
 Tags let you route notifications to specific destinations configured on your Apprise server. For example, if your Apprise server has notification URLs tagged with `urgent` and `info`, you can create two Capacitarr channels — one that sends to `urgent` (for threshold breaches and errors) and one that sends to `info` (for cycle digests).
 
-If no tags are specified, the notification is sent to **all** notification URLs configured on the Apprise server.
+To give a notification URL a tag, put the tag in front of it in your Apprise configuration:
+
+```
+telegram=tgram://bottoken/ChatID
+email=mailto://user:password@example.com
+```
+
+If you do not enter tags in Capacitarr, only notification URLs **without** a tag receive the message. To reach all of them, enter the tag `all`.
 
 ## Digest Format
 
-Cycle digest notifications are rendered as rich embeds in Discord and as Markdown messages for Apprise. Each disk group gets its own section in the digest, showing group-specific metrics. Here's what a multi-group auto-mode digest looks like:
+Cycle digest notifications are rendered as rich embeds in Discord and as plain text for Apprise. Each disk group gets its own section in the digest, showing group-specific metrics. Here's what a multi-group auto-mode digest looks like:
 
 ```
 ⚡ Capacitarr v2.0.0 • auto
