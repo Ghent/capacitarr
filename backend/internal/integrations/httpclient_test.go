@@ -14,7 +14,7 @@ import (
 
 // TestPreserveMethodRedirect_DELETE verifies that DELETE requests preserve
 // their method through 301/302 redirects instead of being silently converted
-// to GET. This is the core bug fix: without preserveMethodRedirect, Go's
+// to GET. This is the core bug fix: without PreserveMethodRedirect, Go's
 // default CheckRedirect policy converts DELETE to GET on 301/302, causing
 // *arr delete calls behind a reverse proxy to become no-op reads that still
 // return 200 (the GET endpoint returns the resource JSON).
@@ -62,7 +62,7 @@ func TestPreserveMethodRedirect_DELETE(t *testing.T) {
 
 // TestPreserveMethodRedirect_HeadersSurviveRedirect verifies that auth
 // headers (X-Api-Key) are preserved through redirects. Go's default
-// policy strips headers on cross-origin redirects; preserveMethodRedirect
+// policy strips headers on cross-origin redirects; PreserveMethodRedirect
 // copies them from the original request.
 func TestPreserveMethodRedirect_HeadersSurviveRedirect(t *testing.T) {
 	var receivedAPIKey atomic.Value

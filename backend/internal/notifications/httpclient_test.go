@@ -1,8 +1,11 @@
 package notifications
 
 import (
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -98,5 +101,42 @@ func TestSendWebhookRequest_MaxRetriesExhausted(t *testing.T) {
 	// maxRetries = 3, so total calls = 1 initial + 3 retries = 4
 	if callCount.Load() != int32(maxRetries+1) {
 		t.Errorf("expected %d calls, got %d", maxRetries+1, callCount.Load())
+	}
+}
+
+// A reverse proxy often redirects http:// to https:// with a 301 or 302. Go then sends a
+// GET request without the message (#225).
+func TestSenders_MessageSurvivesARedirect(t *testing.T) {
+	for name, sender := range map[string]Sender{"discord": NewDiscordSender(), "apprise": NewAppriseSender()} {
+		for _, code := range []int{301, 302, 307, 308} {
+			t.Run(fmt.Sprintf("%s %d", name, code), func(t *testing.T) {
+				var received []string
+				target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+					body, _ := io.ReadAll(r.Body)
+					received = append(received, fmt.Sprintf("%s %s %s %s", r.Method, r.URL.Path, r.Header.Get("Content-Type"), body))
+				}))
+				defer target.Close()
+				proxy := httptest.NewServer(http.RedirectHandler(target.URL+"/notify/key", code))
+				defer proxy.Close()
+
+				config := SenderConfig{WebhookURL: proxy.URL}
+				if err := sender.SendAlert(config, Alert{Type: AlertError, Title: "Cleanup Paused"}); err != nil {
+					t.Errorf("SendAlert: %v", err)
+				}
+				digest := CycleDigest{Groups: []GroupDigest{{MountPath: "/media", Mode: ModeAuto}}}
+				if err := sender.SendDigest(config, digest, TierNormal); err != nil {
+					t.Errorf("SendDigest: %v", err)
+				}
+
+				if len(received) != 2 {
+					t.Fatalf("the target got %d requests, want 2", len(received))
+				}
+				for i, text := range []string{"Cleanup Paused", "/media"} {
+					if !strings.HasPrefix(received[i], "POST /notify/key application/json {") || !strings.Contains(received[i], text) {
+						t.Errorf("the target got %q, want a POST request with %q", received[i], text)
+					}
+				}
+			})
+		}
 	}
 }
