@@ -135,16 +135,18 @@ func TestArrDeletion_NoAnswer(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Run("files disappear slowly", func(t *testing.T) {
 				f, client := fakeMovie(t)
+				opts := fastDeletes
+				opts.StallTimeout = time.Second // A busy computer can be late by more than fastDeletes allows
 				f.bulk = func(w http.ResponseWriter, r *http.Request) {
 					go func() { // Longer in total than the stall timeout
-						time.Sleep(60 * time.Millisecond)
+						time.Sleep(opts.StallTimeout * 6 / 10)
 						f.set([]int{8}, false)
-						time.Sleep(60 * time.Millisecond)
+						time.Sleep(opts.StallTimeout * 6 / 10)
 						f.set([]int{99}, false) // A new file does not count
 					}()
 					bulk(w, r)
 				}
-				if err := client.DeleteMediaItem(serenity, fastDeletes); err != nil {
+				if err := client.DeleteMediaItem(serenity, opts); err != nil {
 					t.Error(err)
 				}
 			})
