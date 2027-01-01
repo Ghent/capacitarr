@@ -55,10 +55,28 @@ You need [git-cliff](https://git-cliff.org/) 2.12.0 and npm.
    npm run release -- rc    # release candidate
    ```
 
-   This runs `scripts/release.sh`. It works out the version, adds the new section to `CHANGELOG.md`, and updates the `package.json` files. It does not commit or tag.
-3. **Review the section.** If users have to do something when they upgrade, add a `## ⚠️ Upgrade Notes for vX.Y.Z` section at the top of it, and a `## What's Changed in vX.Y.Z` heading before the generated lists. Give each topic its own `###` heading with an emoji that says who it is for, such as "🩺 If you use a custom healthcheck", followed by short paragraphs. Do not use one long list, or `####` headings, which GitHub shows at the size of normal text. Every breaking change needs one.
+   This runs `scripts/release.sh`. It works out the version, adds the new section to `CHANGELOG.md`, and updates the `package.json` files. It does not commit or tag. Under the version heading, it puts a random quote from `scripts/release-quotes.txt` in small text. The Discord message shows the same quote.
+3. **Review the section.** If users have to do something when they upgrade, add upgrade notes between the quote and the generated lists. Every breaking change needs one. Do not use icons, bold text, or lists in them:
 
-   Then add a `## ✨ Highlights in vX.Y.Z` section above `## What's Changed`: a few plain-language points about what users will notice. Remove entries for changes users cannot notice from the list. Check the result with `scripts/release-notes.sh vX.Y.Z`.
+   ```markdown
+   ## [X.Y.Z] - YYYY-MM-DD
+
+   <sub>*"The quote." — Character*</sub>
+
+   One short paragraph about the most important thing to check after the upgrade.
+
+   ### Recycle Bins in Radarr, Sonarr, Lidarr, and Readarr
+
+   Short paragraphs: who is affected, what changed, and what to do.
+
+   ## What's Changed in vX.Y.Z
+
+   ### 🚀 Features
+   ```
+
+   Give each subject its own `###` heading. GitHub shows `####` headings at the size of normal text. The generated lists keep their icons.
+
+   For a stable release, also add a `## Highlights in vX.Y.Z` section above `## What's Changed`: a few plain-language points about what users will notice. Remove entries for changes users cannot notice from the list. Check the result with `scripts/release-notes.sh vX.Y.Z`.
 4. **Run a DAST scan** and record it, as described in [`security/zap-scan.md`](security/zap-scan.md). Keep only the last report for each release.
 5. **Run `make ci`**, commit as `chore(release): vX.Y.Z`, and merge the pull request.
 6. **Tag the merged commit on `main`.** This publishes the release:

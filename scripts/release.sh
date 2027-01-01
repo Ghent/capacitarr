@@ -40,6 +40,11 @@ grep -qF "## [$version]" CHANGELOG.md && die "CHANGELOG.md already has a section
 section=$(git cliff "$from..HEAD" --ignore-tags=- --tag "$next" 2>/dev/null)
 grep -q '^- ' <<<"$section" || die "nothing to release since $from"
 
+# A random quote in small italics under the version heading. GitHub removes
+# <small>, but keeps <sub>. The Discord message reads the quote from this line.
+quote=$(shuf -n 1 scripts/release-quotes.txt)
+section=$(awk -v quote="<sub>*$quote*</sub>" '{ print } NR == 1 { print ""; print quote }' <<<"$section")
+
 # A stable section repeats the changes of its release candidates, so theirs go.
 keep_from=1
 if [[ $channel == stable ]]; then
