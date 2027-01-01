@@ -54,7 +54,7 @@ func TestDiskAt_UsesMostSpecificMount(t *testing.T) {
 func TestStatuses(t *testing.T) {
 	newRadarr := func() Service { return NewRadarr(oneDisk(NewDisk(100*GB, 0)), Movie{Title: "Serenity", Size: GB}) }
 	newSonarr := func() Service {
-		return NewSonarr(oneDisk(NewDisk(100*GB, 0)), Show{Title: "Firefly", Seasons: []Season{{1, 2, GB}}})
+		return NewSonarr(oneDisk(NewDisk(100*GB, 0)), Show{Title: "Firefly", Seasons: []Season{{Number: 1, Episodes: 2, EpisodeSize: GB}}})
 	}
 	for _, tt := range []struct {
 		name              string
@@ -117,7 +117,7 @@ func TestRadarr_DeleteKeepsFilesUnlessAsked(t *testing.T) {
 
 func TestSonarr_BulkDeleteIsAllOrNothing(t *testing.T) {
 	disk := NewDisk(100*GB, 0)
-	sonarr := NewSonarr(oneDisk(disk), Show{Title: "Firefly", Seasons: []Season{{1, 3, 10 * GB}}})
+	sonarr := NewSonarr(oneDisk(disk), Show{Title: "Firefly", Seasons: []Season{{Number: 1, Episodes: 3, EpisodeSize: 10 * GB}}})
 
 	send(t, sonarr, "DELETE", "/api/v3/episodefile/bulk", `{"episodeFileIds":[1,99]}`, nil)
 	wantFree(t, disk, 70*GB)
@@ -142,7 +142,7 @@ func TestLab_BeforeDelete(t *testing.T) {
 			return NewRadarr(s, Movie{Title: "Serenity", Size: 10 * GB})
 		}},
 		{"sonarr", "/api/v3/series/1", "/api/v3/episodefile?seriesId=1", `{"episodeFileIds":[1]}`, func(s Storage) Service {
-			return NewSonarr(s, Show{Title: "Firefly", Seasons: []Season{{1, 1, 10 * GB}}})
+			return NewSonarr(s, Show{Title: "Firefly", Seasons: []Season{{Number: 1, Episodes: 1, EpisodeSize: 10 * GB}}})
 		}},
 	} {
 		bulk, _, _ := strings.Cut(tt.files, "?")
@@ -243,7 +243,7 @@ func TestArr_RecycleBin(t *testing.T) {
 					service = NewRadarr(storage, Movie{Title: "Serenity", Size: 10 * GB})
 					files, bulk, body = "/api/v3/moviefile?movieId=1", "/api/v3/moviefile/bulk", `{"movieFileIds":[1]}`
 				} else {
-					service = NewSonarr(storage, Show{Title: "Firefly", Seasons: []Season{{1, 1, 10 * GB}}})
+					service = NewSonarr(storage, Show{Title: "Firefly", Seasons: []Season{{Number: 1, Episodes: 1, EpisodeSize: 10 * GB}}})
 					files, bulk, body = "/api/v3/episodefile?seriesId=1", "/api/v3/episodefile/bulk", `{"episodeFileIds":[1]}`
 				}
 
@@ -286,7 +286,7 @@ func TestLab_FailRequests(t *testing.T) {
 func TestDisk_SharedBetweenServices(t *testing.T) {
 	disk := NewDisk(100*GB, 0)
 	radarr := NewRadarr(oneDisk(disk), Movie{Title: "Serenity", Size: 10 * GB})
-	sonarr := NewSonarr(oneDisk(disk), Show{Title: "Firefly", Seasons: []Season{{1, 1, 10 * GB}}})
+	sonarr := NewSonarr(oneDisk(disk), Show{Title: "Firefly", Seasons: []Season{{Number: 1, Episodes: 1, EpisodeSize: 10 * GB}}})
 
 	send(t, radarr, "DELETE", "/api/v3/movie/1?deleteFiles=true", "", nil)
 	var spaces []struct{ FreeSpace int64 }

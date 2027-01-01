@@ -1,6 +1,7 @@
 package poller
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -123,7 +124,14 @@ func fetchAllIntegrations(integrationSvc *services.IntegrationService, healthSvc
 
 	// Process media results sequentially
 	for _, mr := range mediaResults {
-		if mr.err != nil {
+		var partial *integrations.PartialMediaError
+		if errors.As(mr.err, &partial) {
+			// The other items can still be cleaned up, unless a collection may contain
+			// one that is left out. NeededData decides that.
+			slog.Warn("Some media could not be loaded and is skipped in this run", "component", "poller",
+				"integrationID", mr.id, "error", partial)
+			result.missing = append(result.missing, integrations.MissingData{IntegrationID: mr.id, Kind: integrations.DataMedia})
+		} else if mr.err != nil {
 			slog.Error("Media items fetch failed", "component", "poller",
 				"integrationID", mr.id, "error", mr.err)
 			healthSvc.ReportFailure(mr.id, mr.err)

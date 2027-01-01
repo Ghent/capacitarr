@@ -1088,9 +1088,8 @@ func (s *IntegrationService) SyncAll() ([]SyncResult, error) {
 			items, mediaErr := source.GetMediaItems()
 			if mediaErr != nil {
 				result.MediaError = mediaErr.Error()
-			} else {
-				result.MediaCount = len(items)
 			}
+			result.MediaCount = len(items) // Can be some of them despite an error
 		}
 
 		result.Status = "ok"

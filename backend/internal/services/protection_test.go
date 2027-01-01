@@ -138,6 +138,9 @@ func TestPreviewService_SetLibraryKeepsCompleteData(t *testing.T) {
 		{"the media of an app that is down stays", []Library{requested, {
 			Items: newer.Items, Missing: []integrations.MissingData{{IntegrationID: 2, Kind: integrations.DataMedia}},
 		}}, []string{"3", "2"}},
+		{"an item that its app left out stays", []Library{requested, {
+			Items: requested.Items[:1], Missing: []integrations.MissingData{{IntegrationID: 1, Kind: integrations.DataMedia}, {IntegrationID: 2, Kind: integrations.DataMedia}},
+		}}, []string{"1", "2"}},
 		{"the media of an app that is down goes if it lacks data", []Library{{Items: requested.Items, Missing: seerr}, {
 			Items: newer.Items, Missing: []integrations.MissingData{{IntegrationID: 2, Kind: integrations.DataMedia}},
 		}}, []string{"3"}},

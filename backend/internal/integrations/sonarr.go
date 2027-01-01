@@ -82,16 +82,19 @@ func sonarrParseEpisodeFiles(body []byte) ([]sonarrEpisodeFile, error) {
 //
 // This takes one request per series because Sonarr has no way to list files for
 // the whole library: it returns 400 without a seriesId or episodeFileIds.
-func sonarrFetchEpisodeFileDates(doRequest func(string) ([]byte, error), seriesID int) map[int]time.Time {
+//
+// Do not use the date of the show if this fails. A new season would look as old as its
+// show, and no rule for new media would protect it.
+func sonarrFetchEpisodeFileDates(doRequest func(string) ([]byte, error), seriesID int) (map[int]time.Time, error) {
 	endpoint := fmt.Sprintf("/api/v3/episodefile?seriesId=%d", seriesID)
 	body, err := doRequest(endpoint)
 	if err != nil {
-		return nil // Non-fatal: fall back to show-level added date
+		return nil, fmt.Errorf("list the episode files of series %d: %w", seriesID, err)
 	}
 
 	files, err := sonarrParseEpisodeFiles(body)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("parse the episode files of series %d: %w", seriesID, err)
 	}
 
 	seasonDates := make(map[int]time.Time)
@@ -104,7 +107,7 @@ func sonarrFetchEpisodeFileDates(doRequest func(string) ([]byte, error), seriesI
 			seasonDates[f.SeasonNumber] = t
 		}
 	}
-	return seasonDates
+	return seasonDates, nil
 }
 
 // sonarrResolveAddedAt determines the best "added" timestamp for a season or show.
@@ -146,6 +149,7 @@ func sonarrResolveShowAddedAt(seasonDates map[int]time.Time, showAdded string) *
 }
 
 // GetMediaItems fetches all series and seasons from Sonarr with quality and tag metadata.
+// It returns a *PartialMediaError if it had to leave out some of the shows.
 func (s *SonarrClient) GetMediaItems() ([]MediaItem, error) {
 	// Fetch quality profiles
 	profileMap, err := arrFetchQualityProfileMap(s.doRequest, "/api/v3")
@@ -171,6 +175,7 @@ func (s *SonarrClient) GetMediaItems() ([]MediaItem, error) {
 	}
 
 	items := make([]MediaItem, 0, len(seriesList)*2)
+	var partial *PartialMediaError
 
 	for _, show := range seriesList {
 		if show.Statistics.SizeOnDisk == 0 {
@@ -182,7 +187,14 @@ func (s *SonarrClient) GetMediaItems() ([]MediaItem, error) {
 		// Season AddedAt uses episodefile.dateAdded (file import time), not
 		// series.added (entry creation time). Falls back to series.added when
 		// a season has no file dates.
-		seasonDates := sonarrFetchEpisodeFileDates(s.doRequest, show.ID)
+		seasonDates, err := sonarrFetchEpisodeFileDates(s.doRequest, show.ID)
+		if err != nil {
+			if partial == nil {
+				partial = &PartialMediaError{Err: err}
+			}
+			partial.LeftOut = append(partial.LeftOut, show.Title)
+			continue
+		}
 
 		posterURL := arrExtractPosterURL(show.Images, s.URL)
 
@@ -242,6 +254,12 @@ func (s *SonarrClient) GetMediaItems() ([]MediaItem, error) {
 		})
 	}
 
+	if partial != nil {
+		if len(items) == 0 {
+			return nil, partial.Err // Nothing is left, so this is like any other failure
+		}
+		return items, partial
+	}
 	return items, nil
 }
 

@@ -2,7 +2,7 @@ package integrations
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -566,107 +566,67 @@ func TestSonarrClient_URLTrailingSlash(t *testing.T) {
 	}
 }
 
+// The date of the show must not stand in for the dates of its files, because a new season
+// would then look old and could be deleted (#201).
 func TestSonarrClient_GetMediaItems_EpisodeFileAPIError(t *testing.T) {
-	// When the episodefile endpoint fails, GetMediaItems should still succeed
-	// and fall back to series.added for AddedAt dates.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case testRadarrPathQuality:
-			_, _ = w.Write([]byte(`[{"id":1,"name":"HD-1080p"}]`))
-		case testRadarrPathTag:
-			_, _ = w.Write([]byte(`[]`))
-		case "/api/v3/series":
-			resp := []sonarrSeries{
-				{
-					ID:     1,
-					Title:  "Firefly",
-					Year:   2002,
-					TmdbID: 1437,
-					Path:   "/media/tv/Firefly",
-					Added:  "2023-01-15T00:00:00Z",
-					Status: "ended",
-					Ratings: struct {
-						Value float64 `json:"value"`
-					}{Value: 9.0},
-					Statistics: struct {
-						SizeOnDisk   int64 `json:"sizeOnDisk"`
-						SeasonCount  int   `json:"seasonCount"`
-						EpisodeCount int   `json:"episodeCount"`
-					}{SizeOnDisk: 50000000000, EpisodeCount: 14},
-					Seasons: []sonarrSeason{
-						{
-							SeasonNumber: 1,
-							Monitored:    true,
-							Statistics: struct {
-								SizeOnDisk        int64 `json:"sizeOnDisk"`
-								EpisodeFileCount  int   `json:"episodeFileCount"`
-								TotalEpisodeCount int   `json:"totalEpisodeCount"`
-							}{SizeOnDisk: 50000000000, EpisodeFileCount: 14},
-						},
-					},
-				},
+	for _, tt := range []struct {
+		name    string
+		fails   func(seriesID string) bool
+		status  int
+		body    string
+		want    []string // External IDs
+		leftOut int      // 0 if the whole request fails
+	}{
+		{"one show fails", func(id string) bool { return id == "1" }, http.StatusInternalServerError, "", []string{"2-s1", "2"}, 1},
+		{"one answer is broken", func(id string) bool { return id == "1" }, http.StatusOK, "{broken", []string{"2-s1", "2"}, 1},
+		{"every show fails", func(string) bool { return true }, http.StatusInternalServerError, "", nil, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				id := r.URL.Query().Get("seriesId")
+				switch {
+				case r.URL.Path == "/api/v3/series":
+					_, _ = w.Write([]byte(`[
+						{"id":1,"title":"Firefly","added":"2023-01-15T00:00:00Z","statistics":{"sizeOnDisk":50},"seasons":[{"seasonNumber":1,"statistics":{"sizeOnDisk":50}}]},
+						{"id":2,"title":"Firefly","added":"2023-01-15T00:00:00Z","statistics":{"sizeOnDisk":50},"seasons":[{"seasonNumber":1,"statistics":{"sizeOnDisk":50}}]}
+					]`))
+				case r.URL.Path == "/api/v3/episodefile" && tt.fails(id):
+					http.Error(w, tt.body, tt.status)
+				default:
+					_, _ = w.Write([]byte(`[]`))
+				}
+			}))
+			defer srv.Close()
+
+			items, err := NewSonarrClient(srv.URL, "key").GetMediaItems()
+			var got []string
+			for _, item := range items {
+				got = append(got, item.ExternalID)
 			}
-			if err := json.NewEncoder(w).Encode(resp); err != nil {
-				t.Fatalf("Failed to encode response: %v", err)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("items = %v, want %v", got, tt.want)
 			}
-		case "/api/v3/episodefile":
-			// Simulate API error
-			w.WriteHeader(http.StatusInternalServerError)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer srv.Close()
-
-	client := NewSonarrClient(srv.URL, testTautulliAPIKey)
-	items, err := client.GetMediaItems()
-	if err != nil {
-		t.Fatalf("GetMediaItems should succeed even when episodefile API fails: %v", err)
-	}
-
-	if len(items) != 2 {
-		t.Fatalf("Expected 2 items (1 season + 1 show), got %d", len(items))
-	}
-
-	// Both should fall back to series.added (Jan 15) since episodefile failed
-	for _, item := range items {
-		if item.AddedAt == nil {
-			t.Errorf("Expected AddedAt to be set (fallback to series.added) for %q", item.Title)
-			continue
-		}
-		if item.AddedAt.Month() != 1 || item.AddedAt.Day() != 15 {
-			t.Errorf("Expected AddedAt Jan 15 (series.added fallback), got %v for %q", item.AddedAt, item.Title)
-		}
+			var partial *PartialMediaError
+			if tt.leftOut == 0 {
+				if err == nil || errors.As(err, &partial) {
+					t.Errorf("error = %v, want one for the whole request", err)
+				}
+			} else if !errors.As(err, &partial) || len(partial.LeftOut) != tt.leftOut {
+				t.Errorf("error = %v, want %d shows left out", err, tt.leftOut)
+			}
+		})
 	}
 }
 
 func TestSonarrFetchEpisodeFileDates(t *testing.T) {
-	t.Run("returns nil on API error", func(t *testing.T) {
-		doRequest := func(_ string) ([]byte, error) {
-			return nil, fmt.Errorf("connection refused")
-		}
-		result := sonarrFetchEpisodeFileDates(doRequest, 1)
-		if result != nil {
-			t.Errorf("Expected nil on API error, got %v", result)
-		}
-	})
-
-	t.Run("returns nil on malformed JSON", func(t *testing.T) {
-		doRequest := func(_ string) ([]byte, error) {
-			return []byte(`{broken`), nil
-		}
-		result := sonarrFetchEpisodeFileDates(doRequest, 1)
-		if result != nil {
-			t.Errorf("Expected nil on malformed JSON, got %v", result)
-		}
-	})
-
 	t.Run("returns empty map for empty file list", func(t *testing.T) {
 		doRequest := func(_ string) ([]byte, error) {
 			return []byte(`[]`), nil
 		}
-		result := sonarrFetchEpisodeFileDates(doRequest, 1)
+		result, err := sonarrFetchEpisodeFileDates(doRequest, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if result == nil {
 			t.Fatal("Expected non-nil map for empty file list")
 		}
@@ -679,7 +639,10 @@ func TestSonarrFetchEpisodeFileDates(t *testing.T) {
 		doRequest := func(_ string) ([]byte, error) {
 			return []byte(`[{"id":1,"seasonNumber":1,"dateAdded":""},{"id":2,"seasonNumber":1,"dateAdded":"2024-06-15T12:00:00Z"},{"id":3,"seasonNumber":2,"dateAdded":"not-a-date"}]`), nil
 		}
-		result := sonarrFetchEpisodeFileDates(doRequest, 1)
+		result, err := sonarrFetchEpisodeFileDates(doRequest, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if result == nil {
 			t.Fatal("Expected non-nil map")
 		}
@@ -701,7 +664,10 @@ func TestSonarrFetchEpisodeFileDates(t *testing.T) {
 				{"id":3,"seasonNumber":2,"dateAdded":"2024-03-05T00:00:00Z"}
 			]`), nil
 		}
-		result := sonarrFetchEpisodeFileDates(doRequest, 1)
+		result, err := sonarrFetchEpisodeFileDates(doRequest, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if result == nil {
 			t.Fatal("Expected non-nil map")
 		}

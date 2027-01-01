@@ -259,8 +259,8 @@ type Library struct {
 // run calls it before it queues anything.
 //
 // It keeps the old library if that is complete and the new one is not. Otherwise, media
-// would lose its protection while an integration is down. The media of an app that did
-// not answer also stays, unless it already lacked data. The new library could not tell.
+// would lose its protection while an integration is down. Media that an app could not
+// provide also stays, unless it already lacked data. The new library could not tell.
 func (s *PreviewService) SetLibrary(library Library) {
 	s.libraryMu.Lock()
 	defer s.libraryMu.Unlock()
@@ -268,10 +268,15 @@ func (s *PreviewService) SetLibrary(library Library) {
 		return
 	}
 	library.Items = slices.Clone(library.Items)
+	loaded := make(map[string]bool, len(library.Items))
+	for _, item := range library.Items {
+		loaded[db.ItemKey(item.IntegrationID, item.ExternalID)] = true
+	}
 	hadAllData := !slices.ContainsFunc(s.library.Missing, func(m integrations.MissingData) bool { return m.Kind != integrations.DataMedia })
 	for _, old := range s.library.Items {
-		appIsDown := slices.Contains(library.Missing, integrations.MissingData{IntegrationID: old.IntegrationID, Kind: integrations.DataMedia})
-		if appIsDown && hadAllData {
+		notProvided := !loaded[db.ItemKey(old.IntegrationID, old.ExternalID)] &&
+			slices.Contains(library.Missing, integrations.MissingData{IntegrationID: old.IntegrationID, Kind: integrations.DataMedia})
+		if notProvided && hadAllData {
 			library.Items = append(library.Items, old)
 		}
 	}
@@ -450,7 +455,10 @@ func (s *PreviewService) buildPreviewFromScratch() (*PreviewResult, error) {
 		items, fetchErr := source.GetMediaItems()
 		if fetchErr != nil {
 			missing = append(missing, integrations.MissingData{IntegrationID: id, Kind: integrations.DataMedia})
-			continue
+			var partial *integrations.PartialMediaError
+			if !errors.As(fetchErr, &partial) {
+				continue
+			}
 		}
 		for i := range items {
 			items[i].IntegrationID = id

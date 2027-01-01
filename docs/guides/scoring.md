@@ -191,6 +191,8 @@ Some rules use data from other services, such as requests from Seerr or the watc
 
 The same happens if collection deletion is on for a media server, and that server, Radarr, or Sonarr does not answer. One of the missing items could protect its whole collection.
 
+If Sonarr answers, but cannot list the episode files of a show, Capacitarr does not know how new its seasons are. It skips that show until a run gets the list. The rest of the cleanup continues, unless collection deletion is on for a media server.
+
 If you connected Plex with a token that does not belong to the server's owner, Plex may refuse access to the history. Capacitarr then only knows the plays of that user, and media that others watched is not protected.
 
 ### Rule Matching
