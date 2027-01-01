@@ -221,6 +221,39 @@ func TestEngineService_UpdateRunStats(t *testing.T) {
 	}
 }
 
+// The dashboard draws every run it gets, but 90 days of them are stored.
+func TestEngineService_GetHistoryReturnsTheNewestRuns(t *testing.T) {
+	database := setupTestDB(t)
+	svc := NewEngineService(database, newTestBus(t))
+
+	// Evaluated is how many minutes ago the run was. The newest one is not completed.
+	now := time.Now().UTC()
+	runs := make([]db.EngineRunStats, 0, maxHistoryRuns+3)
+	for ago := range cap(runs) {
+		run := db.EngineRunStats{RunAt: now.Add(-time.Duration(ago) * time.Minute), Evaluated: ago}
+		if ago > 0 {
+			run.CompletedAt = &now
+		}
+		runs = append(runs, run)
+	}
+	if err := database.CreateInBatches(runs, 100).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	points, err := svc.GetHistory(90 * 24 * time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(points) != maxHistoryRuns {
+		t.Fatalf("got %d runs, want %d", len(points), maxHistoryRuns)
+	}
+	for i, p := range points {
+		if want := maxHistoryRuns - i; p.Evaluated != want {
+			t.Fatalf("run %d is from %d minutes ago, want %d", i, p.Evaluated, want)
+		}
+	}
+}
+
 func TestEngineService_GetHistory(t *testing.T) {
 	database := setupTestDB(t)
 	bus := newTestBus(t)

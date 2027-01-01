@@ -49,7 +49,7 @@ func RegisterEngineRoutes(g *echo.Group, reg *services.Registry) {
 
 		var dur time.Duration
 		if rangeParam == "all" {
-			// "All Time" — use a 10-year window to return all stored history
+			// "All Time" — a 10-year window, so only the limit of GetHistory applies
 			dur = 10 * 365 * 24 * time.Hour
 		} else {
 			var err error

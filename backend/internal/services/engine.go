@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -149,18 +150,23 @@ func (s *EngineService) SetDiskGroupModes(id uint, modes map[uint]string) error 
 	return nil
 }
 
-// GetHistory returns engine run history points within the given duration.
-// Only completed runs (completed_at IS NOT NULL) are included to avoid
-// zero-value data points from in-progress or interrupted runs.
+// maxHistoryRuns limits GetHistory, because the dashboard draws every run it gets. Runs
+// are stored for much longer: 90 days are about 26,000 at the default schedule.
+const maxHistoryRuns = 1000
+
+// GetHistory returns the newest engine runs within the given duration, oldest first and
+// at most maxHistoryRuns. Only completed runs (completed_at IS NOT NULL) are included
+// to avoid zero-value data points from in-progress or interrupted runs.
 func (s *EngineService) GetHistory(since time.Duration) ([]EngineHistoryPoint, error) {
 	cutoff := time.Now().UTC().Add(-since)
 
 	var stats []db.EngineRunStats
 	if err := s.db.Where("run_at >= ? AND completed_at IS NOT NULL", cutoff).
-		Order("run_at ASC").
+		Order("run_at DESC").Limit(maxHistoryRuns).
 		Find(&stats).Error; err != nil {
 		return nil, fmt.Errorf("failed to query engine history: %w", err)
 	}
+	slices.Reverse(stats)
 
 	points := make([]EngineHistoryPoint, len(stats))
 	for i, st := range stats {

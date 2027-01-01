@@ -79,39 +79,39 @@
         </span>
       </div>
 
-      <div v-if="usageLegend.length > 0" class="mb-3">
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1">
+      <div v-if="history.length > 0" class="mb-3">
+        <div class="flex items-center gap-3 mb-1">
           <span class="text-[11px] text-muted-foreground/70">
-            {{ $t('dashboard.diskUsage') }} · {{ dateRangeLabel }}
+            {{ $t('dashboard.engineActivityTitle') }} · {{ dateRangeLabel }}
+          </span>
+          <span class="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+            <span class="w-2 h-2 rounded-full bg-primary" />
+            {{ $t('dashboard.candidates') }}
           </span>
           <span
-            v-for="disk in usageLegend"
-            :key="disk.id"
             class="inline-flex items-center gap-1 text-[11px] text-muted-foreground"
+            :class="{ 'opacity-40': !hasQueuedData }"
           >
-            <span class="w-2 h-2 rounded-full" :style="{ backgroundColor: disk.color }" />
-            {{ disk.name }}
-            <span class="font-medium text-foreground tabular-nums">{{ disk.pct }}</span>
+            <span class="w-2 h-2 rounded-full bg-amber-500" />
+            {{ $t('dashboard.wouldDelete') }}
           </span>
           <span
-            v-if="hasCleanups"
             class="inline-flex items-center gap-1 text-[11px] text-muted-foreground"
+            :class="{ 'opacity-40': !hasDeletedData }"
           >
-            <span
-              class="w-1.5 h-1.5 rounded-full bg-muted-foreground shadow-[0_0_6px] shadow-muted-foreground"
-            />
-            {{ $t('dashboard.cleanup') }}
+            <span class="w-2 h-2 rounded-full bg-destructive" />
+            {{ $t('dashboard.deleted') }}
           </span>
         </div>
         <ClientOnly>
-          <div class="w-full" :style="{ height: `${usageHeight}px` }">
-            <VChart :option="usageOption" :autoresize="true" class="h-full w-full" />
+          <div class="h-[120px] w-full">
+            <VChart :option="sparklineEChartsOption" :autoresize="true" class="h-full w-full" />
           </div>
         </ClientOnly>
       </div>
 
       <UiButton
-        v-if="hasRuns"
+        v-if="history.length > 0"
         variant="ghost"
         class="h-auto p-0 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors mb-2"
         @click="showMiniSparklines = !showMiniSparklines"
@@ -120,18 +120,22 @@
         {{ showMiniSparklines ? $t('dashboard.hideDetails') : $t('dashboard.showDetails') }}
       </UiButton>
 
-      <div v-if="showMiniSparklines && hasRuns" class="grid grid-cols-2 gap-3 mb-3">
+      <div v-if="showMiniSparklines && history.length > 0" class="grid grid-cols-2 gap-3 mb-3">
         <div class="rounded-lg bg-muted px-3 py-2">
           <div class="text-[11px] text-muted-foreground mb-0.5">
             {{ $t('dashboard.runDuration') }} · {{ dateRangeLabel }}
           </div>
           <div class="text-[11px] text-muted-foreground/70 mb-1">
-            {{ $t('dashboard.typicalDuration', { duration: typicalDuration }) }} ·
-            {{ $t('dashboard.slowestDuration', { duration: slowestDuration }) }}
+            {{ $t('dashboard.avgDuration', { avg: avgDurationMs + 'ms' }) }} ·
+            {{ $t('dashboard.maxDuration', { max: maxDurationMs + 'ms' }) }}
           </div>
           <ClientOnly>
             <div class="h-[70px] w-full">
-              <VChart :option="durationOption" :autoresize="true" class="h-full w-full" />
+              <VChart
+                :option="durationSparklineEChartsOption"
+                :autoresize="true"
+                class="h-full w-full"
+              />
             </div>
           </ClientOnly>
         </div>
@@ -269,13 +273,12 @@ import {
 } from 'lucide-vue-next';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { MODE_APPROVAL, MODE_AUTO } from '~/constants';
-import type { ActivityEvent, DiskGroup } from '~/types/api';
+import type { ActivityEvent } from '~/types/api';
 import { formatBytes } from '~/utils/format';
 import { eventIcon, eventIconClass } from '~/utils/eventIcons';
 import { STORAGE_KEYS } from '~/utils/storageKeys';
 
 const props = defineProps<{
-  diskGroups: DiskGroup[];
   recentActivity: ActivityEvent[];
   effectiveMode: string;
   anyAutoMode: boolean;
@@ -295,17 +298,16 @@ const {
   triggerRunNow: engineTriggerRunNow,
 } = useEngineControl();
 
-const { dateRangeLabel } = useEngineHistory();
 const {
-  usageOption,
-  usageHeight,
-  usageLegend,
-  hasCleanups,
-  durationOption,
-  hasRuns,
-  typicalDuration,
-  slowestDuration,
-} = useDashboardCharts(toRef(props, 'diskGroups'));
+  history,
+  dateRangeLabel,
+  hasQueuedData,
+  hasDeletedData,
+  avgDurationMs,
+  maxDurationMs,
+  sparklineEChartsOption,
+  durationSparklineEChartsOption,
+} = useEngineHistory();
 
 const engineStatusBannerClass = computed(() => {
   if (engineIsRunning.value) {

@@ -428,6 +428,8 @@ export interface paths {
          * @description Returns historical engine run statistics within the specified time range.
          *     Each point represents one engine evaluation cycle with metrics for
          *     evaluated, flagged, deleted counts, freed bytes, and duration.
+         *
+         *     Returns at most the newest 1,000 completed runs, oldest first.
          */
         get: operations["getEngineHistory"];
         put?: never;

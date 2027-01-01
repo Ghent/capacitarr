@@ -53,7 +53,6 @@
     />
 
     <DashboardEngineActivityCard
-      :disk-groups="diskGroups"
       :recent-activity="recentActivity"
       :effective-mode="effectiveMode"
       :any-auto-mode="anyAutoMode"
@@ -95,6 +94,7 @@ import {
   ACTIVITY_FEED_EVENT_TYPES,
   EVENT_DATA_RESET,
   EVENT_DELETION_BATCH_COMPLETE,
+  EVENT_DELETION_PROGRESS,
   EVENT_DELETION_SUCCESS,
   EVENT_DISK_CHOICE_NEEDED,
   EVENT_DELETION_STUCK,
@@ -120,7 +120,7 @@ const { fetchStats: engineFetchStats, runCompletionCounter: engineRunCompletionC
   useEngineControl();
 const { on: sseOn } = useEventStream();
 const { hasQueueItems, fetchQueue: fetchApprovalQueue } = useApprovalQueue();
-const { dateRange, dateRangeOptions, fetchHistory } = useEngineHistory();
+const { dateRange, dateRangeOptions, fetchHistory, patchDeletionProgress } = useEngineHistory();
 const { lastFetchOk, loadError, markSuccess, markFailure } = useFetchStatus();
 const { replayGapCounter } = useAppDataRefresh();
 
@@ -156,8 +156,6 @@ watch(engineRunCompletionCounter, () => {
   fetchDashboardData(true);
   fetchHistory();
 });
-
-watch(dateRange, () => fetchHistory());
 
 watch(replayGapCounter, () => {
   fetchDashboardData(true);
@@ -219,6 +217,7 @@ onMounted(async () => {
     sseOn(eventType, handleActivityEvent(eventType), scope);
   }
   sseOn(EVENT_DELETION_SUCCESS, () => fetchApprovalQueue(), scope);
+  sseOn(EVENT_DELETION_PROGRESS, patchDeletionProgress, scope);
   sseOn(EVENT_DELETION_BATCH_COMPLETE, handleDeletionBatchCompleteRefresh, scope);
   sseOn(EVENT_INTEGRATION_ADDED, handleIntegrationChange, scope);
   sseOn(EVENT_INTEGRATION_UPDATED, handleIntegrationChange, scope);
