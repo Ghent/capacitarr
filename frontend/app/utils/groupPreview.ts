@@ -3,6 +3,7 @@
  * Used by both rules.vue (deletion preview table) and useApprovalQueue.ts (approval queue).
  */
 import type { EvaluatedItem } from '~/types/api';
+import { showKeyOf } from './showKey';
 
 export interface PreviewGroup {
   key: string;
@@ -23,15 +24,15 @@ export interface PreviewGroup {
  */
 export function groupEvaluatedItems(items: EvaluatedItem[]): PreviewGroup[] {
   const groups: PreviewGroup[] = [];
-  // Map from show name → index in groups array
+  // Map from show key → index in groups array
   const showMap = new Map<string, number>();
 
   // Pass 1: identify all show entries and create groups for them
   for (const item of items) {
     if (item.item?.type === 'show') {
-      const key = `preview-${item.item.title}-show`;
-      showMap.set(item.item.title, groups.length);
-      groups.push({ key, entry: item, seasons: [] });
+      const showKey = showKeyOf(item.item);
+      showMap.set(showKey, groups.length);
+      groups.push({ key: `preview-show-${showKey}`, entry: item, seasons: [] });
     }
   }
 
@@ -40,29 +41,27 @@ export function groupEvaluatedItems(items: EvaluatedItem[]): PreviewGroup[] {
     const title = item.item?.title ?? '';
     if (item.item?.type === 'season' && title.includes(' - Season ')) {
       const showName = title.split(' - Season ')[0]!;
-      const groupIdx = showMap.get(showName);
+      const showKey = showKeyOf(item.item);
+      const groupIdx = showMap.get(showKey);
       if (groupIdx !== undefined && groups[groupIdx]) {
         groups[groupIdx]!.seasons.push(item);
       } else {
         // Season without a parent show entry — create a synthetic group using the season as the parent
-        const syntheticKey = `preview-${showName}-show-synthetic`;
-        if (!showMap.has(showName)) {
-          showMap.set(showName, groups.length);
-          // Use the first season as the group entry but display the show name
-          const syntheticEntry: EvaluatedItem = {
-            ...item,
-            item: { ...item.item, title: showName, type: 'show' },
-          };
-          groups.push({ key: syntheticKey, entry: syntheticEntry, seasons: [item] });
-        } else {
-          // Already created a synthetic group, just add the season
-          const existingIdx = showMap.get(showName)!;
-          groups[existingIdx]!.seasons.push(item);
-        }
+        showMap.set(showKey, groups.length);
+        // Use the first season as the group entry but display the show name
+        const syntheticEntry: EvaluatedItem = {
+          ...item,
+          item: { ...item.item, title: showName, type: 'show' },
+        };
+        groups.push({
+          key: `preview-show-${showKey}-synthetic`,
+          entry: syntheticEntry,
+          seasons: [item],
+        });
       }
     } else if (item.item?.type !== 'show') {
       // Non-show, non-season items (movies, artists, books, etc.)
-      const key = `preview-${title}-${item.item?.type}`;
+      const key = `preview-${item.item?.integrationId}:${item.item?.externalId}`;
       groups.push({ key, entry: item, seasons: [] });
     }
     // Shows already handled in pass 1

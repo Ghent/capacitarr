@@ -2809,6 +2809,44 @@ func (r *recordingIntegration) titles() []string {
 	return slices.Clone(r.deleted)
 }
 
+// observingIntegration calls observe while it deletes an item.
+type observingIntegration struct {
+	mockIntegration
+	observe func()
+}
+
+func (o *observingIntegration) DeleteMediaItem(integrations.MediaItem, integrations.DeleteOptions) error {
+	o.observe()
+	return nil
+}
+
+func TestDeletionService_IsDeleting(t *testing.T) {
+	svc, _ := newSunsetHoldService(t)
+	check := func(when, title string, deleting bool) {
+		t.Helper()
+		if got := svc.CurrentlyDeleting(); got != title {
+			t.Errorf("%s: CurrentlyDeleting() = %q, want %q", when, got, title)
+		}
+		if got := svc.IsDeleting(1, "7"); got != deleting {
+			t.Errorf("%s: IsDeleting(1, 7) = %t, want %t", when, got, deleting)
+		}
+		// Other items can have the same title
+		if svc.IsDeleting(2, "7") || svc.IsDeleting(1, "8") {
+			t.Errorf("%s: another item counts as being deleted", when)
+		}
+	}
+	observed := false
+	check("before", "", false)
+	svc.processJob(sunsetJob(&observingIntegration{observe: func() {
+		observed = true
+		check("during", "Serenity", true)
+	}}))
+	check("after", "", false)
+	if !observed {
+		t.Error("nothing was deleted")
+	}
+}
+
 // diskGroupModes implements DiskGroupResolver with a mode for each disk group.
 type diskGroupModes map[uint]string
 

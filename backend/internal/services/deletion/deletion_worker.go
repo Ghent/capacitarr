@@ -189,8 +189,8 @@ func (s *DeletionService) willCancel(job deleteJob) bool {
 
 // processJob handles a single deletion job.
 func (s *DeletionService) processJob(job deleteJob) {
-	s.currentlyDeleting.Store(job.Item.Title)
-	defer s.currentlyDeleting.Store("")
+	s.currentlyDeleting.Store(&job.Item)
+	defer s.currentlyDeleting.Store(nil)
 	defer s.clearInFlight(job)
 	defer s.checkBatchComplete()
 	defer s.recoverJob(job, s.processed.Load()+s.failed.Load())

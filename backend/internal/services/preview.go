@@ -50,7 +50,7 @@ type ApprovalQueueReader interface {
 // DeletionStateReader provides read access to the current deletion state.
 // Defined here to avoid import cycles between PreviewService and DeletionService.
 type DeletionStateReader interface {
-	CurrentlyDeleting() string
+	IsDeleting(integrationID uint, externalID string) bool
 }
 
 // Preview persist/API guardrails. The in-memory cache may still hold the
@@ -556,7 +556,7 @@ func (s *PreviewService) EnrichWithQueueStatus(items []engine.EvaluatedItem) {
 		return
 	}
 
-	// Build lookup map from approval queue: "mediaName|mediaType" → queueInfo
+	// Queue entries by db.ItemKey, because titles are not unique
 	type queueInfo struct {
 		status        string
 		userInitiated bool
@@ -571,7 +571,7 @@ func (s *PreviewService) EnrichWithQueueStatus(items []engine.EvaluatedItem) {
 			slog.Error("Failed to fetch pending approval queue for enrichment", "component", "preview", "error", err)
 		} else {
 			for _, entry := range pending {
-				key := db.MediaKey(entry.MediaName, entry.MediaType)
+				key := db.ItemKey(entry.IntegrationID, entry.ExternalID)
 				lookup[key] = queueInfo{status: db.StatusPending, userInitiated: entry.UserInitiated, id: entry.ID}
 			}
 		}
@@ -582,26 +582,19 @@ func (s *PreviewService) EnrichWithQueueStatus(items []engine.EvaluatedItem) {
 			slog.Error("Failed to fetch approved approval queue for enrichment", "component", "preview", "error", err)
 		} else {
 			for _, entry := range approved {
-				key := db.MediaKey(entry.MediaName, entry.MediaType)
+				key := db.ItemKey(entry.IntegrationID, entry.ExternalID)
 				lookup[key] = queueInfo{status: db.StatusApproved, userInitiated: entry.UserInitiated, id: entry.ID}
 			}
 		}
 	}
 
-	// Check currently deleting item
-	var currentlyDeleting string
-	if s.deletionState != nil {
-		currentlyDeleting = s.deletionState.CurrentlyDeleting()
-	}
-
 	// Annotate items
 	for i := range items {
-		title := items[i].Item.Title
-		mediaType := string(items[i].Item.Type)
-		key := db.MediaKey(title, mediaType)
+		item := &items[i].Item
+		key := db.ItemKey(item.IntegrationID, item.ExternalID)
 
 		// Check if currently being deleted (highest priority)
-		if currentlyDeleting != "" && currentlyDeleting == title {
+		if s.deletionState != nil && s.deletionState.IsDeleting(item.IntegrationID, item.ExternalID) {
 			items[i].QueueStatus = "deleting"
 			if info, ok := lookup[key]; ok {
 				items[i].ApprovalQueueID = &info.id
