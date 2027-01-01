@@ -82,4 +82,15 @@ type GroupAccumulator struct {
 	MissingBytes int64
 	// Items not dispatched because the in-memory deletion queue was full.
 	QueueFullSkipped int
+	// The disk is so full that it should be cleaned up. Only set if the run got that far.
+	CleanupNeeded bool
+	// Why the cleanup is paused, or why it failed. Empty if it did not.
+	PauseReason string
+	FailReason  string
 }
+
+// Values of GroupAccumulator.FailReason.
+const (
+	failedOnError          = "because of an error (check the logs)"
+	failedWithoutThreshold = "because no sunset threshold is set"
+)

@@ -184,6 +184,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 	groupAcc.DiskTargetPct = group.TargetPct
 
 	if group.Paused() {
+		groupAcc.PauseReason = services.PauseReason(group)
 		slog.Warn("Skipping a disk group, because its cleanup is paused",
 			"component", "poller", "mount", group.MountPath, "diskGroupID", group.ID,
 			"awaitingDiskChoice", group.AwaitingDiskChoice, "stuckDeletions", len(group.StuckDeletions), "recycleBins", len(group.RecycleBins), "missingData", len(group.MissingData))
@@ -192,6 +193,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 
 	policy := PolicyFor(group)
 	if !policy.OK {
+		groupAcc.FailReason = failedWithoutThreshold
 		slog.Warn("Sunset mode skipped — sunset threshold not configured",
 			"component", "poller", "mount", group.MountPath, "diskGroupID", group.ID)
 		o.bus.Publish(events.SunsetMisconfiguredEvent{
@@ -227,6 +229,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 	if group.Mode == db.ModeSunset {
 		var ok bool
 		if review, ok = o.reviewSunset(ectx, allItems); !ok {
+			groupAcc.FailReason = failedOnError
 			return 0
 		}
 	}
@@ -246,6 +249,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 		return review.Queued
 	}
 
+	groupAcc.CleanupNeeded = true
 	slog.Info("Disk evaluateAt breached, evaluating media", "component", "poller",
 		"mount", group.MountPath, "currentPct", fmt.Sprintf("%.1f", currentPct),
 		"evaluateAt", policy.EvaluateAt, "mode", group.Mode)
@@ -260,8 +264,12 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 	}
 
 	if group.Mode == db.ModeSunset {
-		ectx.skipSunsetAdmit = !o.loadSunsettedKeys(ectx, group)
+		if !o.loadSunsettedKeys(ectx, group) {
+			ectx.skipSunsetAdmit = true
+			groupAcc.FailReason = failedOnError
+		}
 	} else if !o.loadSnoozedKeys(ectx, group) {
+		groupAcc.FailReason = failedOnError
 		return 0
 	}
 
@@ -308,6 +316,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 			o.bus.Publish(events.EngineErrorEvent{
 				Error: fmt.Sprintf("sunset escalation failed for %s: %v", group.DiskID(), err),
 			})
+			groupAcc.FailReason = failedOnError
 			return deletionsQueued
 		}
 		groupAcc.FreedBytes += release.Freed
@@ -673,6 +682,7 @@ func (o *Orchestrator) flushSunsetBatch(ectx *evaluationContext, sunsetBatch []d
 	}
 	created, err := o.sunset.BulkQueueSunset(sunsetBatch, o.sunsetDepsFor(ectx))
 	if err != nil {
+		ectx.groupAcc.FailReason = failedOnError
 		slog.Error("Failed to queue sunset items", "component", "poller",
 			"mount", ectx.group.MountPath, "error", err)
 		return
@@ -692,6 +702,7 @@ func (o *Orchestrator) flushPendingBatch(ectx *evaluationContext, pendingBatch [
 	}
 	created, updated, err := o.approval.BulkUpsertPending(pendingBatch)
 	if err != nil {
+		ectx.groupAcc.FailReason = failedOnError
 		slog.Error("Failed to batch upsert approval queue items", "component", "poller",
 			"mount", ectx.group.MountPath, "batchSize", len(pendingBatch), "error", err)
 		o.bus.Publish(events.EngineErrorEvent{

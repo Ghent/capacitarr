@@ -121,11 +121,16 @@ func (s *DiskGroupService) SetMissingData(missing []db.MissingData) {
 		return
 	}
 
+	event := dataMissingEvent(missing)
+	slog.Warn("Paused cleanup, because data that protects media is missing", "component", "diskgroup_service",
+		"missing", strings.Join(event.Missing, ", "))
+	s.bus.Publish(event)
+}
+
+func dataMissingEvent(missing []db.MissingData) events.DataMissingEvent {
 	event := events.DataMissingEvent{}
 	for _, m := range missing {
 		event.Missing = append(event.Missing, missingDataNames[m.Kind]+" from "+m.Name)
 	}
-	slog.Warn("Paused cleanup, because data that protects media is missing", "component", "diskgroup_service",
-		"missing", strings.Join(event.Missing, ", "))
-	s.bus.Publish(event)
+	return event
 }

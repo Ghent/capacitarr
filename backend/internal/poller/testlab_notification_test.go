@@ -14,7 +14,7 @@ import (
 	"capacitarr/internal/testlab"
 )
 
-// These tests cover what the summary of a real run says (#197).
+// These tests cover what the summary of a real run says (#197, #220).
 
 // summaries receives what Capacitarr sends to Discord and Apprise.
 type summaries chan string
@@ -133,4 +133,64 @@ func TestLab_SummaryWithDeletionsTurnedOff(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The disk is 90% full, but a run must not clean it up.
+func TestLab_SummaryOfAPausedDisk(t *testing.T) {
+	type setup func(t *testing.T, mode string) (*Poller, *services.Registry)
+	lab := func(scenario string) setup {
+		return func(t *testing.T, mode string) (*Poller, *services.Registry) {
+			p, reg, _ := setupLab(t, scenario, mode)
+			return p, reg
+		}
+	}
+	for name, tt := range map[string]struct {
+		setup setup
+		mode  string
+		want  string
+	}{
+		"recycle bin, auto":     {lab("recycle-bin"), db.ModeAuto, "🧹 Cleanup is paused, because the recycle bin is on in radarr\n"},
+		"recycle bin, approval": {lab("recycle-bin"), db.ModeApproval, "📋 Cleanup is paused, because the recycle bin is on in radarr\n"},
+		"recycle bin, sunset":   {lab("recycle-bin"), db.ModeSunset, "☀️ Cleanup is paused, because the recycle bin is on in radarr\n"},
+		"unknown disks":         {lab("different-disks"), db.ModeAuto, "Cleanup is paused, because it is unclear which disk each app uses\n"},
+		"missing data": {func(t *testing.T, mode string) (*Poller, *services.Registry) {
+			p, reg, _ := setupLab(t, "shared-disk", mode)
+			keepRequestedMovies(t, reg).offline = true
+			return p, reg
+		}, db.ModeAuto, "Cleanup is paused, because data that protects media is missing: requests from "},
+		"stuck deletion": {func(t *testing.T, mode string) (*Poller, *services.Registry) {
+			p, reg, _, _ := stuckLab(t, mode)
+			return p, reg
+		}, db.ModeAuto, "Cleanup is paused, because it is unclear whether the files of \""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, reg := tt.setup(t, tt.mode)
+			received := receiveSummaries(t, reg)
+			p.poll()
+			received.want(t, "⚠️ Cleanup Paused\n", tt.want, "90% / 85%")
+		})
+	}
+}
+
+func TestLab_SummaryWithoutASunsetThreshold(t *testing.T) {
+	p, reg, _ := setupLab(t, "shared-disk", db.ModeSunset)
+	received := receiveSummaries(t, reg)
+	p.poll()
+	received.want(t, "⚠️ Cleanup Failed\n", "☀️ Cleanup failed because no sunset threshold is set\n", "90% / 85%")
+}
+
+// The countdown already has enough items to get the disk below its limit.
+func TestLab_SummaryWhileTheCountdownRuns(t *testing.T) {
+	p, reg, _ := setupLab(t, "shared-disk", db.ModeDryRun)
+	group := onlyDiskGroup(t, p, reg)
+	waitForEmptyQueue(t, reg)
+	start := 85.0
+	if _, err := reg.DiskGroup.UpdateThresholds(group.ID, 99, 87, nil, db.ModeSunset, &start); err != nil {
+		t.Fatal(err)
+	}
+	received := receiveSummaries(t, reg)
+	p.poll()
+	received.want(t, "☀️ Items Entered Sunset\n", " entered sunset\n")
+	p.poll()
+	received.want(t, "✅ All Clear\n", " items — enough is already on the countdown\n", "90% / 99%")
 }

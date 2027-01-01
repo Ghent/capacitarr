@@ -58,6 +58,9 @@ type GroupDigest struct {
 	SunsetSaved        int     `json:"sunsetSaved"`
 	QueueFullSkipped   int     `json:"queueFullSkipped,omitempty"`
 	MissingBytes       int64   `json:"missingBytes,omitempty"` // Space still needed after the run
+	CleanupNeeded      bool    `json:"cleanupNeeded"`          // False if the disk is below the level at which a cleanup starts
+	PauseReason        string  `json:"pauseReason,omitempty"`  // Why the cleanup is paused
+	FailReason         string  `json:"failReason,omitempty"`   // Why the cleanup failed, starting with "because"
 }
 
 // TotalEvaluated returns the sum of Evaluated across all groups.
@@ -163,6 +166,8 @@ const (
 
 // Digest title constants.
 const (
+	titlePaused         = "⚠️ Cleanup Paused"
+	titleFailed         = "⚠️ Cleanup Failed"
 	titleNotEnough      = "⚠️ Could Not Free Enough"
 	titleCleanupStarted = "🧹 Cleanup Started"
 	titleApproval       = "📋 Items Queued for Approval"
@@ -235,6 +240,8 @@ func digestTitle(groups []GroupDigest) string {
 		title   string
 		applies func(g GroupDigest) bool
 	}{
+		{titlePaused, func(g GroupDigest) bool { return g.PauseReason != "" }},
+		{titleFailed, func(g GroupDigest) bool { return g.FailReason != "" }},
 		{titleNotEnough, func(g GroupDigest) bool { return g.MissingBytes > 0 }},
 		{titleCleanupStarted, func(g GroupDigest) bool { return g.Sent > 0 }},
 		{titleApproval, func(g GroupDigest) bool { return g.Mode == ModeApproval && g.Candidates > 0 }},
@@ -242,6 +249,7 @@ func digestTitle(groups []GroupDigest) string {
 		{titleDryRun, func(g GroupDigest) bool {
 			return g.Simulated > 0 || g.Mode == ModeDryRun && g.Candidates > 0
 		}},
+		{titleNotEnough, func(g GroupDigest) bool { return g.QueueFullSkipped > 0 }},
 	} {
 		if slices.ContainsFunc(groups, t.applies) {
 			return t.title
@@ -289,18 +297,41 @@ func countItems(n int) string {
 	return fmt.Sprintf("%d items", n)
 }
 
-const allWithinThreshold = " — all within threshold"
-
 // groupDescription returns a summary line for a group.
 func groupDescription(g GroupDigest) string {
+	if g.PauseReason != "" {
+		return "Cleanup is paused, because " + g.PauseReason
+	}
+	if g.FailReason != "" && g.Sent+g.Simulated+g.SunsetQueued+g.SunsetSaved == 0 {
+		return "Cleanup failed " + g.FailReason
+	}
 	text := modeDescription(g)
 	if g.Simulated > 0 {
-		text = fmt.Sprintf("%s · simulated the deletion of %s (%s), because deletions are turned off",
-			strings.TrimSuffix(text, allWithinThreshold), countItems(g.Simulated), HumanSize(g.FreedBytes))
+		text += fmt.Sprintf(" · simulated the deletion of %s (%s), because deletions are turned off",
+			countItems(g.Simulated), HumanSize(g.FreedBytes))
 	}
 	if g.MissingBytes > 0 {
-		text = fmt.Sprintf("%s · could not free enough, %s more needed",
-			strings.TrimSuffix(text, allWithinThreshold), HumanSize(g.MissingBytes))
+		text += fmt.Sprintf(" · could not free enough, %s more needed", HumanSize(g.MissingBytes))
+	}
+	if g.QueueFullSkipped > 0 {
+		text += fmt.Sprintf(" · the deletion queue is full, %s left for a later run", countItems(g.QueueFullSkipped))
+	}
+	if g.FailReason != "" {
+		text += " · the rest failed " + g.FailReason
+	}
+	return text
+}
+
+// nothingSelected describes a group in which the run selected nothing.
+func nothingSelected(g GroupDigest) string {
+	text := fmt.Sprintf("Evaluated %d items", g.Evaluated)
+	switch {
+	case g.Simulated > 0 || g.MissingBytes > 0 || g.QueueFullSkipped > 0 || g.FailReason != "":
+		return text // groupDescription says more
+	case !g.CleanupNeeded:
+		return text + " — all within threshold"
+	case g.Mode == "sunset":
+		return text + " — enough is already on the countdown"
 	}
 	return text
 }
@@ -312,7 +343,7 @@ func modeDescription(g GroupDigest) string {
 		if g.Sent > 0 {
 			return fmt.Sprintf("Sent %s for deletion (%s)", countItems(g.Sent), HumanSize(g.FreedBytes))
 		}
-		return fmt.Sprintf("Evaluated %d items"+allWithinThreshold, g.Evaluated)
+		return nothingSelected(g)
 	case "approval":
 		if g.Candidates > 0 {
 			verb := "need"
@@ -321,7 +352,7 @@ func modeDescription(g GroupDigest) string {
 			}
 			return fmt.Sprintf("%s %s your approval (%s)", countItems(g.Candidates), verb, HumanSize(g.FreedBytes))
 		}
-		return fmt.Sprintf("Evaluated %d items"+allWithinThreshold, g.Evaluated)
+		return nothingSelected(g)
 	case "sunset":
 		parts := []string{}
 		if g.SunsetQueued > 0 {
@@ -334,14 +365,14 @@ func modeDescription(g GroupDigest) string {
 			parts = append(parts, countItems(g.SunsetSaved)+" saved")
 		}
 		if len(parts) == 0 {
-			return fmt.Sprintf("Evaluated %d items"+allWithinThreshold, g.Evaluated)
+			return nothingSelected(g)
 		}
 		return strings.Join(parts, " · ")
 	case ModeDryRun:
 		if g.Candidates > 0 {
 			return fmt.Sprintf("%d candidates, would free %s", g.Candidates, HumanSize(g.FreedBytes))
 		}
-		return fmt.Sprintf("Evaluated %d items"+allWithinThreshold, g.Evaluated)
+		return nothingSelected(g)
 	default:
 		return fmt.Sprintf("Evaluated %d items", g.Evaluated)
 	}
@@ -366,7 +397,7 @@ func groupIcon(mode string) string {
 // digestColor returns a Discord embed color based on the most severe group action.
 func digestColor(groups []GroupDigest) int {
 	for _, g := range groups {
-		if g.Sent > 0 || g.MissingBytes > 0 {
+		if g.Sent > 0 || g.MissingBytes > 0 || g.QueueFullSkipped > 0 || g.PauseReason != "" || g.FailReason != "" {
 			return ColorAmber // items will be removed, or not enough of them
 		}
 	}
