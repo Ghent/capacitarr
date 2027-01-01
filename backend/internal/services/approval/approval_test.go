@@ -1,7 +1,9 @@
 package approval
 
 import (
+	"fmt"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -1689,6 +1691,40 @@ func TestApprovalService_BulkUpsertPending(t *testing.T) {
 			t.Errorf("rejected item should be unchanged, got SizeBytes=%d", rejectedEntry.SizeBytes)
 		}
 	})
+}
+
+// SQLite allows only 1,000 levels in an expression, and a run can select more items than
+// that (#203).
+func TestApprovalService_BulkUpsertPending_ManyItems(t *testing.T) {
+	database := setupTestDB(t)
+	svc := NewApprovalService(database, newTestBus(t))
+	intID, dgID := seedIntegration(t, database), seedDiskGroup(t, database)
+	const many = 2100
+	items := func() []db.ApprovalQueueItem {
+		items := make([]db.ApprovalQueueItem, many)
+		for i := range items {
+			items[i] = db.ApprovalQueueItem{
+				MediaName: fmt.Sprintf("Serenity %d", i), MediaType: "movie", IntegrationID: intID,
+				ExternalID: strconv.Itoa(i), DiskGroupID: &dgID, Trigger: db.TriggerEngine,
+			}
+		}
+		return items
+	}
+
+	created, updated, err := svc.BulkUpsertPending(items())
+	if err != nil || created != many || updated != 0 {
+		t.Fatalf("first call: %d created, %d updated (error %v), want %d created", created, updated, err, many)
+	}
+
+	// Items anywhere in the list must be recognized, also the last one.
+	approved := []string{"0", "1000", strconv.Itoa(many - 1)}
+	if err := database.Model(&db.ApprovalQueueItem{}).Where("external_id IN ?", approved).Update("status", db.StatusApproved).Error; err != nil {
+		t.Fatal(err)
+	}
+	created, updated, err = svc.BulkUpsertPending(items())
+	if err != nil || created != 0 || updated != many-len(approved) {
+		t.Errorf("second call: %d created, %d updated (error %v), want all but the %d approved items updated", created, updated, err, len(approved))
+	}
 }
 
 // Two items can share a title and type (a 4K and an HD Radarr, or the same

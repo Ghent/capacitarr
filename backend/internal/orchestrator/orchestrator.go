@@ -693,6 +693,9 @@ func (o *Orchestrator) flushPendingBatch(ectx *evaluationContext, pendingBatch [
 	if err != nil {
 		slog.Error("Failed to batch upsert approval queue items", "component", "poller",
 			"mount", ectx.group.MountPath, "batchSize", len(pendingBatch), "error", err)
+		o.bus.Publish(events.EngineErrorEvent{
+			Error: fmt.Sprintf("failed to save %d approval items for %s: %v", len(pendingBatch), ectx.group.DiskID(), err),
+		})
 		return
 	}
 	slog.Info("Batch upserted approval queue items", "component", "poller",
