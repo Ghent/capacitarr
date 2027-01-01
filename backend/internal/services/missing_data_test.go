@@ -115,7 +115,7 @@ func TestRequiredData_CoversEveryRuleField(t *testing.T) {
 	complete := load(nil)
 
 	id := uint(1)
-	fields := (&RulesService{}).GetFieldDefinitions("", EnrichmentPresence{true, true, true, true, true, true})
+	fields := append((&RulesService{}).GetFieldDefinitions("", EnrichmentPresence{true, true, true, true, true, true}), hasLabelField)
 	dependent := 0
 	for _, field := range fields {
 		for _, e := range enrichers {

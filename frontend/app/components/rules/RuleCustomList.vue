@@ -167,8 +167,8 @@
                       class="shrink-0"
                       @update:model-value="(v: boolean) => $emit('toggle-enabled', rule, v)"
                     />
-                    <!-- Conflict indicator -->
-                    <UiTooltipProvider v-if="(conflictsMap.get(rule.id)?.length ?? 0) > 0">
+                    <!-- Warnings: conflicts and a deprecated field -->
+                    <UiTooltipProvider v-if="warnings(rule).length > 0">
                       <UiTooltip>
                         <UiTooltipTrigger as-child>
                           <span class="inline-flex items-center shrink-0 cursor-help">
@@ -177,11 +177,11 @@
                         </UiTooltipTrigger>
                         <UiTooltipContent side="top" class="max-w-xs text-xs">
                           <p
-                            v-for="(conflict, idx) in conflictsMap.get(rule.id)"
+                            v-for="(warning, idx) in warnings(rule)"
                             :key="idx"
                             class="mb-1 last:mb-0"
                           >
-                            {{ conflict }}
+                            {{ warning }}
                           </p>
                         </UiTooltipContent>
                       </UiTooltip>
@@ -290,6 +290,7 @@ import {
   effectIconMap,
   legacyEffect,
   ruleValueSuffix,
+  isDeprecatedField,
   computeAllRuleConflicts,
 } from '~/utils/ruleFieldMaps';
 import type { CustomRule, IntegrationConfig } from '~/types/api';
@@ -302,6 +303,7 @@ interface RuleGroup {
   rules: CustomRule[];
 }
 
+const { t } = useI18n();
 const router = useRouter();
 const api = useApi();
 
@@ -345,6 +347,13 @@ function goToBackupRestore() {
 
 // Compute rule conflicts as a Map — runs once per rules change, not per render
 const conflictsMap = computed(() => computeAllRuleConflicts(props.rules));
+
+function warnings(rule: CustomRule): string[] {
+  const conflicts = conflictsMap.value.get(rule.id) ?? [];
+  if (!isDeprecatedField(rule.field)) return conflicts;
+  const names = { field: fieldLabel('haslabel'), replacement: fieldLabel('label') };
+  return [t('rules.deprecatedField', names), ...conflicts];
+}
 
 // Group rules by integrationId, preserving relative order within each group
 const groupedRules = computed<RuleGroup[]>(() => {

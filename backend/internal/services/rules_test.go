@@ -2,6 +2,8 @@ package services
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"capacitarr/internal/db"
@@ -507,10 +509,12 @@ func TestRulesService_GetFieldDefinitions_EnrichmentFields(t *testing.T) {
 		"requested":    false,
 		"incollection": false,
 		"watchedbyreq": false,
-		"haslabel":     false,
 		"label":        false,
 	}
 	for _, f := range fields {
+		if f.Field == "haslabel" {
+			t.Error("\"Has Label\" is deprecated, so new rules must not be able to use it")
+		}
 		if _, ok := expected[f.Field]; ok {
 			expected[f.Field] = true
 		}
@@ -591,6 +595,53 @@ func TestRulesService_GetRuleContext_NoIntegrationProvider(t *testing.T) {
 	// Fields and values should be empty since integration is nil
 	if len(ctx.Fields) != 0 {
 		t.Errorf("Expected 0 fields without integration, got %d", len(ctx.Fields))
+	}
+}
+
+// "Has Label" is deprecated, but the editor must be able to open a rule that uses it.
+func TestRulesService_GetRuleContext_DeprecatedField(t *testing.T) {
+	database := setupTestDB(t)
+	bus := newTestBus(t)
+	svc := NewRulesService(database, bus)
+	svc.SetIntegrationProvider(NewIntegrationService(database, bus))
+
+	sonarr := db.IntegrationConfig{Type: "sonarr", Name: "Sonarr", URL: "http://sonarr.invalid", APIKey: "key", Enabled: true}
+	plex := db.IntegrationConfig{Type: "plex", Name: "Plex", URL: "http://plex.invalid", APIKey: "key", Enabled: true}
+	for _, config := range []*db.IntegrationConfig{&sonarr, &plex} {
+		if err := database.Create(config).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	fieldOf := func(ctx *RuleContext, name string) *FieldDef {
+		i := slices.IndexFunc(ctx.Fields, func(f FieldDef) bool { return f.Field == name })
+		if i < 0 {
+			return nil
+		}
+		return &ctx.Fields[i]
+	}
+
+	old, err := svc.Create(db.CustomRule{IntegrationID: &sonarr.ID, Field: "haslabel", Operator: "==", Value: "true", Effect: "always_keep"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := svc.GetRuleContext(old.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := fieldOf(ctx, "haslabel")
+	if field == nil || field.Type != "boolean" || !slices.Equal(field.Operators, []string{"=="}) || !strings.Contains(field.Label, "deprecated") {
+		t.Errorf("field = %+v, want \"Has Label\" marked as deprecated", field)
+	}
+	if ctx.Values == nil || fieldOf(ctx, "label") == nil {
+		t.Errorf("values = %v, fields = %+v, want the values and the field that replaces it", ctx.Values, ctx.Fields)
+	}
+
+	// Once the rule uses another field, there is no way back.
+	if _, err := svc.Update(old.ID, db.CustomRule{IntegrationID: &sonarr.ID, Field: "title", Operator: "==", Value: "Firefly", Effect: "always_keep"}); err != nil {
+		t.Fatal(err)
+	}
+	if ctx, err = svc.GetRuleContext(old.ID); err != nil || fieldOf(ctx, "haslabel") != nil {
+		t.Errorf("fields = %+v (error %v), want no deprecated field", ctx.Fields, err)
 	}
 }
 

@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -1182,259 +1185,158 @@ func TestPlexClient_GetTMDbToRatingKeyMap(t *testing.T) {
 	}
 }
 
-func TestPlexClient_GetLabelMemberships_Success(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case testPlexPathSections:
-			resp := plexLibraryResponse{}
-			resp.MediaContainer.Directory = []struct {
-				Key   string `json:"key"`
-				Title string `json:"title"`
-				Type  string `json:"type"`
-			}{
-				{Key: "1", Title: "Movies", Type: "movie"},
-			}
-			if err := json.NewEncoder(w).Encode(resp); err != nil {
-				t.Fatalf("Failed to encode: %v", err)
-			}
-		case testPlexPathMoviesAll:
-			resp := plexMediaResponse{}
-			resp.MediaContainer.Metadata = []plexMetadata{
-				{
-					RatingKey: "101",
-					Title:     "Serenity",
-					Type:      "movie",
-					GUIDs:     []plexGUID{{ID: "tmdb://16320"}},
-					Label: []struct {
-						Tag string `json:"tag"`
-					}{{Tag: "4K DV"}, {Tag: "Keep"}},
-				},
-				{
-					RatingKey: "102",
-					Title:     "Firefly: The Movie",
-					Type:      "movie",
-					GUIDs:     []plexGUID{{ID: "tmdb://1437"}},
-					Label: []struct {
-						Tag string `json:"tag"`
-					}{{Tag: "Award Winner"}},
-				},
-				{
-					RatingKey: "103",
-					Title:     "No Labels Movie",
-					Type:      "movie",
-					GUIDs:     []plexGUID{{ID: "tmdb://55555"}},
-				},
-			}
-			if err := json.NewEncoder(w).Encode(resp); err != nil {
-				t.Fatalf("Failed to encode: %v", err)
-			}
-		default:
-			w.WriteHeader(http.StatusNotFound)
+// plexLabelPages are the answers of a Plex server with labels, by request URI. They follow
+// Plex 1.43.6: the library list has no labels, not even for items that have some, and a
+// library also names labels that none of its items have.
+func plexLabelPages() map[string]string {
+	const labels = `{"MediaContainer":{"Directory":[
+		{"fastKey":"/library/sections/1/all?label=11","key":"11","title":"4K DV"},
+		{"fastKey":"/library/sections/1/all?label=12","key":"12","title":"Keep"},
+		{"fastKey":"/library/sections/1/all?label=13","key":"13","title":"Award Winner"}]}}`
+	const (
+		serenity   = `{"ratingKey":"101","type":"movie","title":"Serenity","Guid":[{"id":"tmdb://16320"}]}`
+		serenity2  = `{"ratingKey":"102","type":"movie","title":"Serenity 2","Guid":[{"id":"tmdb://1437"}]}`
+		noLabels   = `{"ratingKey":"103","type":"movie","title":"Serenity 3","Guid":[{"id":"tmdb://55555"}]}`
+		noTMDbID   = `{"ratingKey":"104","type":"movie","title":"Serenity Extras"}`
+		firefly    = `{"ratingKey":"201","type":"show","title":"Firefly","Guid":[{"id":"tmdb://1437"}]}`
+		serenity4K = `{"ratingKey":"301","type":"movie","title":"Serenity","Guid":[{"id":"tmdb://16320"}]}`
+	)
+	list := func(items ...string) string {
+		if len(items) == 0 {
+			return `{"MediaContainer":{"size":0}}`
 		}
+		return `{"MediaContainer":{"Metadata":[` + strings.Join(items, ",") + `]}}`
+	}
+	return map[string]string{
+		"/library/sections": `{"MediaContainer":{"Directory":[
+			{"key":"1","type":"movie","title":"Movies"},
+			{"key":"2","type":"show","title":"Shows"},
+			{"key":"3","type":"movie","title":"4K Movies"},
+			{"key":"4","type":"artist","title":"Music"}]}}`,
+		"/library/sections/1/all?includeGuids=1":          list(serenity, serenity2, noLabels, noTMDbID),
+		"/library/sections/2/all?includeGuids=1":          list(firefly),
+		"/library/sections/3/all?includeGuids=1":          list(serenity4K),
+		"/library/sections/1/label":                       labels,
+		"/library/sections/2/label":                       labels,
+		"/library/sections/3/label":                       labels,
+		"/library/sections/1/all?includeGuids=1&label=11": list(serenity, noTMDbID),
+		"/library/sections/1/all?includeGuids=1&label=12": list(serenity),
+		"/library/sections/1/all?includeGuids=1&label=13": list(serenity2),
+		"/library/sections/2/all?includeGuids=1&label=11": list(),
+		"/library/sections/2/all?includeGuids=1&label=12": list(firefly),
+		"/library/sections/2/all?includeGuids=1&label=13": list(),
+		"/library/sections/3/all?includeGuids=1&label=11": list(serenity4K),
+		"/library/sections/3/all?includeGuids=1&label=12": list(),
+		"/library/sections/3/all?includeGuids=1&label=13": list(serenity4K),
+	}
+}
+
+// servePlex answers requests by their URI without the token.
+func servePlex(t *testing.T, answers map[string]string) *PlexClient {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		uri := regexp.MustCompile(`[?&]X-Plex-Token=[^&]*`).ReplaceAllString(r.URL.RequestURI(), "")
+		answer, ok := answers[uri]
+		if !ok {
+			t.Errorf("unexpected request: %s", uri)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeJSON(t, w, json.RawMessage(answer))
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
+	return NewPlexClient(srv.URL, "test-token")
+}
 
-	client := NewPlexClient(srv.URL, "test-token")
-	labelMap, err := client.GetLabelMemberships()
+func TestPlexClient_GetLabelMemberships_Success(t *testing.T) {
+	got, err := servePlex(t, plexLabelPages()).GetLabelMemberships()
 	if err != nil {
-		t.Fatalf("GetLabelMemberships should succeed: %v", err)
+		t.Fatal(err)
 	}
-
-	if len(labelMap) != 2 {
-		t.Fatalf("Expected 2 entries (items with labels), got %d", len(labelMap))
+	want := map[TMDbKey][]string{
+		// In two libraries, with other labels in each
+		movieKey(16320): {"4K DV", "Award Winner", "Keep"},
+		// A movie and a show with the same number
+		movieKey(1437): {"Award Winner"},
+		showKey(1437):  {"Keep"},
 	}
-	if labels := labelMap[movieKey(16320)]; len(labels) != 2 || labels[0] != "4K DV" || labels[1] != "Keep" {
-		t.Errorf("Expected labels [4K DV, Keep] for TMDb 16320, got %v", labels)
+	for _, labels := range got {
+		slices.Sort(labels)
 	}
-	if labels := labelMap[movieKey(1437)]; len(labels) != 1 || labels[0] != "Award Winner" {
-		t.Errorf("Expected labels [Award Winner] for TMDb 1437, got %v", labels)
-	}
-	if _, ok := labelMap[movieKey(55555)]; ok {
-		t.Error("Item with no labels should not appear in label map")
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("labels = %v, want %v", got, want)
 	}
 }
 
 func TestPlexClient_GetLabelMemberships_SkipsNoTMDbID(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case testPlexPathSections:
-			resp := plexLibraryResponse{}
-			resp.MediaContainer.Directory = []struct {
-				Key   string `json:"key"`
-				Title string `json:"title"`
-				Type  string `json:"type"`
-			}{
-				{Key: "1", Title: "Movies", Type: "movie"},
-			}
-			if err := json.NewEncoder(w).Encode(resp); err != nil {
-				t.Fatalf("Failed to encode: %v", err)
-			}
-		case testPlexPathMoviesAll:
-			resp := plexMediaResponse{}
-			resp.MediaContainer.Metadata = []plexMetadata{
-				{
-					RatingKey: "101",
-					Title:     "Serenity",
-					Type:      "movie",
-					// No GUIDs — TMDb ID will be 0
-					Label: []struct {
-						Tag string `json:"tag"`
-					}{{Tag: "4K DV"}},
-				},
-			}
-			if err := json.NewEncoder(w).Encode(resp); err != nil {
-				t.Fatalf("Failed to encode: %v", err)
-			}
-		default:
-			w.WriteHeader(http.StatusNotFound)
+	pages := plexLabelPages()
+	for uri := range pages {
+		if strings.Contains(uri, "&label=") {
+			pages[uri] = `{"MediaContainer":{"Metadata":[{"ratingKey":"104","type":"movie","title":"Serenity Extras"}]}}`
 		}
-	}))
-	defer srv.Close()
-
-	client := NewPlexClient(srv.URL, "test-token")
-	labelMap, err := client.GetLabelMemberships()
-	if err != nil {
-		t.Fatalf("GetLabelMemberships should succeed: %v", err)
 	}
-	if len(labelMap) != 0 {
-		t.Errorf("Expected 0 entries (no TMDb IDs), got %d", len(labelMap))
+	labels, err := servePlex(t, pages).GetLabelMemberships()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(labels) != 0 {
+		t.Errorf("labels = %v, want none without a TMDb ID", labels)
 	}
 }
 
-func TestPlexClient_GetLabelMemberships_Empty(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case testPlexPathSections:
-			_, _ = w.Write([]byte(`{"MediaContainer":{"Directory":[]}}`))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer srv.Close()
-
-	client := NewPlexClient(srv.URL, "test-token")
-	labelMap, err := client.GetLabelMemberships()
-	if err != nil {
-		t.Fatalf("GetLabelMemberships should succeed with empty library: %v", err)
+// Without a key, the request would return every item of the library.
+func TestPlexClient_GetLabelMemberships_LabelWithoutKey(t *testing.T) {
+	pages := plexLabelPages()
+	pages["/library/sections/1/label"] = `{"MediaContainer":{"Directory":[{"title":"Keep"}]}}`
+	if labels, err := servePlex(t, pages).GetLabelMemberships(); err == nil {
+		t.Errorf("labels = %v, want an error", labels)
 	}
-	if len(labelMap) != 0 {
-		t.Errorf("Expected 0 label entries, got %d", len(labelMap))
+}
+
+func TestPlexClient_Labels_Empty(t *testing.T) {
+	for name, pages := range map[string]map[string]string{
+		"no libraries": {"/library/sections": `{"MediaContainer":{"Directory":[]}}`},
+		"no labels": {
+			"/library/sections":                      `{"MediaContainer":{"Directory":[{"key":"1","type":"movie"}]}}`,
+			"/library/sections/1/all?includeGuids=1": plexLabelPages()["/library/sections/1/all?includeGuids=1"],
+			"/library/sections/1/label":              `{"MediaContainer":{"size":0}}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			labels, err := servePlex(t, pages).GetLabelMemberships()
+			if err != nil || len(labels) != 0 {
+				t.Errorf("labels = %v (error %v), want none", labels, err)
+			}
+			names, err := servePlex(t, pages).GetLabelNames()
+			if err != nil || len(names) != 0 {
+				t.Errorf("names = %v (error %v), want none", names, err)
+			}
+		})
 	}
 }
 
 func TestPlexClient_GetLabelNames_Success(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case testPlexPathSections:
-			resp := plexLibraryResponse{}
-			resp.MediaContainer.Directory = []struct {
-				Key   string `json:"key"`
-				Title string `json:"title"`
-				Type  string `json:"type"`
-			}{
-				{Key: "1", Title: "Movies", Type: "movie"},
-			}
-			if err := json.NewEncoder(w).Encode(resp); err != nil {
-				t.Fatalf("Failed to encode: %v", err)
-			}
-		case testPlexPathMoviesAll:
-			resp := plexMediaResponse{}
-			resp.MediaContainer.Metadata = []plexMetadata{
-				{
-					RatingKey: "101",
-					Title:     "Serenity",
-					Type:      "movie",
-					GUIDs:     []plexGUID{{ID: "tmdb://16320"}},
-					Label: []struct {
-						Tag string `json:"tag"`
-					}{{Tag: "4K DV"}, {Tag: "Keep"}},
-				},
-				{
-					RatingKey: "102",
-					Title:     "Firefly: The Movie",
-					Type:      "movie",
-					GUIDs:     []plexGUID{{ID: "tmdb://1437"}},
-					Label: []struct {
-						Tag string `json:"tag"`
-					}{{Tag: "4K DV"}, {Tag: "Award Winner"}},
-				},
-			}
-			if err := json.NewEncoder(w).Encode(resp); err != nil {
-				t.Fatalf("Failed to encode: %v", err)
-			}
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer srv.Close()
-
-	client := NewPlexClient(srv.URL, "test-token")
-	names, err := client.GetLabelNames()
+	names, err := servePlex(t, plexLabelPages()).GetLabelNames()
 	if err != nil {
-		t.Fatalf("GetLabelNames should succeed: %v", err)
+		t.Fatal(err)
 	}
-
-	// Should be sorted and deduplicated
-	expected := []string{"4K DV", "Award Winner", "Keep"}
-	if len(names) != len(expected) {
-		t.Fatalf("Expected %d label names, got %d: %v", len(expected), len(names), names)
-	}
-	for i, name := range names {
-		if name != expected[i] {
-			t.Errorf("Expected names[%d]=%q, got %q", i, expected[i], name)
-		}
+	if want := []string{"4K DV", "Award Winner", "Keep"}; !slices.Equal(names, want) {
+		t.Errorf("names = %v, want %v", names, want)
 	}
 }
 
 func TestPlexClient_GetLabelNames_SkipsBlanks(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case testPlexPathSections:
-			resp := plexLibraryResponse{}
-			resp.MediaContainer.Directory = []struct {
-				Key   string `json:"key"`
-				Title string `json:"title"`
-				Type  string `json:"type"`
-			}{
-				{Key: "1", Title: "Movies", Type: "movie"},
-			}
-			if err := json.NewEncoder(w).Encode(resp); err != nil {
-				t.Fatalf("Failed to encode: %v", err)
-			}
-		case testPlexPathMoviesAll:
-			resp := plexMediaResponse{}
-			resp.MediaContainer.Metadata = []plexMetadata{
-				{
-					RatingKey: "101",
-					Title:     "Serenity",
-					Type:      "movie",
-					GUIDs:     []plexGUID{{ID: "tmdb://16320"}},
-					Label: []struct {
-						Tag string `json:"tag"`
-					}{{Tag: "Keep"}, {Tag: ""}, {Tag: "   "}},
-				},
-			}
-			if err := json.NewEncoder(w).Encode(resp); err != nil {
-				t.Fatalf("Failed to encode: %v", err)
-			}
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer srv.Close()
-
-	client := NewPlexClient(srv.URL, "test-token")
-	names, err := client.GetLabelNames()
-	if err != nil {
-		t.Fatalf("GetLabelNames should succeed: %v", err)
+	pages := plexLabelPages()
+	for _, library := range []string{"1", "2", "3"} {
+		pages["/library/sections/"+library+"/label"] = `{"MediaContainer":{"Directory":[
+			{"key":"12","title":"Keep"},{"key":"14","title":""},{"key":"15","title":"   "}]}}`
 	}
-	if len(names) != 1 || names[0] != "Keep" {
-		t.Errorf("Expected [Keep] (blanks excluded), got %v", names)
+	names, err := servePlex(t, pages).GetLabelNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(names, []string{"Keep"}) {
+		t.Errorf("names = %v, want only Keep", names)
 	}
 }
 

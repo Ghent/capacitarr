@@ -67,6 +67,8 @@ export const fieldLabelMap: Record<string, string> = {
   incollection: 'In Collection',
   watchlist: 'On Watchlist',
   collection: 'Collection Name',
+  label: 'Media Server Label',
+  haslabel: 'Has Label',
   watchedbyreq: 'Watched by Requestor',
   type: 'Media Type',
 };
@@ -89,6 +91,11 @@ export function operatorLabel(op: string): string {
 
 export function fieldLabel(field: string): string {
   return fieldLabelMap[field] ?? field;
+}
+
+/** Whether the field of a rule still works, but will be removed in a future version */
+export function isDeprecatedField(field: string): boolean {
+  return field === 'haslabel';
 }
 
 /** Show "days" suffix for date-aware operators in rule cards */

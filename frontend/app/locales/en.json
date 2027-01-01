@@ -225,6 +225,7 @@
   "rules.diskBelowThreshold": "Disk usage is below critical. No items would be removed.",
   "rules.noItemsToEvaluate": "No items to evaluate. Connect integrations and ensure media exists.",
   "rules.orderDisclaimer": "Rule order is for your organization only — all rules are evaluated regardless of position.",
+  "rules.deprecatedField": "\"{field}\" is deprecated and will be removed in a future version. Use \"{replacement}\" instead and name the label. \"{field}\" matches any label, even the ones that Capacitarr adds in sunset mode.",
   "rules.ruleCount": "{count} rule | {count} rules",
   "rules.filterByRule": "Filter by Rule",
   "rules.filterModeAny": "Any",
