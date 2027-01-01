@@ -41,7 +41,7 @@ func (s *AppriseSender) SendDigest(config SenderConfig, digest CycleDigest, leve
 
 	title := fmt.Sprintf("⚡ Capacitarr %s", digest.Version)
 
-	body := digestTitle(digest) + "\n"
+	body := digestTitle(groups) + "\n"
 
 	// Build per-group sections in plain text
 	for _, g := range groups {
@@ -49,7 +49,7 @@ func (s *AppriseSender) SendDigest(config SenderConfig, digest CycleDigest, leve
 		body += fmt.Sprintf("%s %s\n", groupIcon(g.Mode), groupDescription(g))
 		if g.DiskUsagePct > 0 {
 			bar := ProgressBar(g.DiskUsagePct, 20)
-			if g.Mode == ModeAuto && g.Deleted > 0 {
+			if g.Mode == ModeAuto && g.Sent > 0 {
 				body += fmt.Sprintf("%s %.0f%% → %.0f%%\n", bar, g.DiskUsagePct, g.DiskTargetPct)
 			} else {
 				body += fmt.Sprintf("%s %.0f%% / %.0f%%\n", bar, g.DiskUsagePct, g.DiskThreshold)

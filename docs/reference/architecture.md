@@ -144,7 +144,7 @@ All services accept `*gorm.DB` and `*events.EventBus` in their constructor and a
 | | AuthService | Single owner account, stored sessions, API keys |
 | | OIDCService | Owner sign-in through an OpenID Connect provider |
 | | NotificationChannelService | CRUD for notification channels |
-| | NotificationDispatchService | Two-gate flush, digest, and alerts |
+| | NotificationDispatchService | Digest and alerts |
 | | VersionService | Update check via GitHub releases |
 | | DiagnosticsService | Read-only report for bug reports, without keys or public addresses |
 | | MigrationService | 1.x → 2.0 database migration |
@@ -314,21 +314,9 @@ When a service performs an action (e.g., approving an item, completing an engine
 
 ### Notification Dispatch
 
-The `NotificationDispatchService` uses a **two-gate flush pattern** to ensure cycle digest notifications contain complete data from both the evaluation phase and the deletion phase of an engine run.
+The `NotificationDispatchService` sends cycle digests and instant alerts to Discord and Apprise.
 
-```mermaid
-flowchart LR
-    ENGINE_COMPLETE["EngineCompleteEvent<br/>Gate 1"]
-    DELETION_BATCH["DeletionBatchCompleteEvent<br/>Gate 2"]
-    FLUSH["Flush<br/>Build digest + dispatch"]
-    CHANNELS["Discord / Apprise"]
-
-    ENGINE_COMPLETE -.->|"evaluation stats"| FLUSH
-    DELETION_BATCH -.->|"deletion stats"| FLUSH
-    FLUSH -->|"deliver"| CHANNELS
-```
-
-**Cycle digests** are batched summaries sent once per engine run. They include evaluated count, flagged count, deleted count, freed bytes, duration, and disk usage. The digest is only dispatched after both gates fire, ensuring deletion results are included.
+**Cycle digests** are summaries sent once per engine run. At the end of a run, the poller builds the digest from its own counters and passes it to `FlushCycleDigest()`. The deletions are not finished by then, so a digest only says what the run sent for deletion, not what was deleted.
 
 **Instant alerts** fire immediately when their trigger event occurs — they are not batched. Alert types include engine errors, mode changes, server started, threshold breaches, update available, approval activity, and integration status (failure + recovery).
 

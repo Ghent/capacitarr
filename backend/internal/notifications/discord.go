@@ -69,7 +69,7 @@ func (s *DiscordSender) SendDigest(config SenderConfig, digest CycleDigest, leve
 		desc += fmt.Sprintf("%s %s\n", groupIcon(g.Mode), groupDescription(g))
 		if g.DiskUsagePct > 0 {
 			bar := ProgressBar(g.DiskUsagePct, 20)
-			if g.Mode == ModeAuto && g.Deleted > 0 {
+			if g.Mode == ModeAuto && g.Sent > 0 {
 				desc += fmt.Sprintf("`%s` **%.0f%%** → %.0f%%\n", bar, g.DiskUsagePct, g.DiskTargetPct)
 			} else {
 				desc += fmt.Sprintf("`%s` **%.0f%%** / %.0f%%\n", bar, g.DiskUsagePct, g.DiskThreshold)
@@ -88,7 +88,7 @@ func (s *DiscordSender) SendDigest(config SenderConfig, digest CycleDigest, leve
 
 	embed := discordEmbed{
 		Author:      &discordAuthor{Name: authorName, IconURL: capacitarrIconURL},
-		Title:       digestTitle(digest),
+		Title:       digestTitle(groups),
 		Description: desc,
 		Color:       digestColor(groups),
 	}

@@ -26,9 +26,8 @@ func TestDiscordSender_SendDigest_Format(t *testing.T) {
 				MountPath:     "/media",
 				Mode:          ModeAuto,
 				Evaluated:     42,
-				Candidates:    5,
-				Deleted:       3,
-				Failed:        1,
+				Candidates:    3,
+				Sent:          3,
 				FreedBytes:    1073741824, // 1 GB
 				DiskUsagePct:  87.5,
 				DiskThreshold: 85.0,
@@ -60,7 +59,7 @@ func TestDiscordSender_SendDigest_Format(t *testing.T) {
 		t.Error("expected description to contain mount path '/media'")
 	}
 	// Per-group rendering: description should contain group summary
-	if !strings.Contains(embed.Description, "Deleted 3 of 42") {
+	if !strings.Contains(embed.Description, "Sent 3 items for deletion (1.0 GB)") {
 		t.Error("expected description to contain deletion summary")
 	}
 }

@@ -87,7 +87,7 @@ func newTestDispatch(t *testing.T, channels *mockChannelProvider) (*Notification
 }
 
 // makeDigest creates a CycleDigest with a single GroupDigest for testing.
-func makeDigest(mode string, evaluated, candidates, deleted int, freedBytes int64, durationMs int64) notifications.CycleDigest {
+func makeDigest(mode string, evaluated, candidates, sent int, freedBytes int64, durationMs int64) notifications.CycleDigest {
 	return notifications.CycleDigest{
 		Groups: []notifications.GroupDigest{
 			{
@@ -95,7 +95,7 @@ func makeDigest(mode string, evaluated, candidates, deleted int, freedBytes int6
 				Mode:         mode,
 				Evaluated:    evaluated,
 				Candidates:   candidates,
-				Deleted:      deleted,
+				Sent:         sent,
 				FreedBytes:   freedBytes,
 				DiskUsagePct: 0,
 			},
@@ -127,8 +127,8 @@ func TestNotificationDispatch_FlushCycleDigest(t *testing.T) {
 	if digests[0].TotalCandidates() != 3 {
 		t.Errorf("expected candidates=3, got %d", digests[0].TotalCandidates())
 	}
-	if digests[0].TotalDeleted() != 3 {
-		t.Errorf("expected deleted=3, got %d", digests[0].TotalDeleted())
+	if got := digests[0].Groups[0].Sent; got != 3 {
+		t.Errorf("expected sent=3, got %d", got)
 	}
 	if digests[0].TotalFreedBytes() != 3*1073741824 {
 		t.Errorf("expected freedBytes=%d, got %d", 3*1073741824, digests[0].TotalFreedBytes())
@@ -176,7 +176,7 @@ func TestNotificationDispatch_FlushCycleDigest_CollectionGroups(t *testing.T) {
 				Mode:               db.ModeAuto,
 				Evaluated:          200,
 				Candidates:         10,
-				Deleted:            10,
+				Sent:               10,
 				FreedBytes:         5 * 1073741824,
 				CollectionsDeleted: 2,
 			},

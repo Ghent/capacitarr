@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -60,8 +61,8 @@ func TestProgressBar(t *testing.T) {
 
 func TestFilterGroups(t *testing.T) {
 	groups := []GroupDigest{
-		{MountPath: "/media/tv", Mode: "sunset", SunsetQueued: 8, SunsetExpired: 2, Evaluated: 100},
-		{MountPath: "/media/movies", Mode: "auto", Deleted: 5, FreedBytes: 1073741824, Evaluated: 234},
+		{MountPath: "/media/tv", Mode: "sunset", SunsetQueued: 8, Sent: 2, Evaluated: 100},
+		{MountPath: "/media/movies", Mode: "auto", Candidates: 5, Sent: 5, FreedBytes: 1073741824, Evaluated: 234},
 		{MountPath: "/media/music", Mode: "dry-run", Candidates: 3, FreedBytes: 8388608000, Evaluated: 50},
 		{MountPath: "/media/photos", Mode: "auto", Evaluated: 80}, // no activity
 	}
@@ -113,13 +114,11 @@ func TestHasActivity(t *testing.T) {
 		group    GroupDigest
 		expected bool
 	}{
-		{"deleted items", GroupDigest{Deleted: 3}, true},
+		{"sent for deletion", GroupDigest{Sent: 3}, true},
 		{"candidates", GroupDigest{Candidates: 5}, true},
 		{"freed bytes", GroupDigest{FreedBytes: 1024}, true},
 		{"sunset queued", GroupDigest{SunsetQueued: 2}, true},
-		{"sunset expired", GroupDigest{SunsetExpired: 1}, true},
 		{"sunset saved", GroupDigest{SunsetSaved: 1}, true},
-		{"escalated items", GroupDigest{EscalatedItems: 1}, true},
 		{"queue full skipped", GroupDigest{QueueFullSkipped: 3}, true},
 		{"could not free enough", GroupDigest{MissingBytes: 1}, true},
 		{"no activity", GroupDigest{Evaluated: 100}, false},
@@ -141,17 +140,19 @@ func TestGroupDescription(t *testing.T) {
 		group    GroupDigest
 		contains string
 	}{
-		{"auto with deletions", GroupDigest{Mode: "auto", Deleted: 5, Evaluated: 100, FreedBytes: 1073741824}, "Deleted 5 of 100"},
+		{"auto with deletions", GroupDigest{Mode: "auto", Sent: 5, Evaluated: 100, FreedBytes: 1073741824}, "Sent 5 items for deletion (1.0 GB)"},
 		{"auto all clear", GroupDigest{Mode: "auto", Evaluated: 100}, "all within threshold"},
-		{"approval with candidates", GroupDigest{Mode: "approval", Candidates: 3, Evaluated: 50}, "Queued 3 of 50"},
+		{"auto with one deletion", GroupDigest{Mode: "auto", Sent: 1, FreedBytes: 1073741824}, "Sent 1 item for deletion (1.0 GB)"},
+		{"approval with candidates", GroupDigest{Mode: "approval", Candidates: 3, FreedBytes: 1073741824}, "3 items need your approval (1.0 GB)"},
+		{"approval with one candidate", GroupDigest{Mode: "approval", Candidates: 1, FreedBytes: 1073741824}, "1 item needs your approval (1.0 GB)"},
 		{"approval all clear", GroupDigest{Mode: "approval", Evaluated: 50}, "all within threshold"},
-		{"sunset with queued", GroupDigest{Mode: "sunset", SunsetQueued: 8, SunsetExpired: 2, Evaluated: 100}, "8 items entered sunset"},
+		{"sunset with queued", GroupDigest{Mode: "sunset", SunsetQueued: 8, Sent: 2, FreedBytes: 1 << 30, SunsetSaved: 1, Evaluated: 100}, "8 items entered sunset · 2 items sent for deletion (1.0 GB) · 1 item saved"},
 		{"sunset all clear", GroupDigest{Mode: "sunset", Evaluated: 100}, "all within threshold"},
 		{"dry-run with candidates", GroupDigest{Mode: "dry-run", Candidates: 3, FreedBytes: 8388608000, Evaluated: 50}, "3 candidates"},
 		{"dry-run all clear", GroupDigest{Mode: "dry-run", Evaluated: 50}, "all within threshold"},
 		{"unknown mode", GroupDigest{Mode: "custom", Evaluated: 10}, "Evaluated 10 items"},
 		{"could not free anything", GroupDigest{Mode: "auto", Evaluated: 10, MissingBytes: 1 << 30}, "Evaluated 10 items · could not free enough, 1.0 GB more needed"},
-		{"could not free enough", GroupDigest{Mode: "approval", Candidates: 3, Evaluated: 50, MissingBytes: 1 << 30}, "for approval · could not free enough, 1.0 GB more needed"},
+		{"could not free enough", GroupDigest{Mode: "approval", Candidates: 3, Evaluated: 50, MissingBytes: 1 << 30}, "your approval (0 B) · could not free enough, 1.0 GB more needed"},
 	}
 
 	for _, tt := range tests {
@@ -186,23 +187,41 @@ func TestGroupIcon(t *testing.T) {
 	}
 }
 
+// Every disk can have its own mode, and their order is random.
+func TestDigestTitle(t *testing.T) {
+	quiet := GroupDigest{Mode: ModeAuto, Evaluated: 10}
+	cleanup := GroupDigest{Mode: ModeAuto, Candidates: 1, Sent: 1}
+	expired := GroupDigest{Mode: "sunset", SunsetQueued: 1, Sent: 1}
+	approvals := GroupDigest{Mode: ModeApproval, Candidates: 1}
+	sunset := GroupDigest{Mode: "sunset", Candidates: 1, SunsetQueued: 1}
+	dryRun := GroupDigest{Mode: ModeDryRun, Candidates: 1}
+	notEnough := GroupDigest{Mode: ModeDryRun, Candidates: 1, MissingBytes: 1}
+
+	for _, tt := range []struct {
+		want   string
+		groups []GroupDigest
+	}{
+		{titleAllClear, []GroupDigest{quiet}},
+		{titleDryRun, []GroupDigest{quiet, dryRun}},
+		{titleSunset, []GroupDigest{quiet, dryRun, sunset}},
+		{titleApproval, []GroupDigest{quiet, dryRun, sunset, approvals}},
+		{titleCleanupStarted, []GroupDigest{quiet, dryRun, sunset, approvals, cleanup}},
+		{titleCleanupStarted, []GroupDigest{approvals, expired}},
+		{titleNotEnough, []GroupDigest{quiet, cleanup, notEnough}},
+	} {
+		if got := digestTitle(tt.groups); got != tt.want {
+			t.Errorf("digestTitle(%+v) = %q, want %q", tt.groups, got, tt.want)
+		}
+		slices.Reverse(tt.groups)
+		if got := digestTitle(tt.groups); got != tt.want {
+			t.Errorf("in reverse order, digestTitle(%+v) = %q, want %q", tt.groups, got, tt.want)
+		}
+	}
+}
+
 func TestDigestColor(t *testing.T) {
-	t.Run("escalation returns red", func(t *testing.T) {
-		groups := []GroupDigest{{EscalatedItems: 2}}
-		if got := digestColor(groups); got != ColorRed {
-			t.Errorf("expected ColorRed (%d), got %d", ColorRed, got)
-		}
-	})
-
 	t.Run("deletions return amber", func(t *testing.T) {
-		groups := []GroupDigest{{Deleted: 5}}
-		if got := digestColor(groups); got != ColorAmber {
-			t.Errorf("expected ColorAmber (%d), got %d", ColorAmber, got)
-		}
-	})
-
-	t.Run("sunset expired returns amber", func(t *testing.T) {
-		groups := []GroupDigest{{SunsetExpired: 3}}
+		groups := []GroupDigest{{Sent: 5}}
 		if got := digestColor(groups); got != ColorAmber {
 			t.Errorf("expected ColorAmber (%d), got %d", ColorAmber, got)
 		}
@@ -235,7 +254,7 @@ func TestDiscordSender_SendDigest_AutoMode(t *testing.T) {
 				Mode:          ModeAuto,
 				Evaluated:     847,
 				Candidates:    3,
-				Deleted:       3,
+				Sent:          3,
 				FreedBytes:    67108864000, // ~62.5 GB
 				DiskUsagePct:  72,
 				DiskThreshold: 85,
@@ -258,8 +277,8 @@ func TestDiscordSender_SendDigest_AutoMode(t *testing.T) {
 	if embed.Author == nil || embed.Author.Name == "" {
 		t.Error("expected non-empty author")
 	}
-	if embed.Title != titleCleanupComplete {
-		t.Errorf("expected title %q, got %q", titleCleanupComplete, embed.Title)
+	if embed.Title != titleCleanupStarted {
+		t.Errorf("expected title %q, got %q", titleCleanupStarted, embed.Title)
 	}
 	// Auto mode with deletions → amber color
 	if embed.Color != ColorAmber {
@@ -268,7 +287,7 @@ func TestDiscordSender_SendDigest_AutoMode(t *testing.T) {
 	if !strings.Contains(embed.Description, "/media") {
 		t.Error("expected description to contain mount path '/media'")
 	}
-	if !strings.Contains(embed.Description, "Deleted 3 of 847") {
+	if !strings.Contains(embed.Description, "Sent 3 items for deletion (62.5 GB)") {
 		t.Error("expected description to contain per-group deletion summary")
 	}
 }
@@ -392,7 +411,7 @@ func TestDiscordSender_SendDigest_WithUpdateBanner(t *testing.T) {
 				Mode:       ModeAuto,
 				Evaluated:  100,
 				Candidates: 2,
-				Deleted:    2,
+				Sent:       2,
 				FreedBytes: 1073741824,
 			},
 		},
@@ -434,7 +453,7 @@ func TestDiscordSender_SendDigest_MultiGroup(t *testing.T) {
 				Mode:          "sunset",
 				Evaluated:     100,
 				SunsetQueued:  8,
-				SunsetExpired: 2,
+				Sent:          2,
 				DiskUsagePct:  62,
 				DiskThreshold: 70,
 			},
@@ -443,7 +462,7 @@ func TestDiscordSender_SendDigest_MultiGroup(t *testing.T) {
 				Mode:          ModeAuto,
 				Evaluated:     234,
 				Candidates:    5,
-				Deleted:       5,
+				Sent:          5,
 				FreedBytes:    45208219648, // ~42.1 GB
 				DiskUsagePct:  72,
 				DiskThreshold: 85,
@@ -572,11 +591,31 @@ func TestTriggerLabel(t *testing.T) {
 }
 
 func TestDigestTitle_CouldNotFreeEnough(t *testing.T) {
-	digest := CycleDigest{Groups: []GroupDigest{{Mode: ModeAuto, Candidates: 2}, {Mode: ModeAuto, MissingBytes: 1}}}
-	if got := digestTitle(digest); got != titleNotEnough {
+	groups := []GroupDigest{{Mode: ModeAuto}, {Mode: ModeAuto, MissingBytes: 1}}
+	if got := digestTitle(groups); got != titleNotEnough {
 		t.Errorf("digestTitle() = %q, want %q", got, titleNotEnough)
 	}
-	if got := digestColor(digest.Groups); got != ColorAmber {
+	if got := digestColor(groups); got != ColorAmber {
 		t.Errorf("digestColor() = %x, want %x", got, ColorAmber)
+	}
+}
+
+// A dry-run disk is not shown below the verbose level, so the title must not be about it.
+func TestSendDigest_TitleIgnoresHiddenGroups(t *testing.T) {
+	var received string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		received = string(body)
+	}))
+	defer srv.Close()
+
+	digest := CycleDigest{Groups: []GroupDigest{{Mode: ModeAuto}, {Mode: ModeDryRun, Candidates: 3}}}
+	for _, sender := range []Sender{NewDiscordSender(), NewAppriseSender()} {
+		if err := sender.SendDigest(SenderConfig{WebhookURL: srv.URL}, digest, TierNormal); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(received, titleAllClear) {
+			t.Errorf("%T sent %s, want the title %q", sender, received, titleAllClear)
+		}
 	}
 }

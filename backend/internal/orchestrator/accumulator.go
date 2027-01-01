@@ -71,8 +71,13 @@ type GroupAccumulator struct {
 	DiskUsagePct  float64
 	DiskThreshold float64
 	DiskTargetPct float64
+	// Items sent for deletion, or Simulated if deletions are turned off. Both are 0 in
+	// dry-run mode.
+	Sent      int
+	Simulated int
 	// Sunset-mode counters (zero for other modes)
 	SunsetQueued int
+	SunsetSaved  int
 	// Space that is still needed after the run, see Orchestrator.reportShortfall.
 	MissingBytes int64
 	// Items not dispatched because the in-memory deletion queue was full.

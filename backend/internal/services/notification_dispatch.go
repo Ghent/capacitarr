@@ -37,14 +37,6 @@ type VersionChecker interface {
 	CheckForUpdate() (*VersionCheckResult, error)
 }
 
-// digestEnrichment accumulates sunset expired/saved counts between
-// EngineStartEvent and FlushCycleDigest so the digest can include sunset stats.
-type digestEnrichment struct {
-	mu      sync.Mutex
-	expired map[uint]int // diskGroupID → count
-	saved   map[uint]int
-}
-
 // NotificationDispatchService dispatches notifications via the Sender
 // interface. Cycle digest notifications are flushed explicitly by the poller
 // via FlushCycleDigest().
@@ -57,7 +49,6 @@ type NotificationDispatchService struct {
 	versionChecker VersionChecker
 	senders        map[string]notifications.Sender
 	version        string
-	enrichment     digestEnrichment
 
 	mu   sync.Mutex
 	ch   chan events.Event
@@ -178,14 +169,6 @@ func (s *NotificationDispatchService) run() {
 
 func (s *NotificationDispatchService) handle(event events.Event) {
 	switch e := event.(type) {
-	case events.EngineStartEvent:
-		// Reset digest enrichment accumulators for the new cycle.
-		s.enrichment.mu.Lock()
-		s.enrichment.expired = make(map[uint]int)
-		s.enrichment.saved = make(map[uint]int)
-		s.enrichment.mu.Unlock()
-		_ = e // consumed for side-effect only
-
 	case events.EngineErrorEvent:
 		s.dispatchAlert(notifications.Alert{
 			Type:    notifications.AlertError,
@@ -308,16 +291,6 @@ func (s *NotificationDispatchService) handle(event events.Event) {
 			Title:   "⚠️ Still in the Library — " + e.MediaName,
 			Message: e.EventMessage() + ".",
 		}, eventKindError)
-
-	case events.SunsetExpiredEvent:
-		s.enrichment.mu.Lock()
-		s.enrichment.expired[e.DiskGroupID]++
-		s.enrichment.mu.Unlock()
-
-	case events.SunsetSavedEvent:
-		s.enrichment.mu.Lock()
-		s.enrichment.saved[e.DiskGroupID]++
-		s.enrichment.mu.Unlock()
 	}
 }
 
