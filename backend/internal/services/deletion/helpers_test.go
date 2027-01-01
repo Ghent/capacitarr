@@ -95,10 +95,25 @@ func NewAuditLogService(database *gorm.DB) *AuditLogService {
 
 func (s *AuditLogService) Create(entry db.AuditLogEntry) error {
 	entry.CreatedAt = time.Now().UTC()
-	if err := s.db.Create(&entry).Error; err != nil {
+	if err := s.save(&entry); err != nil {
 		return fmt.Errorf("failed to create audit log entry: %w", err)
 	}
 	return nil
+}
+
+func (s *AuditLogService) save(entry *db.AuditLogEntry) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if entry.IntegrationID != nil {
+			var apps int64
+			if err := tx.Model(&db.IntegrationConfig{}).Where("id = ?", *entry.IntegrationID).Count(&apps).Error; err != nil {
+				return err
+			}
+			if apps == 0 {
+				entry.IntegrationID = nil
+			}
+		}
+		return tx.Create(entry).Error
+	})
 }
 
 func (s *AuditLogService) LogSent(entry db.AuditLogEntry) (uint, error) {
@@ -106,7 +121,7 @@ func (s *AuditLogService) LogSent(entry db.AuditLogEntry) (uint, error) {
 	var err error
 	for attempt := 1; attempt <= 3; attempt++ {
 		entry.CreatedAt = time.Now().UTC()
-		err = s.db.Create(&entry).Error
+		err = s.save(&entry)
 		if err == nil {
 			return entry.ID, nil
 		}

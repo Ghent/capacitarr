@@ -2,6 +2,7 @@ package deletion
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"capacitarr/internal/db"
@@ -202,5 +203,53 @@ func TestEnqueue_ReplacedJobSettlesItsHold(t *testing.T) {
 					len(cleaner.unclaimedIDs), len(cleaner.cancelledIDs), tt.wantUnclaimed, tt.wantCancelled)
 			}
 		})
+	}
+}
+
+// Titles are not unique, so every audit entry needs the app and the ID of its item.
+func TestAuditEntriesHaveIdentity(t *testing.T) {
+	groupID := requeueGroupID
+	tests := []struct {
+		name   string
+		act    func(*DeletionService)
+		client *mockIntegration
+		dryRun bool
+		want   []string
+	}{
+		{name: "deleted", client: &mockIntegration{}, want: []string{db.ActionPendingDelete, db.ActionDeleted}},
+		{name: "failed", client: &mockIntegration{deleteErr: errors.New("no answer")}, want: []string{db.ActionPendingDelete, db.ActionFailed}},
+		{name: "dry run", client: &mockIntegration{}, dryRun: true, want: []string{db.ActionDryDelete}},
+		{name: "cancelled", client: &mockIntegration{}, act: func(s *DeletionService) { s.CancelDeletion(&groupID, 1, "7") }, want: []string{db.ActionCancelled}},
+	}
+	for _, tt := range tests {
+		for _, trigger := range []string{db.TriggerEngine, db.TriggerUser, db.TriggerApproval} {
+			t.Run(tt.name+" by "+trigger, func(t *testing.T) {
+				svc, _ := newRequeueService(t)
+				job := requeueJob(trigger, tt.client)
+				job.ForceDryRun = tt.dryRun
+				if err := svc.enqueue(job); err != nil {
+					t.Fatalf("enqueue: %v", err)
+				}
+				if tt.act != nil {
+					tt.act(svc)
+				}
+				svc.drainAll()
+
+				var entries []db.AuditLogEntry
+				if err := svc.auditLog.(*AuditLogService).db.Order("id").Find(&entries).Error; err != nil {
+					t.Fatal(err)
+				}
+				actions := make([]string, 0, len(entries))
+				for _, e := range entries {
+					actions = append(actions, e.Action)
+					if e.IntegrationID == nil || *e.IntegrationID != 1 || e.ExternalID != "7" {
+						t.Errorf("%s entry has app %v and ID %q, want 1 and 7", e.Action, e.IntegrationID, e.ExternalID)
+					}
+				}
+				if !slices.Equal(actions, tt.want) {
+					t.Errorf("actions = %q, want %q", actions, tt.want)
+				}
+			})
+		}
 	}
 }

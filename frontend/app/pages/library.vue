@@ -114,7 +114,7 @@
 
       <!-- Tab 2: History (merged Audit Log) -->
       <UiTabsContent value="history">
-        <AuditLogPanel :show-header="false" />
+        <AuditLogPanel :show-header="false" :integrations="integrations" />
       </UiTabsContent>
     </UiTabs>
   </div>

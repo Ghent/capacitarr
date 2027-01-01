@@ -1466,9 +1466,11 @@ paths:
       tags: [Audit Log]
       summary: Get grouped audit log entries
       description: |
-        Returns audit log entries grouped by TV show title for season/episode entries.
-        Non-TV entries are returned as standalone items. Useful for a tree-style
-        audit view.
+        Returns audit log entries with the season and episode entries grouped by TV
+        show. Two shows with the same title have a group each, which the
+        `integrationId` and `externalId` of their entries tell apart. Entries without
+        both are grouped by title. Non-TV entries are returned as standalone items.
+        Useful for a tree-style audit view.
       parameters:
         - name: limit
           in: query
@@ -4379,11 +4381,13 @@ components:
         integrationId:
           type: integer
           nullable: true
-          description: FK to integration (nullable — preserved when integration is deleted)
+          description: FK to integration. Missing in most entries from before v4.2.2, and if the integration was removed.
           example: 1
         externalId:
           type: string
-          description: External ID in the integration. Set on dry-run entries.
+          description: |
+            External ID in the integration. A season's ID is `<show ID>-s<number>`.
+            Missing in most entries from before v4.2.2.
         diskGroupId:
           type: integer
           nullable: true

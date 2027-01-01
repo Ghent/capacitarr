@@ -11,30 +11,36 @@ import (
 	"capacitarr/internal/integrations"
 )
 
+// auditEntry describes what happened to the item of a job. Titles are not unique, so
+// every entry has the app and the ID of the item. SunsetService.RecoverClaims also
+// finds the deletion of a hold by them.
+func auditEntry(job deleteJob, factorsJSON []byte, action string) db.AuditLogEntry {
+	entry := db.AuditLogEntry{
+		MediaName:       job.Item.Title,
+		MediaType:       string(job.Item.Type),
+		ExternalID:      job.Item.ExternalID,
+		ScoreDetails:    string(factorsJSON),
+		Action:          action,
+		SizeBytes:       job.Item.SizeBytes,
+		Score:           job.Score,
+		Trigger:         job.Trigger,
+		DiskGroupID:     job.DiskGroupID,
+		CollectionGroup: job.CollectionGroup,
+	}
+	if job.Item.IntegrationID != 0 {
+		entry.IntegrationID = &job.Item.IntegrationID
+	}
+	return entry
+}
+
 // executeDryRun handles the dry-delete path: logs the action but does not
 // actually remove the file from the media server.
 func (s *DeletionService) executeDryRun(job deleteJob, factorsJSON []byte, deletionsEnabled bool) {
 	s.processed.Add(1)
 	s.batchSucceeded.Add(1)
 
-	var integrationID *uint
-	if job.Item.IntegrationID != 0 {
-		integrationID = &job.Item.IntegrationID
-	}
-	logEntry := db.AuditLogEntry{
-		MediaName:       job.Item.Title,
-		MediaType:       string(job.Item.Type),
-		IntegrationID:   integrationID,
-		ExternalID:      job.Item.ExternalID,
-		ScoreDetails:    string(factorsJSON),
-		Action:          db.ActionDryDelete,
-		SizeBytes:       job.Item.SizeBytes,
-		Score:           job.Score,
-		Trigger:         job.Trigger,
-		DryRunReason:    determineDryRunReason(deletionsEnabled, job.ForceDryRun),
-		DiskGroupID:     job.DiskGroupID,
-		CollectionGroup: job.CollectionGroup,
-	}
+	logEntry := auditEntry(job, factorsJSON, db.ActionDryDelete)
+	logEntry.DryRunReason = determineDryRunReason(deletionsEnabled, job.ForceDryRun)
 	if err := s.auditLog.Create(logEntry); err != nil {
 		slog.Error("Failed to create audit log entry", "component", "services", "error", err)
 	}
@@ -78,23 +84,7 @@ func (s *DeletionService) executeDeletion(job deleteJob, factorsJSON []byte) {
 		s.failJob(job, "no connection to the app")
 		return
 	}
-	logEntry := db.AuditLogEntry{
-		MediaName:       job.Item.Title,
-		MediaType:       string(job.Item.Type),
-		ScoreDetails:    string(factorsJSON),
-		Action:          db.ActionPendingDelete,
-		SizeBytes:       job.Item.SizeBytes,
-		Score:           job.Score,
-		Trigger:         job.Trigger,
-		DiskGroupID:     job.DiskGroupID,
-		CollectionGroup: job.CollectionGroup,
-	}
-	// Lets SunsetService.RecoverClaims find this entry after a crash.
-	if job.SunsetQueueItemID != 0 {
-		logEntry.IntegrationID = &job.Item.IntegrationID
-		logEntry.ExternalID = job.Item.ExternalID
-	}
-	intentID, intentErr := s.auditLog.LogSent(logEntry)
+	intentID, intentErr := s.auditLog.LogSent(auditEntry(job, factorsJSON, db.ActionPendingDelete))
 	if intentErr != nil {
 		slog.Error("Failed to write pending delete audit — aborting live delete",
 			"component", "services", "media", job.Item.Title, "error", intentErr)

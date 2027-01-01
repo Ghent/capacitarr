@@ -60,10 +60,28 @@ func NewAuditLogService(database *gorm.DB) *AuditLogService {
 // Create appends a new audit log entry. Entries are never changed afterwards.
 func (s *AuditLogService) Create(entry db.AuditLogEntry) error {
 	entry.CreatedAt = time.Now().UTC()
-	if err := s.db.Create(&entry).Error; err != nil {
+	if err := s.save(&entry); err != nil {
 		return fmt.Errorf("failed to create audit log entry: %w", err)
 	}
 	return nil
+}
+
+// save writes a new entry. The user may have removed the app while the item was queued,
+// and the database refuses an entry that refers to a missing app. The entry is then
+// saved without it. The entries that the app already had lost it too.
+func (s *AuditLogService) save(entry *db.AuditLogEntry) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if entry.IntegrationID != nil {
+			var apps int64
+			if err := tx.Model(&db.IntegrationConfig{}).Where("id = ?", *entry.IntegrationID).Count(&apps).Error; err != nil {
+				return err
+			}
+			if apps == 0 {
+				entry.IntegrationID = nil
+			}
+		}
+		return tx.Create(entry).Error
+	})
 }
 
 // LogSent records that an item is sent for deletion, before the live *arr delete.
@@ -74,7 +92,7 @@ func (s *AuditLogService) LogSent(entry db.AuditLogEntry) (uint, error) {
 	var err error
 	for attempt := 1; attempt <= auditIntentWriteAttempts; attempt++ {
 		entry.CreatedAt = time.Now().UTC()
-		err = s.db.Create(&entry).Error
+		err = s.save(&entry)
 		if err == nil {
 			return entry.ID, nil
 		}
@@ -130,18 +148,36 @@ func (s *AuditLogService) ListRecent(limit int) ([]db.AuditLogEntry, error) {
 	return logs, nil
 }
 
-// ListGrouped returns audit log entries grouped by show title for TV content.
-// Seasons and episodes with the same show title are grouped together; all other
-// media types are returned as standalone entries.
+// auditShow identifies the show of an entry. Titles are not unique, so the title is
+// only used if the entry has no app or ID, because it is from before v4.2.2 or its app
+// was removed.
+type auditShow struct {
+	integrationID uint
+	showID        string
+	title         string
+}
+
+func showOf(entry db.AuditLogEntry, title string) auditShow {
+	if entry.IntegrationID == nil || entry.ExternalID == "" {
+		return auditShow{title: title}
+	}
+	// The ID of a season is "<show ID>-s<number>".
+	showID, _, _ := strings.Cut(entry.ExternalID, "-s")
+	return auditShow{integrationID: *entry.IntegrationID, showID: showID}
+}
+
+// ListGrouped returns audit log entries grouped by show for TV content. The seasons
+// and episodes of a show are grouped together; all other media types are returned as
+// standalone entries.
 func (s *AuditLogService) ListGrouped(limit int) ([]GroupedAuditResult, error) {
 	logs := make([]db.AuditLogEntry, 0)
 	if err := s.db.Order("created_at desc").Limit(limit).Find(&logs).Error; err != nil {
 		return nil, fmt.Errorf("failed to fetch audit logs: %w", err)
 	}
 
-	groups := make(map[string]*AuditGroup)
+	groups := make(map[auditShow]*AuditGroup)
 	standalone := make([]db.AuditLogEntry, 0)
-	var orderedGroupKeys []string
+	var orderedGroupKeys []auditShow
 
 	for _, log := range logs {
 		if log.MediaType == "season" || log.MediaType == "episode" {
@@ -152,18 +188,19 @@ func (s *AuditLogService) ListGrouped(limit int) ([]GroupedAuditResult, error) {
 				showTitle = log.MediaName[:idx]
 			}
 
-			if grp, ok := groups[showTitle]; ok {
+			show := showOf(log, showTitle)
+			if grp, ok := groups[show]; ok {
 				grp.Children = append(grp.Children, log)
 				grp.TotalSize += freedBytes(log)
 			} else {
-				groups[showTitle] = &AuditGroup{
+				groups[show] = &AuditGroup{
 					ShowTitle: showTitle,
 					Children:  []db.AuditLogEntry{log},
 					TotalSize: freedBytes(log),
 					Action:    log.Action,
 					CreatedAt: log.CreatedAt.Format(time.RFC3339),
 				}
-				orderedGroupKeys = append(orderedGroupKeys, showTitle)
+				orderedGroupKeys = append(orderedGroupKeys, show)
 			}
 		} else {
 			standalone = append(standalone, log)

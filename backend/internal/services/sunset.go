@@ -746,6 +746,10 @@ func (s *SunsetService) IsClaimed(id uint) (bool, error) {
 // If the app stopped during or after the deletion itself, the media may be gone,
 // or replaced by the time of a retry. Those holds are removed when the audit log
 // says the deletion finished, and otherwise get a fresh countdown.
+//
+// All deletions are in the audit log with their app and ID. One of the same item from
+// before the claim is another deletion. While a hold is claimed, the deletion queue
+// takes no other job for its item.
 func (s *SunsetService) RecoverClaims(sunsetDays int) (int, error) {
 	var items []db.SunsetQueueItem
 	if err := s.db.Where("expired_at IS NOT NULL").Find(&items).Error; err != nil {
