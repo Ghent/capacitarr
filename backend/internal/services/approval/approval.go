@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -209,6 +210,10 @@ const whereIdentity = "disk_group_id IS ? AND integration_id = ? AND external_id
 // unfinished holds the statuses of an item that must not be added again.
 var unfinished = []string{db.StatusPending, db.StatusApproved}
 
+// lookupSize is how many items one query looks up. Each item adds an OR, and SQLite
+// allows only 1,000 levels in an expression.
+const lookupSize = 500
+
 // UpsertPending creates or updates a pending approval queue item.
 // If a pending entry with the same hold identity already exists, it is updated. If the
 // item is already approved, nothing changes, because its deletion is still queued.
@@ -264,20 +269,19 @@ func (s *ApprovalService) BulkUpsertPending(items []db.ApprovalQueueItem) (creat
 	now := time.Now().UTC()
 
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		// Step 1: Load existing entries for all identities in one query.
-		// SQLite doesn't support row-value IN clauses, so we build an OR chain.
-		// For typical batch sizes (10-100 items), this is efficient and avoids N+1.
+		// Step 1: Load existing entries for all identities. SQLite doesn't support
+		// row-value IN clauses, so each query has an OR chain.
 		var existing []db.ApprovalQueueItem
-		query := tx.Where("status IN ?", unfinished)
-
-		orConditions := tx.Where("1 = 0") // start with false
-		for _, item := range items {
-			orConditions = orConditions.Or(whereIdentity, item.DiskGroupID, item.IntegrationID, item.ExternalID)
-		}
-		query = query.Where(orConditions)
-
-		if err := query.Find(&existing).Error; err != nil {
-			return fmt.Errorf("failed to load existing entries: %w", err)
+		for group := range slices.Chunk(items, lookupSize) {
+			identities := tx.Where("1 = 0") // start with false
+			for _, item := range group {
+				identities = identities.Or(whereIdentity, item.DiskGroupID, item.IntegrationID, item.ExternalID)
+			}
+			var found []db.ApprovalQueueItem
+			if err := tx.Where("status IN ?", unfinished).Where(identities).Find(&found).Error; err != nil {
+				return fmt.Errorf("failed to load existing entries: %w", err)
+			}
+			existing = append(existing, found...)
 		}
 
 		// Build lookup map: hold identity → existing entry ID

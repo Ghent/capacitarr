@@ -2,6 +2,7 @@ package poller
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -89,6 +90,32 @@ func TestLab_ApprovalComesBackIfNothingWasDeleted(t *testing.T) {
 			p.poll()
 			wantPendingOnce(t, reg, item, "after the next run")
 		})
+	}
+}
+
+// However many items a run selects, all of them must be offered (#203).
+func TestLab_ApprovalOffersEveryItemOfALargeRun(t *testing.T) {
+	const needed = 1500 // Of 3,000 movies with 0.1 GB each
+	movies := make([]testlab.Movie, 2*needed)
+	for i := range movies {
+		movies[i] = testlab.Movie{Title: fmt.Sprintf("Serenity %d", i+1), Year: 2005, Size: testlab.GB / 10}
+	}
+	lab := testlab.New(testlab.Entry{Name: "radarr", Service: testlab.NewRadarr(
+		testlab.Storage{
+			Mounts:      []testlab.Mount{{Path: "/movies", Disk: testlab.NewDisk(1000*testlab.GB, 600*testlab.GB)}},
+			RootFolders: []string{"/movies"},
+		}, movies...,
+	)})
+	p, reg := connectLab(t, lab, db.ModeApproval) // 90% full, and 150 GB must go
+	for run := range 2 {
+		p.poll()
+		pending, err := reg.Approval.ListQueue(db.StatusPending, 2*needed, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if missing := needed - len(pending); missing < -1 || missing > 1 { // Sizes are rounded
+			t.Errorf("run %d offers %d movies, want %d", run+1, len(pending), needed)
+		}
 	}
 }
 

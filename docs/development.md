@@ -115,6 +115,7 @@ Keep these rules when extending `backend/internal/testlab/`:
 ## Scale and failure visibility
 
 - SQLite uses one connection (`SetMaxOpenConns(1)`). Do not raise this; it avoids `database is locked`.
+- SQLite allows only 1,000 levels in an expression. A query with one `OR` for each item fails with more items than that, so split it, as `BulkUpsertPending` does. A long `IN` list is fine.
 - Silent skip is forbidden. A full deletion queue, a truncated preview, or a failed fetch must be visible to the caller or UI.
 - `GET /preview` may return a capped page with `truncated` and `totalItems`. The UI must not present that slice as the whole library.
 

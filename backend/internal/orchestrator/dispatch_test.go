@@ -28,6 +28,7 @@ func (s *stubDeletion) QueueFromEngine(_ services.EngineDeleteRequest) error {
 
 type stubApproval struct {
 	cleared int
+	saveErr error
 }
 
 func (s *stubApproval) ClearQueueForDiskGroup(uint) (int, error) {
@@ -38,7 +39,7 @@ func (s *stubApproval) ListSnoozedKeys(uint) (map[string]bool, error) {
 	return map[string]bool{}, nil
 }
 func (s *stubApproval) BulkUpsertPending([]db.ApprovalQueueItem) (int, int, error) {
-	return 0, 0, nil
+	return 0, 0, s.saveErr
 }
 func (s *stubApproval) ReconcileQueue(uint, map[string]bool) (int, error) { return 0, nil }
 
@@ -101,6 +102,34 @@ func TestDispatchFiltered_StopsOnQueueFull(t *testing.T) {
 	}
 	if ectx.groupAcc.Candidates != 1 {
 		t.Errorf("Candidates = %d, want 1", ectx.groupAcc.Candidates)
+	}
+}
+
+// Without the event, the run only reports its candidates, and the empty approval queue
+// is a mystery (#203).
+func TestEvaluateDiskGroup_ShowsThatApprovalItemsWereNotSaved(t *testing.T) {
+	bus := &stubPublisher{}
+	o := New(Deps{
+		Approval: &stubApproval{saveErr: errors.New("disk I/O error")}, Deletion: &stubDeletion{},
+		Integrations: &stubIntegrations{}, Bus: bus,
+	})
+	group := sunsetEscalateGroup()
+	group.Mode = db.ModeApproval
+	o.EvaluateDiskGroup(
+		NewRunAccumulator(), group, onlyDisk(group),
+		[]integrations.MediaItem{sizedMovie("Serenity", "m-1", 12), sizedMovie("Serenity 2", "m-2", 4)}, registryWithDeleter(), 1,
+		db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc}, map[string]int{"file_size": 10}, nil,
+		&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}},
+	)
+	var got []string
+	for _, event := range bus.events {
+		if e, ok := event.(events.EngineErrorEvent); ok {
+			got = append(got, e.EventMessage())
+		}
+	}
+	const want = "Engine error: failed to save 2 approval items for /data: disk I/O error"
+	if !slices.Equal(got, []string{want}) {
+		t.Errorf("published %q, want %q", got, want)
 	}
 }
 
