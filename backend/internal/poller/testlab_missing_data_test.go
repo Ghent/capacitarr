@@ -1,6 +1,7 @@
 package poller
 
 import (
+	"cmp"
 	"errors"
 	"testing"
 
@@ -42,6 +43,7 @@ func (s *fakeSeerr) GetRequestedMedia() ([]integrations.MediaRequest, error) {
 
 // fakeMediaServer has one collection with the given items.
 type fakeMediaServer struct {
+	name       string // The default is "Favorites"
 	collection []integrations.TMDbKey
 	down       bool
 }
@@ -54,7 +56,7 @@ func (s *fakeMediaServer) GetCollectionMemberships() (map[integrations.TMDbKey][
 	}
 	memberships := map[integrations.TMDbKey][]string{}
 	for _, key := range s.collection {
-		memberships[key] = []string{"Favorites"}
+		memberships[key] = []string{cmp.Or(s.name, "Favorites")}
 	}
 	return memberships, nil
 }

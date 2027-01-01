@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"capacitarr/internal/db"
+	"capacitarr/internal/db/dbtest"
 	"capacitarr/internal/integrations"
 )
 
@@ -47,7 +48,7 @@ func TestFindProtection(t *testing.T) {
 		library[i].IntegrationID = integrationID
 	}
 	rules := NewRulesService(database, newTestBus(t))
-	checker := NewProtectionChecker(rules, library)
+	checker := NewProtectionChecker(rules, library, NewIntegrationService(database, newTestBus(t)))
 	if got, err := checker.FindProtection(integrationID, "99", ""); got != nil || err != nil {
 		t.Errorf("without rules, nothing has to be looked up: got %v, %v", got, err)
 	}
@@ -73,6 +74,54 @@ func TestFindProtection(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Servers can have collections with the same name. Only those with collection deletion
+// turned on count, as in a run (#209).
+func TestFindProtection_CollectionsOfSeveralServers(t *testing.T) {
+	database := setupTestDB(t)
+	radarr, on, off := seedIntegration(t, database), seedIntegration(t, database), seedIntegration(t, database)
+	if err := database.Model(&db.IntegrationConfig{}).Where("id = ?", on).Update("collection_deletion", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	rules := NewRulesService(database, newTestBus(t))
+	if _, err := rules.Create(db.CustomRule{
+		IntegrationID: &radarr, Field: "title", Operator: "==", Value: "Serenity 2", Effect: effectAlwaysKeep, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movie := func(id, title string, servers ...uint) integrations.MediaItem {
+		return integrations.MediaItem{
+			IntegrationID: radarr, ExternalID: id, Type: integrations.MediaTypeMovie, Title: title,
+			Collections: []string{"Favorites"}, CollectionSources: map[string][]uint{"Favorites": servers},
+		}
+	}
+	for _, tt := range []struct {
+		name            string
+		item, protected []uint // Servers that have the movies in the collection
+		want            bool
+	}{
+		{"both on the server that is on", []uint{on}, []uint{on}, true},
+		{"the protected one only on the server that is off", []uint{on}, []uint{off}, false},
+		{"the protected one on both", []uint{on}, []uint{off, on}, true},
+		{"turned off since the item was queued", []uint{off}, []uint{off}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			library := fakeLibrary{movie("1", "Serenity", tt.item...), movie("2", "Serenity 2", tt.protected...)}
+			checker := NewProtectionChecker(rules, library, NewIntegrationService(database, newTestBus(t)))
+			if got, err := checker.FindProtection(radarr, "1", "Favorites"); (got != nil) != tt.want || err != nil {
+				t.Errorf("protection = %+v (error %v), want one: %v", got, err, tt.want)
+			}
+		})
+	}
+
+	t.Run("the settings cannot be loaded", func(t *testing.T) {
+		checker := NewProtectionChecker(rules, fakeLibrary{movie("1", "Serenity", on)}, NewIntegrationService(database, newTestBus(t)))
+		dbtest.Fail(t, database, dbtest.Read, "integration_configs", 0)
+		if _, err := checker.FindProtection(radarr, "1", "Favorites"); err == nil {
+			t.Error("no error, so the item would be deleted")
+		}
+	})
 }
 
 type incompleteLibrary Library
@@ -110,7 +159,7 @@ func TestFindProtection_MissingData(t *testing.T) {
 				Items:      []integrations.MediaItem{{IntegrationID: tt.integration, ExternalID: "1", Collections: []string{"Crew"}}},
 				Missing:    []integrations.MissingData{{IntegrationID: 9, Kind: tt.missing}},
 				Incomplete: tt.incomplete,
-			})
+			}, NewIntegrationService(database, newTestBus(t)))
 			protection, err := checker.FindProtection(tt.integration, "1", tt.group)
 			if protection != nil || (err != nil) != tt.wantErr {
 				t.Errorf("got %+v, %v; want an error: %v", protection, err, tt.wantErr)

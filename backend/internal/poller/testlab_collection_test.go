@@ -1,9 +1,11 @@
 package poller
 
 import (
+	"slices"
 	"testing"
 
 	"capacitarr/internal/db"
+	"capacitarr/internal/integrations"
 	"capacitarr/internal/services"
 	"capacitarr/internal/testlab"
 )
@@ -160,5 +162,65 @@ func TestLab_CollectionOnTwoSunsetDisks(t *testing.T) {
 	}
 	if len(holds) != 2 || holds[0].DiskGroupID != s.full.ID || holds[1].DiskGroupID != s.notFull.ID {
 		t.Errorf("sunset items = %+v, want one for each disk", holds)
+	}
+}
+
+// Collections of a server that has collection deletion turned off do not count, even if
+// another server has one with the same name (#209).
+func TestLab_CollectionsOfAServerThatIsOffAreIgnored(t *testing.T) {
+	const radarrs = "Serenity Collection" // Radarr has Serenity and Serenity 4 in it
+	for _, tt := range []struct {
+		name       string
+		collection string
+		on, off    []int // Movies in the collection of each server
+		keep       string
+		want       []string
+	}{
+		{name: "same name", collection: "Favorites", on: []int{1}, off: []int{2}, want: []string{"Serenity"}},
+		{name: "a movie in both", collection: "Favorites", on: []int{1, 3}, off: []int{2, 3}, want: []string{"Serenity", "Serenity 3"}},
+		{name: "a name that Radarr knows", collection: radarrs, on: []int{1, 2}, want: []string{"Serenity", "Serenity 2"}},
+		{name: "a protected movie on the server that is off", collection: "Favorites", on: []int{1, 3}, off: []int{1, 2}, keep: "Serenity 2", want: []string{"Serenity", "Serenity 3"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := setUpSkipLab(t, db.ModeAuto, false)
+			for kind, movies := range map[string][]int{"plex": tt.on, "jellyfin": tt.off} {
+				server := &fakeMediaServer{name: tt.collection}
+				for _, id := range movies {
+					server.collection = append(server.collection, integrations.NewTMDbKey(integrations.MediaTypeMovie, 1000+id))
+				}
+				config := addService(t, s.reg, kind, server)
+				if err := s.reg.DB.Model(&config).Update("collection_deletion", kind == "plex").Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.keep != "" {
+				addMovieRule(t, s.reg, "title", "==", tt.keep, "always_keep")
+			}
+			for range 2 { // The second run must not add more
+				s.run(t)
+				s.wantSelected(t, tt.want...)
+			}
+		})
+	}
+}
+
+// Before the first run, queued deletions are checked against a library that the preview
+// loads. It must know every server that has a collection, as a run does.
+func TestLab_PreviewKnowsEveryServerOfACollection(t *testing.T) {
+	const collection = "Serenity Collection"
+	_, reg := connectLab(t, testlab.New(testlab.Entry{Name: "radarr", Service: testlab.NewRadarr(
+		testlab.Storage{Mounts: []testlab.Mount{{Path: "/movies", Disk: testlab.NewDisk(100*testlab.GB, 0)}}},
+		testlab.Movie{Title: "Serenity", Year: 2005, Size: testlab.GB, Collection: collection},
+	)}), db.ModeDryRun)
+	plex := addService(t, reg, "plex", &fakeMediaServer{name: collection, collection: []integrations.TMDbKey{
+		integrations.NewTMDbKey(integrations.MediaTypeMovie, 1001),
+	}})
+	library, err := reg.Preview.Library()
+	if err != nil || len(library.Items) != 1 {
+		t.Fatalf("library = %+v (error %v), want one movie", library, err)
+	}
+	want := []uint{integrationNamed(t, reg, "radarr").ID, plex.ID}
+	if got := library.Items[0].CollectionSources[collection]; !slices.Equal(got, want) {
+		t.Errorf("servers = %v, want %v", got, want)
 	}
 }

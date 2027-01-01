@@ -184,48 +184,82 @@ func (o *Orchestrator) keepReason(ectx *evaluationContext, c *collection) string
 func (o *Orchestrator) collectionsOf(ectx *evaluationContext, item integrations.MediaItem) ([]*collection, error) {
 	var collections []*collection
 	for _, name := range item.Collections {
-		sourceID, ok := item.CollectionSources[name]
-		if !ok {
-			sourceID = item.IntegrationID
-		}
-		source, err := o.getIntegrationConfig(ectx, sourceID)
+		isMember, err := o.isMember(ectx, item, name)
 		if err != nil {
-			slog.Error("Failed to load collection settings, skipping candidate", "component", "poller",
-				"media", item.Title, "integrationID", sourceID, "error", err)
 			return nil, err
 		}
-		if source != nil && source.CollectionDeletion {
-			collections = append(collections, resolveCollection(ectx, item, name))
+		if !isMember {
+			continue
 		}
+		c, err := o.resolveCollection(ectx, item, name)
+		if err != nil {
+			return nil, err
+		}
+		collections = append(collections, c)
 	}
 	return collections, nil
 }
 
-// resolveCollection finds the members of one collection of an item. It asks the app of
-// the item first. If that does not know the collection, it looks for the name in the
-// whole library.
-func resolveCollection(ectx *evaluationContext, item integrations.MediaItem, name string) *collection {
+// isMember reports whether an item belongs to the collection with this name. Only the
+// integrations with collection deletion turned on count. Others can have a collection
+// with the same name, but the user does not want its items to be deleted together.
+func (o *Orchestrator) isMember(ectx *evaluationContext, item integrations.MediaItem, name string) (bool, error) {
+	for _, id := range item.CollectionSources[name] {
+		if on, err := o.deletesCollections(ectx, id); on || err != nil {
+			return on, err
+		}
+	}
+	return false, nil
+}
+
+// deletesCollections reports whether an integration has collection deletion turned on.
+func (o *Orchestrator) deletesCollections(ectx *evaluationContext, integrationID uint) (bool, error) {
+	config, err := o.getIntegrationConfig(ectx, integrationID)
+	if err != nil {
+		slog.Error("Failed to load collection settings, skipping candidate", "component", "poller",
+			"integrationID", integrationID, "error", err)
+		return false, err
+	}
+	return config != nil && config.CollectionDeletion, nil
+}
+
+// resolveCollection finds the members of one collection of an item. If it is a collection
+// of the item's app, it asks the app first. Otherwise, or if the app does not know it, it
+// looks for the name in the whole library.
+func (o *Orchestrator) resolveCollection(ectx *evaluationContext, item integrations.MediaItem, name string) (*collection, error) {
 	key := collectionKey{item.IntegrationID, name}
 	if c, ok := ectx.collections[key]; ok {
-		return c
+		return c, nil
 	}
-	if members := membersFromApp(ectx, item, name); members != nil {
-		ectx.collections[key] = &collection{name: name, members: members}
-		return ectx.collections[key]
+	if slices.Contains(item.CollectionSources[name], item.IntegrationID) {
+		on, err := o.deletesCollections(ectx, item.IntegrationID)
+		if err != nil {
+			return nil, err
+		}
+		if on {
+			if members := membersFromApp(ectx, item, name); members != nil {
+				ectx.collections[key] = &collection{name: name, members: members}
+				return ectx.collections[key], nil
+			}
+		}
 	}
 
 	anyApp := collectionKey{name: name}
 	if ectx.collections[anyApp] == nil {
 		c := &collection{name: name}
 		for _, other := range ectx.allItems {
-			if slices.Contains(other.Collections, name) {
+			isMember, err := o.isMember(ectx, other, name)
+			if err != nil {
+				return nil, err
+			}
+			if isMember {
 				c.members = append(c.members, other)
 			}
 		}
 		ectx.collections[anyApp] = c
 	}
 	ectx.collections[key] = ectx.collections[anyApp]
-	return ectx.collections[key]
+	return ectx.collections[key], nil
 }
 
 // membersFromApp asks the app of an item for the members of a collection. It returns nil

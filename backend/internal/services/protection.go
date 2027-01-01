@@ -18,13 +18,14 @@ type LibrarySource interface {
 
 // protectionChecker implements ProtectionChecker for the deletion worker.
 type protectionChecker struct {
-	rules   *RulesService
-	library LibrarySource
+	rules        *RulesService
+	library      LibrarySource
+	integrations *IntegrationService
 }
 
 // NewProtectionChecker creates a ProtectionChecker.
-func NewProtectionChecker(rules *RulesService, library LibrarySource) ProtectionChecker {
-	return &protectionChecker{rules: rules, library: library}
+func NewProtectionChecker(rules *RulesService, library LibrarySource, integrations *IntegrationService) ProtectionChecker {
+	return &protectionChecker{rules: rules, library: library, integrations: integrations}
 }
 
 // FindProtection checks an item against the current rules. It uses the last complete
@@ -58,8 +59,18 @@ func (c *protectionChecker) FindProtection(integrationID uint, externalID, colle
 	if p := protectionOf(item, rules); p != nil {
 		return p, nil
 	}
+	deletesCollections := make(map[uint]bool)
+	if collectionGroup != "" {
+		configs, err := c.integrations.ListEnabled()
+		if err != nil {
+			return nil, err
+		}
+		for _, config := range configs {
+			deletesCollections[config.ID] = config.CollectionDeletion
+		}
+	}
 	for _, other := range library.Items {
-		if !deletedTogether(item, other, collectionGroup) {
+		if !deletedTogether(item, other, collectionGroup, deletesCollections) {
 			continue
 		}
 		if p := protectionOf(other, rules); p != nil {
@@ -100,8 +111,9 @@ func protectionOf(item integrations.MediaItem, rules []db.CustomRule) *Protectio
 }
 
 // deletedTogether reports whether a rule that protects other also protects item: other is
-// a season of the show, or both belong to a collection that is deleted as a whole.
-func deletedTogether(item, other integrations.MediaItem, collectionGroup string) bool {
+// a season of the show, or both belong to a collection that is deleted as a whole. As in
+// a run, only the integrations with collection deletion turned on count for that.
+func deletedTogether(item, other integrations.MediaItem, collectionGroup string, deletesCollections map[uint]bool) bool {
 	if item.Type == integrations.MediaTypeShow && other.Type == integrations.MediaTypeSeason &&
 		other.IntegrationID == item.IntegrationID && other.ShowExternalID == item.ExternalID {
 		return true
@@ -109,8 +121,16 @@ func deletedTogether(item, other integrations.MediaItem, collectionGroup string)
 	if collectionGroup == "" {
 		return false
 	}
-	// The group is a list of names, which can contain commas themselves.
+	isMember := func(m integrations.MediaItem, name string) bool {
+		return slices.ContainsFunc(m.CollectionSources[name], func(id uint) bool { return deletesCollections[id] })
+	}
 	return slices.ContainsFunc(item.Collections, func(name string) bool {
-		return strings.Contains(", "+collectionGroup+", ", ", "+name+", ") && slices.Contains(other.Collections, name)
+		// The group is a list of names, which can contain commas themselves.
+		if !strings.Contains(", "+collectionGroup+", ", ", "+name+", ") || !slices.Contains(other.Collections, name) {
+			return false
+		}
+		// If it was turned off since the item was queued, the name has to do. The item
+		// may only be in the queue because of the others.
+		return isMember(other, name) || !isMember(item, name)
 	})
 }

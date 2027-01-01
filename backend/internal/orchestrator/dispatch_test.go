@@ -345,13 +345,13 @@ func sameCandidateLibrary() (db.DiskGroup, []integrations.MediaItem, db.Preferen
 			Title: "The Avengers", Type: integrations.MediaTypeMovie,
 			Path: "/data/The Avengers", SizeBytes: 1 * gib,
 			IntegrationID: 1, ExternalID: "m-avengers", Rating: 3,
-			Collections: []string{"MCU"}, CollectionSources: map[string]uint{"MCU": 1},
+			Collections: []string{"MCU"}, CollectionSources: map[string][]uint{"MCU": {1}},
 		},
 		{
 			Title: "Iron Man", Type: integrations.MediaTypeMovie,
 			Path: "/data/Iron Man", SizeBytes: 1 * gib,
 			IntegrationID: 1, ExternalID: "m-ironman", Rating: 3,
-			Collections: []string{"MCU"}, CollectionSources: map[string]uint{"MCU": 1},
+			Collections: []string{"MCU"}, CollectionSources: map[string][]uint{"MCU": {1}},
 		},
 	}
 	prefs := db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc, SunsetDays: 30}
@@ -735,13 +735,13 @@ func TestEvaluateDiskGroup_SunsetEscalateStep3_SameFilterExpand(t *testing.T) {
 			Title: "The Avengers", Type: integrations.MediaTypeMovie,
 			Path: "/data/The Avengers", SizeBytes: 1 * 1024 * 1024 * 1024,
 			IntegrationID: 1, ExternalID: "m-avengers", Rating: 3,
-			Collections: []string{"MCU"}, CollectionSources: map[string]uint{"MCU": 1},
+			Collections: []string{"MCU"}, CollectionSources: map[string][]uint{"MCU": {1}},
 		},
 		{
 			Title: "Iron Man", Type: integrations.MediaTypeMovie,
 			Path: "/data/Iron Man", SizeBytes: 1 * 1024 * 1024 * 1024,
 			IntegrationID: 1, ExternalID: "m-ironman", Rating: 3,
-			Collections: []string{"MCU"}, CollectionSources: map[string]uint{"MCU": 1},
+			Collections: []string{"MCU"}, CollectionSources: map[string][]uint{"MCU": {1}},
 		},
 	}
 	o.EvaluateDiskGroup(
@@ -816,7 +816,7 @@ func TestEvaluateDiskGroup_SunsetEscalateStep3_OnlyOnItsOwnDisk(t *testing.T) {
 	member := func(title, externalID, path string) integrations.MediaItem {
 		item := sizedMovie(title, externalID, 2)
 		item.Path = path
-		item.Collections, item.CollectionSources = []string{"Serenity Collection"}, map[string]uint{"Serenity Collection": 1}
+		item.Collections, item.CollectionSources = []string{"Serenity Collection"}, map[string][]uint{"Serenity Collection": {1}}
 		return item
 	}
 	items := []integrations.MediaItem{
@@ -864,7 +864,7 @@ func TestEvaluateDiskGroup_HandsOnACollectionOnTwoDisksOnce(t *testing.T) {
 		disks.Layout.Disks = append(disks.Layout.Disks, group.DiskID())
 		item := twoGBItem("Serenity " + mount)
 		item.Path = mount + "/Serenity"
-		item.Collections, item.CollectionSources = []string{"Serenity Collection"}, map[string]uint{"Serenity Collection": 1}
+		item.Collections, item.CollectionSources = []string{"Serenity Collection"}, map[string][]uint{"Serenity Collection": {1}}
 		items = append(items, item)
 	}
 
@@ -996,6 +996,7 @@ func TestEvaluateDiskGroup_DeletesSeasonsNotTheirShow(t *testing.T) {
 	collection := tvItems("1", 1)
 	for i := range collection {
 		collection[i].Collections = []string{"Firefly Collection"}
+		collection[i].SetIntegration(1)
 	}
 
 	for _, tt := range []struct {

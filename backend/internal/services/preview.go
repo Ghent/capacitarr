@@ -461,7 +461,7 @@ func (s *PreviewService) buildPreviewFromScratch() (*PreviewResult, error) {
 			}
 		}
 		for i := range items {
-			items[i].IntegrationID = id
+			items[i].SetIntegration(id)
 		}
 
 		// When ShowLevelOnly is effectively enabled for this integration,

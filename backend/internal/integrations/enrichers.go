@@ -454,7 +454,8 @@ func (e *CollectionEnricher) EnrichmentCapabilities() []string { return []string
 
 // Enrich implements Enricher by fetching collection memberships and merging by TMDb ID.
 // Merges collections from this source with any existing collections (e.g., Radarr's native
-// TMDb data), deduplicating by name. Tracks CollectionSources for per-source toggle checks.
+// TMDb data), deduplicating by name. CollectionSources keeps every source of a name for
+// per-source toggle checks.
 func (e *CollectionEnricher) Enrich(items []MediaItem) error {
 	collectionMap, err := e.provider.GetCollectionMemberships()
 	if err != nil {
@@ -475,27 +476,8 @@ func (e *CollectionEnricher) Enrich(items []MediaItem) error {
 			continue
 		}
 
-		// Initialize CollectionSources if needed
-		if item.CollectionSources == nil {
-			item.CollectionSources = make(map[string]uint)
-		}
-
-		// Build a set of existing collection names for dedup
-		existing := make(map[string]bool, len(item.Collections))
-		for _, c := range item.Collections {
-			existing[c] = true
-		}
-
-		// Merge new collections, deduplicating names
 		for _, col := range collections {
-			if !existing[col] {
-				item.Collections = append(item.Collections, col)
-				existing[col] = true
-			}
-			// Always set source attribution for this provider's collections,
-			// even if the name already existed (last writer wins for source).
-			// This means the media server source takes precedence for shared names.
-			item.CollectionSources[col] = e.integrationID
+			item.addCollection(col, e.integrationID)
 		}
 		matched++
 	}
