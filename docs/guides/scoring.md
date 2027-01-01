@@ -251,6 +251,7 @@ Rules match media items by comparing a **field** against a **value** using an **
 | `monitored` | Monitored status | `true`, `false` |
 | `requested` | Has active request (Seerr) | `true`, `false` |
 | `incollection` | Item belongs to any collection (Plex, Jellyfin, Emby) | `true`, `false` |
+| `haslabel` | Deprecated, use `label` instead. Has any label in Plex, or tag in Jellyfin and Emby | `true`, `false` |
 | `watchlist` | On watchlist (Plex on-deck / Jellyfin/Emby favorites) | `true`, `false` |
 | `watchedbyreq` | Watched by the requestor (Seerr) | `true`, `false` |
 
@@ -305,6 +306,8 @@ The `label` field, called "Media Server Label" in the rule builder, matches labe
 - **Operator:** `==`
 - **Value:** `Keep`
 - **Effect:** `always_keep`
+
+The older field "Has Label" (`haslabel`) is deprecated and will be removed in a future version. It matches any label, so a rule that always keeps such media also keeps everything in the sunset queue that has the sunset label. Rules that use it still work and show a warning on the Rules page. Edit them to use "Media Server Label" and name your label.
 
 ## Tiebreaker Methods
 

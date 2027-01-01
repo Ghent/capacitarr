@@ -269,6 +269,10 @@ type FieldDef struct {
 	Operators []string `json:"operators"`
 }
 
+// hasLabelField matches any label, even those that Capacitarr adds in sunset mode. It is
+// deprecated, because a rule should name its label. Existing rules keep working (#255).
+var hasLabelField = FieldDef{Field: "haslabel", Label: "Has Label (deprecated)", Type: "boolean", Operators: []string{"=="}}
+
 // EnrichmentPresence tracks which enrichment integration types are enabled.
 // Used by GetFieldDefinitions to conditionally include enrichment-dependent fields.
 type EnrichmentPresence struct {
@@ -284,6 +288,7 @@ type EnrichmentPresence struct {
 // and enrichment integrations. If serviceType is empty, returns all fields
 // (including Sonarr-specific fields if Sonarr is enabled). The enrichment
 // parameter controls which enrichment-dependent fields are included.
+// Deprecated fields are left out, so that new rules do not use them.
 func (s *RulesService) GetFieldDefinitions(serviceType string, enrichment EnrichmentPresence) []FieldDef {
 	// Base fields available for all *arr integration types
 	fields := []FieldDef{
@@ -348,7 +353,6 @@ func appendEnrichmentFieldDefs(fields []FieldDef, p EnrichmentPresence) []FieldD
 			FieldDef{Field: "incollection", Label: "In Collection", Type: "boolean", Operators: []string{"=="}},
 			FieldDef{Field: "watchlist", Label: "On Watchlist", Type: "boolean", Operators: []string{"=="}},
 			FieldDef{Field: "collection", Label: "Collection Name", Type: "string", Operators: []string{"==", "!=", "contains", "!contains"}},
-			FieldDef{Field: "haslabel", Label: "Has Label", Type: "boolean", Operators: []string{"=="}},
 			FieldDef{Field: "label", Label: "Media Server Label", Type: "string", Operators: []string{"==", "!=", "contains", "!contains"}},
 		)
 	}
@@ -406,6 +410,9 @@ func (s *RulesService) GetRuleContext(id uint) (*RuleContext, error) {
 		return &RuleContext{Rule: *rule}, nil
 	}
 	fields := s.GetFieldDefinitions(config.Type, enrichment)
+	if rule.Field == hasLabelField.Field {
+		fields = append(fields, hasLabelField)
+	}
 
 	// Fetch value options for the current field
 	var values any

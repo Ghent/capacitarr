@@ -123,6 +123,8 @@ Labels are automatically applied to items in the sunset queue so they are visibl
 
 Labels are removed when items are cancelled or when the saved marker duration elapses. They stay on an item that is waiting to be deleted.
 
+Custom rules see these labels like any other. That only matters for a "Media Server Label" rule if it names one of them, but the deprecated "Has Label" field matches any label. A "Has Label" rule that always keeps media can therefore keep everything in the queue. See [Media Server Labels](scoring.md#media-server-labels).
+
 The **Refresh Labels** action re-applies the sunset label to any pending queue items where label application previously failed (e.g., due to missing media server mappings). It only targets items with `labelApplied = false`.
 
 If the sunset label string is changed in settings, Capacitarr automatically migrates all existing labels -- removing the old label and applying the new one across all queued items in all enabled media servers.

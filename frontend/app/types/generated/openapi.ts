@@ -585,6 +585,9 @@ export interface paths {
          *     rules. Fields are dynamic based on which integrations are enabled.
          *     For example, Sonarr-specific fields (season count, episode count) only
          *     appear when Sonarr is enabled.
+         *
+         *     Deprecated fields are not listed. Rules that use one still work, and
+         *     `GET /custom-rules/{id}/context` lists the field for such a rule.
          */
         get: operations["getRuleFields"];
         put?: never;
