@@ -207,19 +207,23 @@ func (s *capturingDeletion) QueueFromEngine(req services.EngineDeleteRequest) er
 }
 
 type capturingSunset struct {
-	review           services.SunsetReview
-	titles           []string
-	items            []db.SunsetQueueItem
-	held             map[string]bool
-	heldErr          error
-	escalateFreed    int64
-	escalateReleased int
-	escalateErr      error
-	escalateCalls    int
+	review        services.SunsetReview
+	titles        []string
+	items         []db.SunsetQueueItem
+	held          map[string]bool
+	heldSize      int64
+	heldErr       error
+	release       services.SunsetRelease
+	escalateErr   error
+	escalateCalls int
 }
 
-func (s *capturingSunset) ListSunsettedKeys(uint) (held, saved map[string]bool, err error) {
-	return s.held, nil, s.heldErr
+func (s *capturingSunset) ListSunsettedKeys(uint) (held map[string]db.SunsetQueueItem, saved map[string]bool, err error) {
+	held = make(map[string]db.SunsetQueueItem)
+	for key := range s.held {
+		held[key] = db.SunsetQueueItem{IntegrationID: 1, SizeBytes: s.heldSize}
+	}
+	return held, nil, s.heldErr
 }
 
 func (s *capturingSunset) BulkQueueSunset(items []db.SunsetQueueItem, _ services.SunsetDeps) (int, error) {
@@ -233,9 +237,9 @@ func (s *capturingSunset) BulkQueueSunset(items []db.SunsetQueueItem, _ services
 func (s *capturingSunset) Review(uint, services.SunsetCheck, services.SunsetDeps) (services.SunsetReview, error) {
 	return s.review, nil
 }
-func (s *capturingSunset) Escalate(uint, int64, services.SunsetDeps) (int64, int, error) {
+func (s *capturingSunset) Escalate(uint, int64, services.SunsetDeps) (services.SunsetRelease, error) {
 	s.escalateCalls++
-	return s.escalateFreed, s.escalateReleased, s.escalateErr
+	return s.release, s.escalateErr
 }
 
 type stubDeleter struct{}
@@ -663,8 +667,7 @@ func TestEvaluateDiskGroup_SunsetEscalateStep3_NoLiveWhenStepsMeetTarget(t *test
 			db.ItemKey(1, "held-a"): true,
 			db.ItemKey(1, "held-b"): true,
 		},
-		escalateFreed:    15 * gib,
-		escalateReleased: 2,
+		release: services.SunsetRelease{Freed: 15 * gib, Queued: 2},
 	}
 	del := &capturingDeletion{}
 	o := New(Deps{
@@ -779,7 +782,7 @@ func TestEvaluateDiskGroup_SunsetEscalateReportsMissingSpaceOnce(t *testing.T) {
 	o := New(Deps{
 		Approval: &snoozeApproval{keys: map[string]bool{db.ItemKey(1, "m-1"): true}},
 		Deletion: &capturingDeletion{}, Integrations: &stubIntegrations{}, Bus: bus,
-		Sunset: &capturingSunset{escalateFreed: 4 << 30, escalateReleased: 1},
+		Sunset: &capturingSunset{release: services.SunsetRelease{Freed: 4 << 30, Queued: 1}},
 	})
 	o.EvaluateDiskGroup(
 		NewRunAccumulator(), sunsetEscalateGroup(), onlyDisk(sunsetEscalateGroup()),
@@ -796,6 +799,83 @@ func TestEvaluateDiskGroup_SunsetEscalateReportsMissingSpaceOnce(t *testing.T) {
 	// 15 GiB must go. Serenity is snoozed and Serenity 2 was released from its countdown.
 	if len(got) != 1 || got[0].MissingBytes != 11<<30 || got[0].Skipped != 1 {
 		t.Errorf("reported %+v, want 11 GiB missing and 1 item skipped", got)
+	}
+}
+
+// An item on the countdown that could not be queued is tried again by the next run, so
+// step 3 must not delete something else for it.
+func TestEvaluateDiskGroup_SunsetEscalateStep3_DoesNotReplaceFailedHolds(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		release services.SunsetRelease
+		live    []string
+		missing int64 // Of the 15 GiB that must go
+		failed  int
+	}{
+		{"enough waits", services.SunsetRelease{FailedBytes: 20 << 30, Failed: 2}, nil, 15 << 30, 2},
+		{"more is needed", services.SunsetRelease{Freed: 4 << 30, Queued: 1, FailedBytes: 4 << 30, Failed: 1}, []string{"Serenity"}, 0, 0},
+		{"too little is left", services.SunsetRelease{FailedBytes: 1 << 30, Failed: 1}, []string{"Serenity", "Serenity 2"}, 1 << 30, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			bus, deletions := &stubPublisher{}, &capturingDeletion{}
+			o := New(Deps{
+				Approval: &stubApproval{}, Deletion: deletions, Integrations: &stubIntegrations{}, Bus: bus,
+				Sunset: &capturingSunset{release: tt.release, held: map[string]bool{db.ItemKey(1, "held"): true}},
+			})
+			o.EvaluateDiskGroup(
+				NewRunAccumulator(), sunsetEscalateGroup(), onlyDisk(sunsetEscalateGroup()),
+				[]integrations.MediaItem{sizedMovie("Held", "held", 20), sizedMovie("Serenity", "m-1", 11), sizedMovie("Serenity 2", "m-2", 3)},
+				registryWithDeleter(), 1,
+				db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc, SunsetDays: 30}, map[string]int{"file_size": 10}, nil,
+				&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}},
+			)
+			if !slices.Equal(deletions.titles, tt.live) {
+				t.Errorf("deleted %q in addition, want %q", deletions.titles, tt.live)
+			}
+			var got events.TargetNotReachedEvent
+			for _, event := range bus.events {
+				if e, ok := event.(events.TargetNotReachedEvent); ok {
+					got = e
+				}
+			}
+			if got.MissingBytes != tt.missing || got.Failed != tt.failed {
+				t.Errorf("reported %+v, want %d bytes missing and %d failed", got, tt.missing, tt.failed)
+			}
+		})
+	}
+}
+
+// An app that did not list an item may have lost it, or could not be asked properly. Only
+// in the second case, the item still counts.
+func TestEvaluateDiskGroup_SunsetCountsUnloadedHolds(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		held     string
+		unloaded map[uint]bool
+		want     []string
+	}{
+		{"loaded completely", "not-listed", nil, []string{"Serenity"}},
+		{"another app is incomplete", "not-listed", map[uint]bool{2: true}, []string{"Serenity"}},
+		{"the app is incomplete", "not-listed", map[uint]bool{1: true}, nil},
+		{"the app is incomplete, but has the item", "m-2", map[uint]bool{1: true}, []string{"Serenity"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			group := sunsetEscalateGroup()
+			group.UsedBytes, group.ThresholdPct = 80<<30, 95 // 10 GiB must go, and it is not critical
+			sunset := &capturingSunset{held: map[string]bool{db.ItemKey(1, tt.held): true}, heldSize: 10 << 30}
+			o := New(Deps{Approval: &stubApproval{}, Deletion: &capturingDeletion{}, Integrations: &stubIntegrations{}, Sunset: sunset, Bus: &stubPublisher{}})
+			disks := onlyDisk(group)
+			disks.Unloaded = tt.unloaded
+			o.EvaluateDiskGroup(
+				NewRunAccumulator(), group, disks,
+				[]integrations.MediaItem{sizedMovie("Serenity", "m-1", 12), sizedMovie("Serenity 2", "m-2", 4)}, registryWithDeleter(), 1,
+				db.PreferenceSet{TiebreakerMethod: db.TiebreakerSizeDesc, SunsetDays: 30}, map[string]int{"file_size": 10}, nil,
+				&engine.EvaluationContext{ActiveIntegrationTypes: map[integrations.IntegrationType]bool{}},
+			)
+			if !slices.Equal(sunset.titles, tt.want) {
+				t.Errorf("put %q on the countdown, want %q", sunset.titles, tt.want)
+			}
+		})
 	}
 }
 

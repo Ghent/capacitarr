@@ -450,7 +450,11 @@ func (p *Poller) processDisks(pctx *pollContext) int {
 	// Evaluate only now, because a collection can be on several disks. Whether it may
 	// be deleted depends on the current state of all of them.
 	var totalDeletionsQueued int
-	disks := orchestrator.Disks{Layout: layout, Groups: groups}
+	unloaded := make(map[uint]bool, len(pctx.fetched.missing))
+	for _, m := range pctx.fetched.missing {
+		unloaded[m.IntegrationID] = true
+	}
+	disks := orchestrator.Disks{Layout: layout, Groups: groups, Unloaded: unloaded}
 	for _, group := range groups {
 		totalDeletionsQueued += p.orch.EvaluateDiskGroup(pctx.acc, group, disks, pctx.fetched.allItems, pctx.fetched.registry, pctx.runStatsID, pctx.prefs, pctx.weights, pctx.rules, pctx.evalCtx)
 	}

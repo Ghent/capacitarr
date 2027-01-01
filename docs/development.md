@@ -60,7 +60,9 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - Collection members can be on several disks. The collection is deleted only if every one of those disks is in the same mode as the disk being cleaned and none is paused. Otherwise the whole collection is skipped, never just some members. Each member is queued under its own disk group, and only sizes on the disk being cleaned count toward its target.
 - If a collection is kept, all of its items stay. A collection that shares one of them is then kept too (`Orchestrator.mustKeep`). Check rules and collections with the item from the library, because the *arr apps do not have the data from other apps.
 - A run goes through the candidates by score until it has selected enough. Skipped items do not count toward the target: snoozed items, items in a collection that is kept, and items that sunset mode saved. Items that failed do count, because the next run tries them again.
-- Items that already wait for approval or in the sunset queue count when the run comes across them. If they did not, each run would add more items until the whole library is in the queue.
+- Items that already wait for approval count when the run comes across them. If they did not, each run would add more items until the whole library is in the queue.
+- Items on the sunset countdown count wherever they are on the list, because they stay on it if their score drops a little. Their size is subtracted before the run selects anything (`waitingBytes`), so sunset mode may select other items than the other modes. Items that are saved, snoozed, protected, or gone do not count. If an app could not list all its media (`Disks.Unloaded`), its waiting items count even if they are not found.
+- If the disk is critically full and a waiting item cannot be queued for deletion, its size still counts (`SunsetRelease.FailedBytes`), and nothing else is deleted for it. The space is reported as missing in `TargetNotReachedEvent`.
 - If a run cannot free enough, it logs that and publishes `TargetNotReachedEvent`.
 - Approval and sunset stay in separate tables. Do not add a fifth mode pill.
 
