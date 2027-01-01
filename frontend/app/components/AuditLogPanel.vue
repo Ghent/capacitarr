@@ -198,6 +198,11 @@
                 <UiTableCell class="font-medium whitespace-nowrap">
                   <div class="flex items-center gap-2">
                     <span class="truncate">{{ vRow.entry.group.entry.mediaName }}</span>
+                    <span
+                      v-if="appName(vRow.entry.group)"
+                      class="text-xs text-muted-foreground font-normal"
+                      >{{ appName(vRow.entry.group) }}</span
+                    >
                     <UiBadge
                       v-if="vRow.entry.group.entry.collectionGroup"
                       variant="outline"
@@ -351,13 +356,16 @@ import {
   ArrowUpDownIcon,
   LayersIcon,
 } from 'lucide-vue-next';
-import type { AuditLogEntry } from '~/types/api';
+import type { AuditLogEntry, IntegrationConfig } from '~/types/api';
 import type { SelectedDetailItem } from '~/types/api-extra';
+import { showKeyOf } from '~/utils/showKey';
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     /** Show the standalone header with title and subtitle */
     showHeader?: boolean;
+    /** All apps, also disabled ones, because entries can be about them */
+    integrations: IntegrationConfig[];
   }>(),
   { showHeader: true },
 );
@@ -478,6 +486,16 @@ interface AuditGroupItem {
   seasons: AuditLogEntry[];
   /** A season has several entries: one for each thing that happened to it */
   seasonCount: number;
+  /** Only for shows. See showKeyOfEntry */
+  showKey?: string;
+}
+
+/**
+ * Identifies the show of an entry. An entry from before v4.2.2 or of a removed app
+ * has no app or ID, so it only has the title.
+ */
+function showKeyOfEntry({ integrationId, externalId }: AuditLogEntry, title: string): string {
+  return integrationId && externalId ? showKeyOf({ integrationId, externalId }) : `title:${title}`;
 }
 
 const groupedLogs = computed<AuditGroupItem[]>(() => {
@@ -488,35 +506,58 @@ const groupedLogs = computed<AuditGroupItem[]>(() => {
     // Try to group season entries under their parent show
     if (log.mediaType === 'season' && log.mediaName.includes(' - Season ')) {
       const showName = log.mediaName.split(' - Season ')[0] ?? log.mediaName;
-      const groupIdx = showMap.get(showName);
+      const showKey = showKeyOfEntry(log, showName);
+      const groupIdx = showMap.get(showKey);
       const existingGroup = groupIdx !== undefined ? groups[groupIdx] : undefined;
       if (existingGroup) {
-        if (!existingGroup.seasons.some((s) => s.mediaName === log.mediaName)) {
+        const label = extractSeasonLabel(log.mediaName);
+        if (!existingGroup.seasons.some((s) => extractSeasonLabel(s.mediaName) === label)) {
           existingGroup.seasonCount++;
         }
         existingGroup.seasons.push(log);
         continue;
       }
       // Orphan season — create a virtual show group for it
-      showMap.set(showName, groups.length);
+      showMap.set(showKey, groups.length);
       groups.push({
-        key: `show-${showName}`,
+        key: `show-${showKey}`,
         entry: { ...log, mediaName: showName, mediaType: 'show' },
         seasons: [log],
         seasonCount: 1,
+        showKey,
       });
       continue;
     }
 
     const key = `${log.id}-${log.mediaName}`;
-    if (log.mediaType === 'show') {
-      showMap.set(log.mediaName, groups.length);
+    const showKey = log.mediaType === 'show' ? showKeyOfEntry(log, log.mediaName) : undefined;
+    if (showKey) {
+      showMap.set(showKey, groups.length);
     }
-    groups.push({ key, entry: log, seasons: [], seasonCount: 0 });
+    groups.push({ key, entry: log, seasons: [], seasonCount: 0, showKey });
   }
 
   return groups;
 });
+
+/** Titles that several shows have */
+const sharedTitles = computed(() => {
+  const owners = new Map<string, string>();
+  const shared = new Set<string>();
+  for (const { entry, showKey } of groupedLogs.value) {
+    if (!showKey) continue;
+    if ((owners.get(entry.mediaName) ?? showKey) !== showKey) shared.add(entry.mediaName);
+    owners.set(entry.mediaName, showKey);
+  }
+  return shared;
+});
+
+/** The name of a show's app, if another show has the same title */
+function appName({ entry, showKey }: AuditGroupItem): string | undefined {
+  if (!showKey || !sharedTitles.value.has(entry.mediaName)) return undefined;
+  return props.integrations.find((i) => i.id === entry.integrationId)?.name;
+}
+
 // ─── Virtual Scrolling ──────────────────────────────────────────────────────
 // Flatten groups + expanded seasons into virtual rows for efficient rendering.
 const auditScrollRef = ref<HTMLElement | null>(null);

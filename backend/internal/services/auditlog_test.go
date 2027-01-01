@@ -1,8 +1,12 @@
 package services
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 
 	"capacitarr/internal/db"
 )
@@ -270,5 +274,105 @@ func TestAuditLogService_GroupedSizeCountsADeletionOnce(t *testing.T) {
 	}
 	if g := groups[0].Group; g.TotalSize != 1000 || len(g.Children) != 2 {
 		t.Errorf("total size = %d with %d entries, want 1000 with 2", g.TotalSize, len(g.Children))
+	}
+}
+
+// seedApps creates two Sonarr apps, because the audit log refers to them.
+func seedApps(t *testing.T, database *gorm.DB) (sonarr, sonarr4K uint) {
+	t.Helper()
+	apps := []db.IntegrationConfig{
+		{Type: "sonarr", Name: "Sonarr", URL: "http://sonarr:8989", APIKey: "key"},
+		{Type: "sonarr", Name: "Sonarr 4K", URL: "http://sonarr-4k:8989", APIKey: "key"},
+	}
+	if err := database.Create(&apps).Error; err != nil {
+		t.Fatalf("seed apps: %v", err)
+	}
+	return apps[0].ID, apps[1].ID
+}
+
+// Titles are not unique, so only the app and the ID tell which show an entry is about.
+func TestAuditLogService_ListGroupedKeepsShowsApart(t *testing.T) {
+	database := setupTestDB(t)
+	svc := NewAuditLogService(database)
+	sonarr, sonarr4K := seedApps(t, database)
+
+	for _, e := range []struct {
+		app    *uint
+		id     string
+		season int
+		size   int64
+	}{
+		{&sonarr, "12-s1", 1, 1},
+		{&sonarr, "13-s1", 1, 10},
+		{&sonarr4K, "12-s1", 1, 100},
+		{nil, "", 1, 1000}, // from before entries had an ID
+		{nil, "", 2, 1000},
+		{&sonarr, "12-s2", 2, 1},
+		{nil, "12-s1", 1, 1000}, // its app was removed
+	} {
+		if err := svc.Create(db.AuditLogEntry{
+			MediaName: fmt.Sprintf("Firefly - Season %d", e.season), MediaType: "season", Action: db.ActionDeleted,
+			IntegrationID: e.app, ExternalID: e.id, SizeBytes: e.size,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	groups, err := svc.ListGrouped(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(groups))
+	for _, g := range groups {
+		if g.Group == nil || g.Group.ShowTitle != "Firefly" {
+			t.Fatalf("not a group of Firefly: %+v", g)
+		}
+		got = append(got, fmt.Sprintf("%d entries, %d bytes", len(g.Group.Children), g.Group.TotalSize))
+	}
+	slices.Sort(got)
+	want := []string{"1 entries, 10 bytes", "1 entries, 100 bytes", "2 entries, 2 bytes", "3 entries, 3000 bytes"}
+	if !slices.Equal(got, want) {
+		t.Errorf("groups = %q, want %q", got, want)
+	}
+}
+
+// An app can be removed while its items are queued for deletion. The database refuses
+// an entry that refers to a missing app, but what happened must still be recorded.
+func TestAuditLogService_KeepsEntriesOfRemovedApps(t *testing.T) {
+	entry := func(app uint) db.AuditLogEntry {
+		return db.AuditLogEntry{
+			MediaName: "Serenity", MediaType: "movie", Action: db.ActionCancelled, IntegrationID: &app, ExternalID: "7",
+		}
+	}
+	tests := []struct {
+		name string
+		log  func(*AuditLogService, uint) error
+	}{
+		{"entry", func(s *AuditLogService, app uint) error { return s.Create(entry(app)) }},
+		{"sent for deletion", func(s *AuditLogService, app uint) error {
+			_, err := s.LogSent(entry(app))
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database := setupTestDB(t)
+			svc := NewAuditLogService(database)
+			app, _ := seedApps(t, database)
+			if err := database.Delete(&db.IntegrationConfig{}, app).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			if err := tt.log(svc, app); err != nil {
+				t.Fatalf("entry was not saved: %v", err)
+			}
+			logs, err := svc.ListRecent(10)
+			if err != nil || len(logs) != 1 {
+				t.Fatalf("logs = %+v, %v", logs, err)
+			}
+			if logs[0].IntegrationID != nil || logs[0].ExternalID != "7" {
+				t.Errorf("entry has app %v and ID %q, want no app and ID 7", logs[0].IntegrationID, logs[0].ExternalID)
+			}
+		})
 	}
 }

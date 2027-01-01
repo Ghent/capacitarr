@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -26,6 +27,8 @@ type sunsetClaimsFixture struct {
 	hold    db.SunsetQueueItem
 	deletes atomic.Int32
 	status  atomic.Int32 // response to deletions
+
+	otherApp, otherGroup uint // see seedOthers
 
 	onDelete func() // runs while Radarr handles a deletion
 }
@@ -75,6 +78,19 @@ func newSunsetClaimsFixture(t *testing.T) *sunsetClaimsFixture {
 		t.Fatalf("seed hold: %v", err)
 	}
 	return f
+}
+
+// seedOthers adds an app and a disk group that the hold does not belong to.
+func (f *sunsetClaimsFixture) seedOthers(t *testing.T) {
+	t.Helper()
+	app := db.IntegrationConfig{Type: "radarr", Name: "Radarr 4K", URL: "http://radarr-4k:7878", APIKey: "key"}
+	group := db.DiskGroup{MountPath: "/mnt/other", Mode: db.ModeAuto}
+	for _, row := range []any{&app, &group} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatalf("seed %T: %v", row, err)
+		}
+	}
+	f.otherApp, f.otherGroup = app.ID, group.ID
 }
 
 func (f *sunsetClaimsFixture) deps() SunsetDeps {
@@ -246,6 +262,126 @@ func TestSunsetClaims_RecoverAfterCrash(t *testing.T) {
 				t.Errorf("fresh countdown = %v, want %v", fresh, tt.wantFresh)
 			}
 		})
+	}
+}
+
+// All deletions store their app and ID, so RecoverClaims must not take another one for
+// the deletion of the hold.
+func TestSunsetClaims_RecoverIgnoresOtherDeletions(t *testing.T) {
+	claimed := time.Now().UTC().Add(-time.Hour)
+	after := claimed.Add(time.Minute)
+	tests := []struct {
+		name  string
+		other func(f *sunsetClaimsFixture, e *db.AuditLogEntry)
+	}{
+		{"same ID in another app", func(f *sunsetClaimsFixture, e *db.AuditLogEntry) {
+			e.IntegrationID = &f.otherApp
+		}},
+		{"same item in another disk group", func(f *sunsetClaimsFixture, e *db.AuditLogEntry) {
+			e.DiskGroupID = &f.otherGroup
+		}},
+		{"deleted by the user without a disk group", func(_ *sunsetClaimsFixture, e *db.AuditLogEntry) {
+			e.DiskGroupID, e.Trigger = nil, db.TriggerUser
+		}},
+		{"another item with the same title", func(_ *sunsetClaimsFixture, e *db.AuditLogEntry) {
+			e.ExternalID = "8"
+		}},
+		{"same item before the claim", func(_ *sunsetClaimsFixture, e *db.AuditLogEntry) {
+			e.CreatedAt, e.Trigger = claimed.Add(-time.Minute), db.TriggerUser
+		}},
+	}
+	for _, tt := range tests {
+		for _, action := range []string{db.ActionDeleted, db.ActionPendingDelete, db.ActionFailed} {
+			for _, interrupted := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/interrupted=%v", tt.name, action, interrupted), func(t *testing.T) {
+					f := newSunsetClaimsFixture(t)
+					f.seedOthers(t)
+					if err := f.db.Model(&f.hold).Updates(map[string]any{"expired_at": claimed, "status": db.SunsetStatusExpired}).Error; err != nil {
+						t.Fatalf("claim: %v", err)
+					}
+					own := db.AuditLogEntry{
+						MediaName: "Serenity", MediaType: "movie", Action: db.ActionPendingDelete, CreatedAt: after, Trigger: db.TriggerEngine,
+						DiskGroupID: &f.hold.DiskGroupID, IntegrationID: &f.hold.IntegrationID, ExternalID: f.hold.ExternalID,
+					}
+					// Another item can be deleted after this one. The same item cannot.
+					other := own
+					other.Action, other.CreatedAt = action, after.Add(time.Minute)
+					tt.other(f, &other)
+					entries := []*db.AuditLogEntry{&other}
+					if interrupted {
+						entries = append(entries, &own)
+						if other.CreatedAt.After(own.CreatedAt) {
+							slices.Reverse(entries)
+						}
+					}
+					for _, e := range entries {
+						if err := f.db.Create(e).Error; err != nil {
+							t.Fatalf("seed audit entry: %v", err)
+						}
+					}
+
+					if n, err := f.reg.Sunset.RecoverClaims(30); err != nil || n != 1 {
+						t.Fatalf("RecoverClaims = %d, %v", n, err)
+					}
+
+					hold := f.current(t)
+					if hold == nil || hold.ExpiredAt != nil || hold.Status != db.SunsetStatusPending {
+						t.Fatalf("hold was not released: %+v", hold)
+					}
+					if fresh := hold.DeletionDate.After(time.Now().AddDate(0, 0, 29)); fresh != interrupted {
+						t.Errorf("fresh countdown = %v, want %v", fresh, interrupted)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Uses what the deletion queue really writes: the user deletes an item, the app gets it
+// again, and Capacitarr stops while the new one is queued from sunset mode.
+func TestSunsetClaims_RecoverAfterUserDeletedTheSameItem(t *testing.T) {
+	f := newSunsetClaimsFixture(t)
+	setMode := func(mode string) {
+		if err := f.db.Model(&db.DiskGroup{}).Where("id = ?", f.hold.DiskGroupID).Update("mode", mode).Error; err != nil {
+			t.Fatalf("set mode: %v", err)
+		}
+	}
+	setMode(db.ModeAuto)
+	if err := f.db.Create(&db.DiskGroupIntegration{DiskGroupID: f.hold.DiskGroupID, IntegrationID: f.hold.IntegrationID}).Error; err != nil {
+		t.Fatalf("link app: %v", err)
+	}
+	f.reg.Deletion.SetTestPace(rate.NewLimiter(rate.Inf, 1), 0)
+	f.reg.Deletion.Start()
+	result, err := f.reg.Deletion.QueueManual([]ManualDeleteRequest{{
+		MediaName: "Serenity", MediaType: "movie", IntegrationID: f.hold.IntegrationID, ExternalID: f.hold.ExternalID, SizeBytes: 100,
+	}}, f.reg.Approval)
+	if err != nil || result.Queued != 1 {
+		t.Fatalf("QueueManual = %+v, %v", result, err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); f.reg.Deletion.Processed() < 1; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("job was not processed")
+		}
+	}
+	f.reg.Deletion.Stop()
+	var entry db.AuditLogEntry
+	if err := f.db.Where("action = ?", db.ActionDeleted).First(&entry).Error; err != nil {
+		t.Fatalf("load audit entry: %v", err)
+	}
+	if entry.ExternalID != f.hold.ExternalID || entry.DiskGroupID == nil || *entry.DiskGroupID != f.hold.DiskGroupID {
+		t.Fatalf("entry does not look like the hold, so this test proves nothing: %+v", entry)
+	}
+
+	setMode(db.ModeSunset)
+	if claimed, err := f.reg.Sunset.claimExpired(f.hold.ID); err != nil || !claimed {
+		t.Fatalf("claim = %v, %v", claimed, err)
+	}
+	if n, err := f.reg.Sunset.RecoverClaims(30); err != nil || n != 1 {
+		t.Fatalf("RecoverClaims = %d, %v", n, err)
+	}
+	hold := f.current(t)
+	if hold == nil || hold.ExpiredAt != nil || !hold.DeletionDate.Equal(f.hold.DeletionDate) {
+		t.Errorf("the user's deletion was taken for the one of the hold: %+v", hold)
 	}
 }
 

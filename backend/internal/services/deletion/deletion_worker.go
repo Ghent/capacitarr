@@ -339,18 +339,7 @@ func marshalFactors(job deleteJob) []byte {
 // recordCancelled writes the audit entry and the event of a cancelled job. It
 // leaves the batch counters alone, which belong to the worker.
 func (s *DeletionService) recordCancelled(job deleteJob, factorsJSON []byte, reason string) {
-	logEntry := db.AuditLogEntry{
-		MediaName:       job.Item.Title,
-		MediaType:       string(job.Item.Type),
-		ScoreDetails:    string(factorsJSON),
-		Action:          db.ActionCancelled,
-		SizeBytes:       job.Item.SizeBytes,
-		Score:           job.Score,
-		Trigger:         job.Trigger,
-		DiskGroupID:     job.DiskGroupID,
-		CollectionGroup: job.CollectionGroup,
-	}
-	if err := s.auditLog.Create(logEntry); err != nil {
+	if err := s.auditLog.Create(auditEntry(job, factorsJSON, db.ActionCancelled)); err != nil {
 		slog.Error("Failed to create audit log entry", "component", "services", "error", err)
 	}
 

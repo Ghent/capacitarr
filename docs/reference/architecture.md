@@ -404,7 +404,7 @@ Append-only history of deletions and dry-runs. Entries are never changed, only p
 | `action` | TEXT | `pending_delete`, `deleted`, `failed`, `cancelled`, `dry_delete` |
 | `size_bytes` | INTEGER | File size |
 | `integration_id` | INTEGER | FK to `integration_configs` (nullable — preserved on integration delete) |
-| `external_id` | TEXT | External ID in the integration. Set on dry-run entries and sunset deletions |
+| `external_id` | TEXT | External ID in the integration. Empty for most entries from before v4.2.2 |
 | `created_at` | DATETIME | Row creation |
 
 ### Activity Events
