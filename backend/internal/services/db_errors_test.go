@@ -48,11 +48,11 @@ func TestEscalate_FailedQueryReleasesNothing(t *testing.T) {
 	deps := SunsetDeps{Deletion: deletionForSunset(t, svc)}
 
 	restore := dbtest.Fail(t, database, dbtest.Read, "sunset_queue", 0)
-	freed, released, err := svc.Escalate(1, 1000, deps)
+	release, err := svc.Escalate(1, 1000, deps)
 	restore()
 
-	if !errors.Is(err, dbtest.ErrInjected) || freed != 0 || released != 0 {
-		t.Errorf("Escalate = %d, %d, %v; want 0, 0 and the database error", freed, released, err)
+	if !errors.Is(err, dbtest.ErrInjected) || release != (SunsetRelease{}) {
+		t.Errorf("Escalate = %+v, %v; want nothing and the database error", release, err)
 	}
 	if n := deps.Deletion.QueueLen(); n != 0 {
 		t.Errorf("queued %d deletions after a failed query", n)
@@ -65,8 +65,8 @@ func TestEscalate_ExpiredBeforeHigherScore(t *testing.T) {
 	seedHold(t, svc, "expired", -1)
 	database.Model(&db.SunsetQueueItem{}).Where("external_id = ?", "expired").Update("score", 0.1)
 
-	if _, released, err := svc.Escalate(1, 100, SunsetDeps{Deletion: deletionForSunset(t, svc)}); err != nil || released != 1 {
-		t.Fatalf("released = %d, err = %v; want 1", released, err)
+	if release, err := svc.Escalate(1, 100, SunsetDeps{Deletion: deletionForSunset(t, svc)}); err != nil || release.Queued != 1 {
+		t.Fatalf("released %+v, err = %v; want 1 item", release, err)
 	}
 	var claimed db.SunsetQueueItem
 	if err := database.Where("expired_at IS NOT NULL").First(&claimed).Error; err != nil {

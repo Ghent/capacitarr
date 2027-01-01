@@ -12,6 +12,9 @@ import (
 type Disks struct {
 	Layout db.DiskLayout
 	Groups []db.DiskGroup
+	// Unloaded has the integrations of which some or all media could not be loaded. If
+	// an item of theirs is not found, it may still be on its disk.
+	Unloaded map[uint]bool
 }
 
 // groupOf returns the disk group that an item is on, or false if there is none.

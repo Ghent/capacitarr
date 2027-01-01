@@ -47,10 +47,10 @@ type IntegrationConfigs interface {
 // Sunset is the sunset-queue surface used by the sunset dispatch arm and
 // post-admit escalate. Satisfied by *services.SunsetService.
 type Sunset interface {
-	ListSunsettedKeys(diskGroupID uint) (held, saved map[string]bool, err error)
+	ListSunsettedKeys(diskGroupID uint) (held map[string]db.SunsetQueueItem, saved map[string]bool, err error)
 	BulkQueueSunset(items []db.SunsetQueueItem, deps services.SunsetDeps) (int, error)
 	Review(diskGroupID uint, check services.SunsetCheck, deps services.SunsetDeps) (services.SunsetReview, error)
-	Escalate(diskGroupID uint, targetBytes int64, deps services.SunsetDeps) (int64, int, error)
+	Escalate(diskGroupID uint, targetBytes int64, deps services.SunsetDeps) (services.SunsetRelease, error)
 }
 
 // Publisher is the event-bus surface for ThresholdBreached / EngineError /
@@ -128,10 +128,10 @@ type evaluationContext struct {
 	evalCtx    *engine.EvaluationContext
 
 	// Lazy-initialized caches shared across sub-functions.
-	snoozedKeys            map[string]bool // Also has the items that sunset mode saved
-	sunsettedKeys          map[string]bool
+	snoozedKeys            map[string]bool               // Also has the items that sunset mode saved
+	holds                  map[string]db.SunsetQueueItem // Items on the countdown, by db.ItemKey
 	collections            map[collectionKey]*collection
-	libraryItems           map[string]integrations.MediaItem // allItems by db.ItemKey
+	libraryItems           map[string]integrations.MediaItem // Use library()
 	integrationConfigCache map[uint]*db.IntegrationConfig
 	otherGroups            map[uint]bool // Result of mayDeleteFrom, by disk group ID
 
@@ -147,6 +147,17 @@ type evaluationContext struct {
 	// scoredCandidates holds every item that may be deleted, in the order in which they
 	// should go. It is not cut to the space needed, because some will be skipped.
 	scoredCandidates []engine.EvaluatedItem
+}
+
+// library returns allItems by db.ItemKey.
+func (ectx *evaluationContext) library() map[string]integrations.MediaItem {
+	if ectx.libraryItems == nil {
+		ectx.libraryItems = make(map[string]integrations.MediaItem, len(ectx.allItems))
+		for _, item := range ectx.allItems {
+			ectx.libraryItems[db.ItemKey(item.IntegrationID, item.ExternalID)] = item
+		}
+	}
+	return ectx.libraryItems
 }
 
 // EvaluateDiskGroup scores all media items on a disk group and, when the
@@ -207,7 +218,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 		integrationConfigCache: make(map[uint]*db.IntegrationConfig),
 		otherGroups:            make(map[uint]bool),
 		snoozedKeys:            make(map[string]bool),
-		sunsettedKeys:          make(map[string]bool),
+		holds:                  make(map[string]db.SunsetQueueItem),
 	}
 
 	// Look after the holds first. Their countdown is a promise, so this does not
@@ -260,6 +271,9 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 	escalate := policy.ShouldEscalate(currentPct)
 
 	deletionsQueued := review.Queued
+	if group.Mode == db.ModeSunset {
+		targetBytesToFree -= waitingBytes(ectx)
+	}
 	if targetBytesToFree > 0 && !ectx.skipSunsetAdmit {
 		filtered, skipped := filterCandidates(ectx.scoredCandidates, ectx.snoozedKeys)
 		queued, freed := o.dispatchFiltered(ectx, filtered, &skipped, targetBytesToFree)
@@ -285,7 +299,7 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 		}
 		sunsetDeps := o.sunsetDepsFor(ectx)
 		sunsetDeps.Keep = review.Keep
-		freed, released, err := o.sunset.Escalate(group.ID, targetBytes, sunsetDeps)
+		release, err := o.sunset.Escalate(group.ID, targetBytes, sunsetDeps)
 		if err != nil {
 			// Without the group's holds, step 3 could delete unheld items while
 			// expired ones wait. Leave the group alone until the next run.
@@ -296,18 +310,21 @@ func (o *Orchestrator) EvaluateDiskGroup(acc *RunAccumulator, group db.DiskGroup
 			})
 			return deletionsQueued
 		}
-		groupAcc.FreedBytes += freed
+		groupAcc.FreedBytes += release.Freed
 
-		remaining := targetBytes - freed
+		missing := targetBytes - release.Freed
 		var liveQueued int
 		var skipped skipStats
-		if remaining > 0 && !ectx.skipSunsetAdmit {
+		// Nothing else goes for the items that could not be queued. The next run tries
+		// them again.
+		if remaining := missing - release.FailedBytes; remaining > 0 && !ectx.skipSunsetAdmit {
 			var liveFreed int64
 			liveQueued, liveFreed, skipped = o.dispatchSunsetEscalateLive(ectx, remaining)
-			remaining -= liveFreed
+			missing -= liveFreed
 		}
-		o.reportShortfall(ectx, remaining, skipped)
-		return deletionsQueued + released + liveQueued
+		skipped.failed += release.Failed
+		o.reportShortfall(ectx, missing, skipped)
+		return deletionsQueued + release.Queued + liveQueued
 	}
 
 	return deletionsQueued
@@ -339,9 +356,33 @@ func (o *Orchestrator) loadSunsettedKeys(ectx *evaluationContext, group db.DiskG
 			"component", "poller", "mount", group.MountPath, "error", err)
 		return false
 	}
-	maps.Copy(ectx.sunsettedKeys, held)
+	maps.Copy(ectx.holds, held)
 	maps.Copy(ectx.snoozedKeys, saved)
 	return true
+}
+
+// waitingBytes returns the size of the items on the countdown that will be deleted at
+// its end. They are still on the disk, so if they did not count, each run would add more
+// until the whole library is on the countdown. Their place on the list does not matter,
+// because the countdown is a promise. Snoozed and protected items do not count.
+//
+// Call it after scoreCandidates, and before anything is added to the countdown.
+func waitingBytes(ectx *evaluationContext) int64 {
+	var bytes int64
+	for _, ev := range ectx.scoredCandidates {
+		key := db.ItemKey(ev.Item.IntegrationID, ev.Item.ExternalID)
+		if _, held := ectx.holds[key]; held && !ectx.snoozedKeys[key] {
+			bytes += ev.Item.SizeBytes
+		}
+	}
+	// An item that could not be loaded is not on the list, but waits too.
+	for key, hold := range ectx.holds {
+		_, loaded := ectx.library()[key]
+		if !loaded && ectx.disks.Unloaded[hold.IntegrationID] && !ectx.snoozedKeys[key] {
+			bytes += hold.SizeBytes
+		}
+	}
+	return bytes
 }
 
 // reviewSunset checks the holds of a disk group against the current library, and
@@ -567,12 +608,6 @@ func (o *Orchestrator) dispatchByMode(ectx *evaluationContext, pi processItem, p
 		return 0, pi.item.SizeBytes
 
 	case db.ModeSunset:
-		// An item that is already counting down is still on the disk. If it did not
-		// count, each run would add more items until the whole library is in the queue.
-		if ectx.sunsettedKeys[db.ItemKey(pi.item.IntegrationID, pi.item.ExternalID)] {
-			return 0, pi.item.SizeBytes
-		}
-
 		factorsJSON, marshalErr := json.Marshal(pi.factors)
 		if marshalErr != nil {
 			slog.Error("Failed to marshal sunset candidate factors", "component", "poller",
@@ -642,7 +677,7 @@ func (o *Orchestrator) flushSunsetBatch(ectx *evaluationContext, sunsetBatch []d
 		return
 	}
 	for _, item := range sunsetBatch {
-		ectx.sunsettedKeys[db.ItemKey(item.IntegrationID, item.ExternalID)] = true
+		ectx.holds[db.ItemKey(item.IntegrationID, item.ExternalID)] = item
 	}
 	ectx.groupAcc.SunsetQueued += created
 	slog.Info("Sunset items queued", "component", "poller",
@@ -686,8 +721,9 @@ func (o *Orchestrator) SettleApprovals(acc *RunAccumulator) {
 }
 
 // dispatchFiltered hands on candidates until their sizes add up to the space needed. It
-// returns the number of deletions queued and the bytes that they and the waiting items
-// free.
+// returns the number of deletions queued and the bytes that the selected items free. In
+// sunset mode, the space needed must not include the items on the countdown anymore
+// (waitingBytes).
 //
 // Skipped items do not count, so others go instead. Items that failed do count: the next
 // run tries them again, and dry-run must select the same items as the other modes.
@@ -728,6 +764,9 @@ func (o *Orchestrator) dispatchFiltered(ectx *evaluationContext, filtered []engi
 				break
 			}
 			key := db.ItemKey(pi.item.IntegrationID, pi.item.ExternalID)
+			if _, held := ectx.holds[key]; held {
+				continue
+			}
 			queued, freed := 0, pi.item.SizeBytes
 			if !ectx.acc.dispatched[key] {
 				queued, freed = o.dispatchByMode(ectx, pi, &pendingBatch, &sunsetBatch)
@@ -829,7 +868,7 @@ func (o *Orchestrator) dispatchSunsetEscalateLive(ectx *evaluationContext, remai
 				break
 			}
 			key := db.ItemKey(pi.item.IntegrationID, pi.item.ExternalID)
-			if ectx.sunsettedKeys[key] {
+			if _, held := ectx.holds[key]; held {
 				continue
 			}
 			n, freed := o.queueSunsetEscalateLive(ectx, pi)

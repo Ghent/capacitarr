@@ -369,39 +369,51 @@ func (s *SunsetService) CleanupSaved(deps SunsetDeps) (int, error) {
 	return cleaned, nil
 }
 
+// SunsetRelease is the result of Escalate.
+type SunsetRelease struct {
+	Freed       int64 // Size of the items that were queued for deletion
+	Queued      int   // Their number
+	FailedBytes int64 // Size of the items that could not be queued
+	Failed      int   // Their number
+}
+
 // Escalate force-expires sunset items for a disk group during threshold breach, except
 // for those in deps.Keep.
-// Processes expired first, then highest score, freeing only enough to reach
-// targetBytes. Returns bytes freed and the number of items handed to the executor.
-func (s *SunsetService) Escalate(diskGroupID uint, targetBytes int64, deps SunsetDeps) (int64, int, error) {
-	var freedBytes int64
-	itemsExpired := 0
+// Processes expired first, then highest score, until their sizes reach targetBytes.
+// Items that could not be queued count too: the next run tries them again, so if others
+// went instead, more would be deleted than needed.
+func (s *SunsetService) Escalate(diskGroupID uint, targetBytes int64, deps SunsetDeps) (SunsetRelease, error) {
+	var release SunsetRelease
 
 	// Already-expired items go first, then the rest, each by score. One query
 	// loads both, so a failure cannot hide the expired items and release holds
-	// that are still counting down. Items already handed off are skipped.
+	// that are still counting down. Items already handed off are skipped, and so are
+	// saved ones.
 	var items []db.SunsetQueueItem
-	if err := s.db.Where("disk_group_id = ? AND expired_at IS NULL", diskGroupID).
+	if err := s.db.Where("disk_group_id = ? AND expired_at IS NULL AND status = ?", diskGroupID, db.SunsetStatusPending).
 		Order(clause.OrderBy{Expression: gorm.Expr("deletion_date <= ? DESC, score DESC", time.Now().UTC())}).
 		Find(&items).Error; err != nil {
-		return 0, 0, fmt.Errorf("list sunset items to escalate: %w", err)
+		return release, fmt.Errorf("list sunset items to escalate: %w", err)
 	}
 
 	for _, item := range items {
-		if freedBytes >= targetBytes {
+		if release.Freed+release.FailedBytes >= targetBytes {
 			break
 		}
 		if deps.Keep[item.ID] {
 			continue
 		}
 		if s.processExpiredItem(item, deps) {
-			freedBytes += item.SizeBytes
-			itemsExpired++
+			release.Freed += item.SizeBytes
+			release.Queued++
+		} else {
+			release.FailedBytes += item.SizeBytes
+			release.Failed++
 		}
 	}
 
-	s.publishEscalationEvent(diskGroupID, itemsExpired, freedBytes)
-	return freedBytes, itemsExpired, nil
+	s.publishEscalationEvent(diskGroupID, release.Queued, release.Freed)
+	return release, nil
 }
 
 // CancelAll cancels all sunset items (emergency button). Returns count removed.
@@ -456,20 +468,20 @@ func (s *SunsetService) QueueUserHold(item db.SunsetQueueItem) (bool, error) {
 // ListSunsettedKeys returns the items in the sunset queue of a disk group, by
 // db.ItemKey. Held items will be deleted. Saved items stay, and are only shown until
 // CleanupSaved removes them.
-func (s *SunsetService) ListSunsettedKeys(diskGroupID uint) (held, saved map[string]bool, err error) {
+func (s *SunsetService) ListSunsettedKeys(diskGroupID uint) (held map[string]db.SunsetQueueItem, saved map[string]bool, err error) {
 	var items []db.SunsetQueueItem
-	if err := s.db.Select("integration_id, external_id, status").
+	if err := s.db.Select("integration_id, external_id, status, size_bytes").
 		Where("disk_group_id = ?", diskGroupID).Find(&items).Error; err != nil {
 		return nil, nil, fmt.Errorf("list sunset items: %w", err)
 	}
 
-	held, saved = make(map[string]bool), make(map[string]bool)
+	held, saved = make(map[string]db.SunsetQueueItem), make(map[string]bool)
 	for _, item := range items {
 		key := db.ItemKey(item.IntegrationID, item.ExternalID)
 		if item.Status == db.SunsetStatusSaved {
 			saved[key] = true
 		} else {
-			held[key] = true
+			held[key] = item
 		}
 	}
 	return held, saved, nil

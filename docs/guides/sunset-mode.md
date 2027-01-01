@@ -65,7 +65,9 @@ Changing a disk group out of sunset cancels that group's sunset holds and restor
 
 The sunset queue holds all items that are scheduled for future deletion. Each item has a `deletionDate` calculated from the time it entered the queue plus the configured `sunsetDays` countdown.
 
-Items in the queue are still on the disk, so an engine run counts them when it works out how many more to add. It skips snoozed and saved items, and adds the next ones instead.
+Items in the queue are still on the disk, so an engine run counts them when it works out how many more to add. It counts them even if other items have a higher score by now: an item that is on the countdown stays there unless it is [saved](#saved-by-popular-demand). The engine therefore may not add the items with the highest scores while others are waiting.
+
+Items that will not be deleted do not count, so the next ones are added instead. This applies to items that are saved, snoozed, protected by a rule, or no longer in Radarr or Sonarr. If Radarr or Sonarr is offline, its items in the queue still count.
 
 ### Queue States
 
@@ -82,6 +84,7 @@ An item stays in the sunset queue until its media is deleted. If that does not h
 | What happened | Result |
 |---------------|--------|
 | The deletion failed, for example because Radarr was offline | The next engine run tries again if the countdown has ended or usage is at the critical threshold. |
+| It could not be added to the deletion queue, for example because an earlier deletion of it is still finishing | The next engine run tries again. At the critical threshold, nothing else is deleted instead, and the activity feed shows how much space is still missing. |
 | You cancelled or snoozed it in the deletion queue, or cleared that queue | The item leaves the sunset queue. Its original poster is restored and the sunset label is removed. |
 | You added a rule that protects it | The item stays in the sunset queue, and the next engine run saves it. |
 | You rescheduled it in the sunset queue | The item stays in the sunset queue until its new date. |

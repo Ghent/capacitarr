@@ -283,15 +283,9 @@ func membersFromApp(ectx *evaluationContext, item integrations.MediaItem, name s
 
 	// The app does not have the data from other apps, such as who watched an item. The
 	// rules and the other collections of a member need it.
-	if ectx.libraryItems == nil {
-		ectx.libraryItems = make(map[string]integrations.MediaItem, len(ectx.allItems))
-		for _, known := range ectx.allItems {
-			ectx.libraryItems[db.ItemKey(known.IntegrationID, known.ExternalID)] = known
-		}
-	}
 	members = slices.Clone(members)
 	for i, member := range members {
-		if known, ok := ectx.libraryItems[db.ItemKey(member.IntegrationID, member.ExternalID)]; ok {
+		if known, ok := ectx.library()[db.ItemKey(member.IntegrationID, member.ExternalID)]; ok {
 			members[i] = known
 		}
 	}

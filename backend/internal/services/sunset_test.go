@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -247,13 +248,13 @@ func TestListSunsettedKeys(t *testing.T) {
 	if len(saved) != 1 || !saved[db.ItemKey(1, "ext-3")] {
 		t.Errorf("saved = %v, want only the saved item", saved)
 	}
-	if !keys[db.ItemKey(1, "ext-1")] {
+	if _, ok := keys[db.ItemKey(1, "ext-1")]; !ok {
 		t.Error("Expected Firefly identity key to be present")
 	}
-	if !keys[db.ItemKey(1, "ext-2")] {
-		t.Error("Expected Serenity identity key to be present")
+	if hold := keys[db.ItemKey(1, "ext-2")]; hold.IntegrationID != 1 || hold.SizeBytes != 3000000000 {
+		t.Errorf("hold of Serenity = %+v, want its integration and size", hold)
 	}
-	if keys[db.MediaKey("Firefly", "show")] {
+	if _, ok := keys[db.MediaKey("Firefly", "show")]; ok {
 		t.Error("title+type key must not be used; ListSunsettedKeys should use db.ItemKey")
 	}
 }
@@ -313,15 +314,12 @@ func TestEscalate_OrderAndTargetBytes(t *testing.T) {
 	// 1. No panic on escalation
 	// 2. All items remain (since processExpiredItem returns false without deps)
 	// 3. Zero bytes freed
-	freed, released, err := svc.Escalate(1, 5000000000, sunsetDeps(database, bus))
+	release, err := svc.Escalate(1, 5000000000, sunsetDeps(database, bus))
 	if err != nil {
 		t.Fatalf("Escalate returned error: %v", err)
 	}
-	if freed != 0 {
-		t.Errorf("Expected 0 bytes freed (no registry), got %d", freed)
-	}
-	if released != 0 {
-		t.Errorf("Expected 0 items released (no registry), got %d", released)
+	if release.Freed != 0 || release.Queued != 0 {
+		t.Errorf("released %+v without a registry, want nothing", release)
 	}
 
 	// All 3 items should still be in the queue (no deletions without registry)
@@ -355,15 +353,12 @@ func TestEscalate_PreservesQueueBelowTarget(t *testing.T) {
 	// Without registry, no items can be processed — all remain preserved.
 	// This verifies the escalation loop exits gracefully when processExpiredItem
 	// returns false, leaving the queue intact for retry on next cron run.
-	freed, released, err := svc.Escalate(1, 1000000000, sunsetDeps(database, bus))
+	release, err := svc.Escalate(1, 1000000000, sunsetDeps(database, bus))
 	if err != nil {
 		t.Fatalf("Escalate returned error: %v", err)
 	}
-	if freed != 0 {
-		t.Errorf("Expected 0 bytes freed, got %d", freed)
-	}
-	if released != 0 {
-		t.Errorf("Expected 0 items released, got %d", released)
+	if release.Freed != 0 || release.Queued != 0 {
+		t.Errorf("released %+v, want nothing", release)
 	}
 
 	remaining, _ := svc.ListAll()
@@ -488,7 +483,7 @@ func TestReview_ConcurrentHandoffQueuesOnce(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		if _, _, err := svc.Escalate(1, 1e15, deps); err != nil {
+		if _, err := svc.Escalate(1, 1e15, deps); err != nil {
 			t.Errorf("Escalate: %v", err)
 		}
 	}()
@@ -563,6 +558,70 @@ func TestReview_DoesNotStripCommsBeforeHandoff(t *testing.T) {
 	}
 }
 
+// resolverWithout fails for one integration.
+type resolverWithout struct {
+	mockClientResolver
+	broken uint
+}
+
+func (r *resolverWithout) GetDeleter(id uint) (integrations.MediaDeleter, error) {
+	if id == r.broken {
+		return nil, errors.New("no client")
+	}
+	return r.deleter, nil
+}
+
+// The next run tries a failed item again. If another one went instead, both would be
+// deleted in the end.
+func TestEscalate_DoesNotReplaceFailedItems(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		targetBytes int64
+		want        SunsetRelease
+	}{
+		{"the failed item is enough", 100, SunsetRelease{FailedBytes: 100, Failed: 1}},
+		{"more is needed", 101, SunsetRelease{FailedBytes: 100, Failed: 1, Freed: 100, Queued: 1}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			database, bus, svc := setupSunsetTest(t)
+			deletionSvc := NewDeletionService(bus, NewAuditLogService(database))
+			deletionSvc.SetDependencies(DeletionDeps{
+				Protection:    noProtection{},
+				Settings:      &mockSettingsReader{deletionsEnabled: true, executionMode: db.ModeSunset},
+				Engine:        &mockEngineStatsWriter{},
+				Metrics:       &mockDeletionStatsWriter{},
+				Approval:      &mockApprovalReturner{},
+				Snoozer:       &mockApprovalSnoozer{},
+				DiskGroups:    &mockDiskGroupModeReader{mode: db.ModeSunset},
+				Clients:       &resolverWithout{mockClientResolver{deleter: &mockIntegration{}}, 2},
+				SunsetCleaner: &mockSunsetQueueCleaner{},
+			})
+			if err := database.Create(&db.IntegrationConfig{Type: "radarr", Name: "Broken", URL: "http://localhost:7878", APIKey: "test"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			hold := db.SunsetQueueItem{
+				MediaName: "Serenity", MediaType: "movie", IntegrationID: 1, SizeBytes: 100, DiskGroupID: 1,
+				Trigger: db.TriggerEngine, Status: db.SunsetStatusPending, DeletionDate: time.Now().UTC().AddDate(0, 0, 20),
+			}
+			saved, failing, waiting := hold, hold, hold
+			saved.ExternalID, saved.Score, saved.Status = "saved", 3, db.SunsetStatusSaved
+			failing.ExternalID, failing.Score, failing.IntegrationID = "failing", 2, 2
+			waiting.ExternalID, waiting.Score = "waiting", 1
+			if err := database.Create([]db.SunsetQueueItem{saved, failing, waiting}).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := svc.Escalate(1, tt.targetBytes, SunsetDeps{Deletion: deletionSvc})
+			if err != nil || got != tt.want {
+				t.Errorf("Escalate = %+v, %v; want %+v", got, err, tt.want)
+			}
+			if n := deletionSvc.QueueLen(); n != tt.want.Queued {
+				t.Errorf("%d deletions queued, want %d", n, tt.want.Queued)
+			}
+		})
+	}
+}
+
 func TestEscalate_SkipsHoldsToKeep(t *testing.T) {
 	database, bus, svc := setupSunsetTest(t)
 	deletionSvc := NewDeletionService(bus, NewAuditLogService(database))
@@ -593,7 +652,7 @@ func TestEscalate_SkipsHoldsToKeep(t *testing.T) {
 		t.Fatalf("create open hold: %v", err)
 	}
 
-	freed, released, err := svc.Escalate(1, 1e15, SunsetDeps{
+	release, err := svc.Escalate(1, 1e15, SunsetDeps{
 		Settings: NewSettingsService(database, bus),
 		Deletion: deletionSvc,
 		Keep:     map[uint]bool{1: true},
@@ -601,11 +660,8 @@ func TestEscalate_SkipsHoldsToKeep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Escalate: %v", err)
 	}
-	if released != 1 {
-		t.Fatalf("expected 1 released (snoozed skipped), got %d", released)
-	}
-	if freed != 4000000000 {
-		t.Errorf("freed = %d, want 4000000000", freed)
+	if want := (SunsetRelease{Freed: 4000000000, Queued: 1}); release != want {
+		t.Fatalf("released %+v, want %+v (the snoozed show is skipped, which is not a failure)", release, want)
 	}
 
 	var snoozed db.SunsetQueueItem
