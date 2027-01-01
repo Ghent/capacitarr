@@ -184,6 +184,11 @@ def seed(api):
         if group["mountPath"] == "/sunset":
             update.update(mode="sunset", sunsetPct=60)
         api.ok("PUT", f"/disk-groups/{group['id']}", update)
+        # Keeps every integration on its disk, because a change would empty the queues.
+        disks = api.ok("GET", f"/disk-groups/{group['id']}/disks")[0]
+        api.ok("PUT", f"/disk-groups/{group['id']}/disks", [
+            {"integrationId": d["integrationId"], "diskNumber": d["diskNumber"] or 1} for d in disks])
+        api.ok("POST", f"/disk-groups/{group['id']}/resume")
 
     def queues():
         api.ok("POST", "/engine/run")

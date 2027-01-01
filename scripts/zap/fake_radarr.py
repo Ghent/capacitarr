@@ -32,6 +32,8 @@ RESPONSES = {
     "/api/v3/system/status": {"version": "5.0.0"},
     "/api/v3/diskspace": [{"path": d, "totalSpace": 1000 * GB, "freeSpace": 50 * GB} for d in DISKS],
     "/api/v3/rootfolder": [{"path": d} for d in DISKS],
+    # Without an answer, Capacitarr pauses the cleanup and the queues stay empty.
+    "/api/v3/config/mediamanagement": {"recycleBin": ""},
     "/api/v3/qualityprofile": [{"id": 1, "name": "HD-1080p"}],
     "/api/v3/tag": [{"id": 1, "label": "serenity"}],
     "/api/v3/movie": [movie(n) for n in range(1, 41)],
