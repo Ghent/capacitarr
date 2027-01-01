@@ -15,8 +15,8 @@ import (
 
 // sharedHTTPClient is a package-level HTTP client with a 30-second timeout.
 //
-// IMPORTANT: The CheckRedirect policy preserves the original HTTP method and
-// headers across 301/302 redirects. Go's default behaviour silently converts
+// IMPORTANT: The CheckRedirect policy preserves the original HTTP method, headers,
+// and body across 301/302 redirects. Go's default behaviour silently converts
 // DELETE/POST/PUT to GET on 301/302, which causes destructive operations
 // (e.g., *arr delete-media calls) to degrade into reads when a reverse proxy
 // issues a redirect (trailing-slash, HTTP→HTTPS, path normalisation). The
@@ -28,7 +28,7 @@ var sharedHTTPClient = &http.Client{
 }
 
 // preserveMethodRedirect is an http.Client CheckRedirect policy that
-// preserves the original HTTP method and headers across all redirects.
+// preserves the original HTTP method, headers, and body across all redirects.
 //
 // Go's default policy changes POST/PUT/DELETE to GET on 301 (Moved
 // Permanently) and 302 (Found) redirects, matching legacy browser behaviour.
@@ -40,7 +40,9 @@ var sharedHTTPClient = &http.Client{
 //
 // This policy makes 301/302 behave like 307/308 (method-preserving) and
 // copies all headers from the original request so authentication headers
-// (X-Api-Key, X-Plex-Token, etc.) survive the redirect.
+// (X-Api-Key, X-Plex-Token, etc.) survive the redirect. It also sends the body
+// again, because Go drops it together with the method. The *arr apps reject a file
+// deletion without the list of files in its body.
 func preserveMethodRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return fmt.Errorf("stopped after 10 redirects")
@@ -51,6 +53,13 @@ func preserveMethodRedirect(req *http.Request, via []*http.Request) error {
 		if _, exists := req.Header[key]; !exists {
 			req.Header[key] = values
 		}
+	}
+	if req.Body == nil && original.GetBody != nil {
+		body, err := original.GetBody()
+		if err != nil {
+			return fmt.Errorf("send the request body again after a redirect: %w", err)
+		}
+		req.Body, req.GetBody, req.ContentLength = body, original.GetBody, original.ContentLength
 	}
 	return nil
 }
