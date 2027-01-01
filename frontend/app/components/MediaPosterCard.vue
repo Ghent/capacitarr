@@ -23,6 +23,8 @@ const props = defineProps<{
   title: string;
   posterUrl?: string;
   year?: number;
+  /** Name of the item's app, to tell items with the same title apart */
+  appName?: string;
   mediaType: string;
   score?: number;
   sizeBytes?: number;
@@ -41,6 +43,8 @@ const props = defineProps<{
   /** Animation stagger delay in ms (e.g., index * 30). Defaults to 0. */
   animationDelay?: number;
 }>();
+
+const yearAndApp = computed(() => [props.year, props.appName].filter(Boolean).join(' · '));
 
 const motionProps = computed(() => gridItem(props.animationDelay ?? 0));
 
@@ -202,8 +206,8 @@ const sunsetLabel = computed(() => {
       <span class="relative z-10 text-xs text-white/70 text-center line-clamp-2 font-medium">
         {{ title }}
       </span>
-      <span v-if="year" class="relative z-10 text-[10px] text-white/50 mt-0.5">
-        {{ year }}
+      <span v-if="yearAndApp" class="relative z-10 text-[10px] text-white/50 mt-0.5">
+        {{ yearAndApp }}
       </span>
     </div>
 
@@ -221,8 +225,8 @@ const sunsetLabel = computed(() => {
       <p class="poster-title text-xs font-medium text-white line-clamp-2 leading-tight">
         {{ title }}
       </p>
-      <p v-if="year" class="poster-title text-[10px] text-white/90 mt-0.5">
-        {{ year }}
+      <p v-if="yearAndApp" class="poster-title text-[10px] text-white/90 mt-0.5">
+        {{ yearAndApp }}
       </p>
     </div>
 

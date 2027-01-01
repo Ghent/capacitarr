@@ -335,6 +335,26 @@ func (s *PreviewService) ItemPath(integrationID uint, externalID string) (string
 	return "", nil
 }
 
+// AddYears fills in the release years of queue entries, so that users can tell items with
+// the same title apart. An item that the last run did not find stays without a year.
+func (s *PreviewService) AddYears(entries []db.ApprovalQueueItem) {
+	items := s.currentLibrary().Items
+	if items == nil {
+		items = s.GetCachedItems() // After a restart, only the preview is there
+	}
+	type identity struct {
+		integrationID uint
+		externalID    string
+	}
+	years := make(map[identity]int, len(items))
+	for i := range items {
+		years[identity{items[i].IntegrationID, items[i].ExternalID}] = items[i].Year
+	}
+	for i := range entries {
+		entries[i].Year = years[identity{entries[i].IntegrationID, entries[i].ExternalID}]
+	}
+}
+
 // GetCachedScoreMap returns a map of "MediaName|MediaType" → score for all
 // items in the preview cache. Returns an empty map if the cache is empty.
 func (s *PreviewService) GetCachedScoreMap() map[string]float64 {

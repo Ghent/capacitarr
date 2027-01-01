@@ -11,11 +11,13 @@ import {
 import { formatBytes } from '~/utils/format';
 import { recycleBinsFor } from '~/utils/recycleBin';
 import type { ApprovalGroup } from '~/composables/useApprovalQueue';
-import type { RecycleBin } from '~/types/api';
+import type { IntegrationConfig, RecycleBin } from '~/types/api';
 
 const props = defineProps<{
   /** Recycle bins of all apps, for a warning before approving. */
   recycleBins: RecycleBin[];
+  /** All apps, to name the app of entries with the same title. */
+  integrations: IntegrationConfig[];
 }>();
 
 const { t } = useI18n();
@@ -65,13 +67,31 @@ function toggleExpand(key: string) {
 const selectedGroup = ref<ApprovalGroup | null>(null);
 const selectedSeason = ref<ApprovalGroup['seasons'][number] | null>(null);
 
-/** Format subtitle for a group: season count + total size */
-function groupSubtitle(group: { seasonCount: number; totalSizeBytes: number }): string {
-  const size = formatBytes(group.totalSizeBytes);
-  if (group.seasonCount > 0) {
-    return `${group.seasonCount} ${group.seasonCount === 1 ? 'season' : 'seasons'} · ${size}`;
+const titleCounts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const { showTitle } of pendingItems.value) {
+    counts.set(showTitle, (counts.get(showTitle) ?? 0) + 1);
   }
-  return size;
+  return counts;
+});
+
+/** The name of a group's app, if another entry has the same title */
+function appName(group: ApprovalGroup): string | undefined {
+  if ((titleCounts.value.get(group.showTitle) ?? 0) < 2) return undefined;
+  return props.integrations.find((i) => i.id === group.integrationIds[0])?.name;
+}
+
+/** Format subtitle for a group: year, season count, total size, and app */
+function groupSubtitle(group: ApprovalGroup): string {
+  const seasons = `${group.seasonCount} ${group.seasonCount === 1 ? 'season' : 'seasons'}`;
+  return [
+    group.year,
+    group.seasonCount > 0 && seasons,
+    formatBytes(group.totalSizeBytes),
+    appName(group),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /** Open score detail modal for a group */
@@ -136,14 +156,14 @@ onUnmounted(() => {
 const selectedKeys = ref<Set<string>>(new Set());
 
 /** Build a selectable key for a season within a group */
-function seasonKey(groupKey: string, seasonTitle: string): string {
-  return `${groupKey}::${seasonTitle}`;
+function seasonKey(groupKey: string, season: ApprovalGroup['seasons'][number]): string {
+  return `${groupKey}::${season.auditId}`;
 }
 
 /** Get all selectable keys for a group (seasons if it has them, otherwise the group itself) */
 function selectableKeysForGroup(group: ApprovalGroup): string[] {
   if (group.seasonCount > 0) {
-    return group.seasons.map((s) => seasonKey(group.key, s.title));
+    return group.seasons.map((s) => seasonKey(group.key, s));
   }
   return [group.key];
 }
@@ -244,7 +264,15 @@ async function executeBatchApprove() {
     selectableKeysForGroup(g).some((k) => selectedKeys.value.has(k)),
   );
   for (const group of selected) {
-    await approveGroup(group);
+    if (isGroupFullySelected(group)) {
+      await approveGroup(group);
+      continue;
+    }
+    for (const season of group.seasons) {
+      if (season.auditId !== null && selectedKeys.value.has(seasonKey(group.key, season))) {
+        await approveSeason(season.auditId);
+      }
+    }
   }
   selectedKeys.value = new Set();
 }
@@ -348,6 +376,8 @@ onUnmounted(() => {
                   <UiPopoverTrigger as-child>
                     <MediaPosterCard
                       :title="group.showTitle"
+                      :year="group.year"
+                      :app-name="appName(group)"
                       :poster-url="group.posterUrl"
                       :media-type="group.type"
                       :score="group.score"
@@ -364,13 +394,13 @@ onUnmounted(() => {
                         {{ group.showTitle }}
                       </p>
                       <p class="text-xs text-muted-foreground">
-                        {{ group.seasonCount }} season{{ group.seasonCount !== 1 ? 's' : '' }}
+                        {{ groupSubtitle(group) }}
                       </p>
                     </div>
                     <div class="max-h-60 overflow-y-auto">
                       <div
                         v-for="season in group.seasons"
-                        :key="season.title"
+                        :key="season.auditId ?? season.title"
                         class="flex items-center gap-2 px-3 py-1.5 hover:bg-muted/50 transition-colors"
                       >
                         <span
@@ -422,6 +452,8 @@ onUnmounted(() => {
                 <MediaPosterCard
                   v-else
                   :title="group.showTitle"
+                  :year="group.year"
+                  :app-name="appName(group)"
                   :poster-url="group.posterUrl"
                   :media-type="group.type"
                   :score="group.score"
@@ -442,6 +474,7 @@ onUnmounted(() => {
                 v-bind="listItem(idx * 30)"
               >
                 <div
+                  data-testid="approval-entry"
                   class="flex items-center gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2"
                   :class="
                     isGroupFullySelected(group) || isGroupPartiallySelected(group)
@@ -580,10 +613,10 @@ onUnmounted(() => {
                 >
                   <div
                     v-for="season in group.seasons"
-                    :key="season.title"
+                    :key="season.auditId ?? season.title"
                     class="flex items-center gap-3 rounded border border-border/50 bg-muted/20 px-3 py-1.5 text-xs hover:bg-muted/40 transition-colors"
                     :class="
-                      selectedKeys.has(seasonKey(group.key, season.title))
+                      selectedKeys.has(seasonKey(group.key, season))
                         ? 'ring-1 ring-primary/30 bg-primary/5'
                         : ''
                     "
@@ -650,9 +683,9 @@ onUnmounted(() => {
                       </UiButton>
                       <!-- Season-level checkbox -->
                       <UiCheckbox
-                        :model-value="selectedKeys.has(seasonKey(group.key, season.title))"
+                        :model-value="selectedKeys.has(seasonKey(group.key, season))"
                         class="h-3.5 w-3.5 shrink-0 cursor-pointer"
-                        @click.stop="toggleSelect(seasonKey(group.key, season.title))"
+                        @click.stop="toggleSelect(seasonKey(group.key, season))"
                       />
                     </div>
                   </div>

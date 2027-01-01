@@ -21,7 +21,7 @@ import (
 
 func TestListApprovalQueue(t *testing.T) {
 	database := testutil.SetupTestDB(t)
-	e := testutil.SetupTestServer(t, database)
+	e, reg := testutil.SetupTestServerWithRegistry(t, database)
 
 	// Seed integration + queue items
 	ic := db.IntegrationConfig{
@@ -42,6 +42,8 @@ func TestListApprovalQueue(t *testing.T) {
 		}
 	}
 
+	reg.Preview.SetLibrary(services.Library{Items: []integrations.MediaItem{{IntegrationID: ic.ID, ExternalID: "1", Year: 2005}}})
+
 	req := testutil.AuthenticatedRequest(t, http.MethodGet, "/api/approval-queue", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
@@ -57,6 +59,11 @@ func TestListApprovalQueue(t *testing.T) {
 
 	if len(items) != 3 {
 		t.Errorf("Expected 3 items, got %d", len(items))
+	}
+	for _, item := range items {
+		if want := map[string]int{"1": 2005}[item.ExternalID]; item.Year != want {
+			t.Errorf("%s: year = %d, want %d", item.MediaName, item.Year, want)
+		}
 	}
 }
 

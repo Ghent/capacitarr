@@ -40,6 +40,7 @@ func RegisterApprovalRoutes(g *echo.Group, reg *services.Registry) {
 		if err != nil {
 			return apiError(c, http.StatusInternalServerError, "Failed to fetch approval queue")
 		}
+		reg.Preview.AddYears(items)
 
 		return c.JSON(http.StatusOK, items)
 	})

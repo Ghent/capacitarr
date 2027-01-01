@@ -125,6 +125,7 @@ Keep these rules when extending `backend/internal/testlab/`:
 3. Feature cards are presentational. They consume composables; they do not register app-lifetime SSE.
 4. Fetch errors go through the error policy below. `console.warn` alone is not an error strategy.
 5. REST calls go through `useApi()` (`GET` / `POST` / `PUT` / `PATCH` / `DELETE` over generated OpenAPI paths). Login, migration, connection health, and EventSource stay on raw ofetch. Do not cast REST responses with `as` — fix the spec instead. SSE payloads may still be cast.
+6. Titles are only for display. Group and select media by `integrationId` and `externalId`, or by the ID of a queue entry, because different media can have the same title. The external ID of a season starts with the ID of its show (`12-s1`).
 
 ## Frontend error policy
 
