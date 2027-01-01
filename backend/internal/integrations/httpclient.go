@@ -24,10 +24,10 @@ import (
 // believes the deletion succeeded while the item remains untouched.
 var sharedHTTPClient = &http.Client{
 	Timeout:       30 * time.Second,
-	CheckRedirect: preserveMethodRedirect,
+	CheckRedirect: PreserveMethodRedirect,
 }
 
-// preserveMethodRedirect is an http.Client CheckRedirect policy that
+// PreserveMethodRedirect is an http.Client CheckRedirect policy that
 // preserves the original HTTP method, headers, and body across all redirects.
 //
 // Go's default policy changes POST/PUT/DELETE to GET on 301 (Moved
@@ -43,7 +43,7 @@ var sharedHTTPClient = &http.Client{
 // (X-Api-Key, X-Plex-Token, etc.) survive the redirect. It also sends the body
 // again, because Go drops it together with the method. The *arr apps reject a file
 // deletion without the list of files in its body.
-func preserveMethodRedirect(req *http.Request, via []*http.Request) error {
+func PreserveMethodRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return fmt.Errorf("stopped after 10 redirects")
 	}

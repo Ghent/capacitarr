@@ -47,7 +47,7 @@ const removeAttempts = 3
 
 // arrDeleteClient has no timeout, because an app answers a file deletion only when
 // the files are gone. arrDeletion decides how long to wait.
-var arrDeleteClient = &http.Client{CheckRedirect: preserveMethodRedirect}
+var arrDeleteClient = &http.Client{CheckRedirect: PreserveMethodRedirect}
 
 // arrDeletion deletes one item in two steps: first its files, then the item.
 //

@@ -11,12 +11,16 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"capacitarr/internal/integrations"
 )
 
 // webhookHTTPClient is a shared HTTP client for outbound webhook requests.
-// 10-second timeout keeps notification sends from blocking too long.
+// 10-second timeout keeps notification sends from blocking too long. Without the redirect
+// policy, a 301 or 302 would drop the message.
 var webhookHTTPClient = &http.Client{
-	Timeout: 10 * time.Second,
+	Timeout:       10 * time.Second,
+	CheckRedirect: integrations.PreserveMethodRedirect,
 }
 
 // Retry configuration for webhook delivery.
