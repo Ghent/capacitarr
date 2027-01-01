@@ -137,6 +137,8 @@ Poster overlays modify the item's poster image on connected media servers to vis
 | `countdown` | Overlays "Leaving in X days" on the poster, updated as the countdown progresses. |
 | `simple` | Overlays "Leaving soon" on the poster (static text, no countdown number). |
 
+If a poster cannot be downloaded within 30 seconds, the item goes on the countdown without an overlay. The daily cleanup job tries again.
+
 Original posters are cached in `/config/posters/originals/` before any overlay is applied. The original is restored when an item is cancelled or when the saved marker duration elapses. The overlay stays on an item that is waiting to be deleted.
 
 ### Poster Actions
