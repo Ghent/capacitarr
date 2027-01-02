@@ -50,10 +50,11 @@ const (
 // MediaDeleter and DiskReporter (i.e., it authoritatively manages content).
 //
 // Sonarr, Radarr, Lidarr, Readarr: Connectable + MediaSource + DiskReporter + MediaDeleter + RuleValueFetcher
-// Plex:                             Connectable + WatchDataProvider + WatchlistProvider + CollectionDataProvider + LabelDataProvider
+//                                  (Radarr also: CollectionProvider)
+// Plex:                             Connectable + WatchDataProvider + WatchlistProvider + CollectionDataProvider + CollectionProvider + LabelDataProvider
 // Tautulli:                         Connectable (enriches via TautulliEnricher, not WatchDataProvider)
 // Seerr:                            Connectable + RequestProvider
-// Jellyfin, Emby:                   Connectable + WatchDataProvider + WatchlistProvider + CollectionDataProvider + LabelDataProvider
+// Jellyfin, Emby:                   Connectable + WatchDataProvider + WatchlistProvider + CollectionDataProvider + CollectionProvider + LabelDataProvider
 // Jellystat:                        Connectable (enriches via JellystatEnricher, not WatchDataProvider)
 // Tracearr:                         Connectable (enriches via TracearrEnricher, not WatchDataProvider)
 // ============================================================================

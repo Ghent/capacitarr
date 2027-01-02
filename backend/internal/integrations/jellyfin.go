@@ -541,72 +541,13 @@ func (j *JellyfinClient) GetCollectionNames() ([]string, error) {
 	return names, nil
 }
 
-// GetCollectionMemberships fetches all Box Sets from Jellyfin, then fetches their
-// child items to build a TMDb ID → box set name mapping. This bridges Jellyfin Box
-// Set data onto *arr items via the CollectionEnricher. Implements CollectionDataProvider.
+// GetCollectionMemberships implements CollectionDataProvider with the box sets.
 func (j *JellyfinClient) GetCollectionMemberships() (map[TMDbKey][]string, error) {
-	// Find an admin user for API queries (Box Sets may require user context)
-	users, err := j.getAllUsers()
+	collections, err := j.GetCollections()
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch Jellyfin users for collection memberships: %w", err)
+		return nil, err
 	}
-	var adminUserID string
-	for _, u := range users {
-		if u.Policy.IsAdministrator {
-			adminUserID = u.ID
-			break
-		}
-	}
-	if adminUserID == "" && len(users) > 0 {
-		adminUserID = users[0].ID // Fallback to first user
-	}
-	if adminUserID == "" {
-		return nil, fmt.Errorf("no Jellyfin users found for collection memberships")
-	}
-
-	// Fetch all Box Sets
-	endpoint := fmt.Sprintf("/Users/%s/Items?IncludeItemTypes=BoxSet&Recursive=true&Fields=ProviderIds", adminUserID)
-	body, err := j.doRequest(endpoint)
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch Jellyfin box sets: %w", err)
-	}
-
-	var boxSetResp struct {
-		Items []struct {
-			ID   string `json:"Id"`
-			Name string `json:"Name"`
-		} `json:"Items"`
-	}
-	if err := json.Unmarshal(body, &boxSetResp); err != nil {
-		return nil, fmt.Errorf("failed to parse Jellyfin box sets: %w", err)
-	}
-
-	result := make(map[TMDbKey][]string)
-
-	// For each Box Set, fetch its children and map their TMDb IDs
-	for _, boxSet := range boxSetResp.Items {
-		childEndpoint := fmt.Sprintf("/Users/%s/Items?ParentId=%s&Fields=ProviderIds", adminUserID, boxSet.ID)
-		childBody, childErr := j.doRequest(childEndpoint)
-		if childErr != nil {
-			return nil, fmt.Errorf("failed to fetch Jellyfin box set %q: %w", boxSet.Name, childErr)
-		}
-
-		var childResp struct {
-			Items []jellyfinItem `json:"Items"`
-		}
-		if childErr := json.Unmarshal(childBody, &childResp); childErr != nil {
-			return nil, fmt.Errorf("failed to parse Jellyfin box set %q: %w", boxSet.Name, childErr)
-		}
-
-		for _, child := range childResp.Items {
-			key := mediaServerTMDbKey(child.Type, child.ProviderIDs)
-			if !key.IsZero() {
-				result[key] = append(result[key], boxSet.Name)
-			}
-		}
-	}
-
-	return result, nil
+	return collectionNames(collections), nil
 }
 
 // GetLabelMemberships implements LabelDataProvider by fetching all items with

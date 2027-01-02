@@ -33,11 +33,14 @@ func TestClientsReadWhatAppsSend(t *testing.T) {
 		{app: "plex", answers: []string{
 			"/library/sections/{movies}/all?includeGuids=1",
 			"/library/sections/{shows}/all?includeGuids=1",
+			"/library/collections/{movies}/children?includeGuids=1",
+			"/library/collections/{shows}/children?includeGuids=1",
 			"/library/onDeck?includeGuids=1",
 		}, into: plexMediaResponse{}},
 		{app: "plex", answers: []string{"/hubs/search?query=the&includeGuids=1&limit=25"}, into: plexSearchResponse{}, known: map[string]string{
 			"MediaContainer.Hub[].Metadata[].Rating": "Not read. Only some answers have it, and it must not be mistaken for rating",
 		}},
+		{app: "plex", answers: []string{"/library/sections/{movies}/collections", "/library/sections/{shows}/collections"}, into: plexCollectionResponse{}},
 		{app: "plex", answers: []string{"/library/sections/{movies}/label"}, into: plexLabelResponse{}},
 		{app: "plex", answers: []string{"/library/sections/{shows}/label"}, into: plexLabelResponse{}},
 		{app: "plex", answers: []string{"/library/metadata/{movie}", "/library/metadata/{show}"}, into: plexItemResponse{}},

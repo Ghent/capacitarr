@@ -201,7 +201,7 @@ func sampleShows() []Show {
 // not know the collection "Movie Night".
 func sampleLibraries() []PlexLibrary {
 	return []PlexLibrary{
-		{Title: "Movies", Type: "movie", Items: []PlexItem{
+		{Title: "Movies", Type: "movie", SmartCollections: []string{"All Movies"}, Items: []PlexItem{
 			{Title: "Serenity", Year: 2005, TmdbID: 1001, Added: date(2021, 3), Collections: []string{"Serenity Collection", "Movie Night"}},
 			{Title: "Serenity 2", Year: 2009, TmdbID: 1002, Added: date(2021, 3), Collections: []string{"Serenity Collection"}},
 			{Title: "Serenity", Year: 2019, TmdbID: 1003, Added: date(2022, 8), Collections: []string{"Movie Night"}, Labels: []string{"Keep"}},
@@ -209,7 +209,7 @@ func sampleLibraries() []PlexLibrary {
 				{User: "Mal", At: date(2026, 5)}, {User: "Zoe", At: date(2026, 6)},
 			}},
 		}},
-		{Title: "Shows", Type: "show", Items: []PlexItem{
+		{Title: "Shows", Type: "show", SmartCollections: []string{"All Shows"}, Items: []PlexItem{
 			{Title: "Firefly", Year: 2002, TmdbID: 3001, Added: date(2020, 6), Plays: []PlexPlay{
 				{User: "Mal", At: date(2024, 1), Season: 1, Episode: 1}, {User: "Mal", At: date(2024, 2), Season: 2, Episode: 1},
 			}},
