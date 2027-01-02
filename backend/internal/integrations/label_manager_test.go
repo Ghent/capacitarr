@@ -5,7 +5,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 )
 
@@ -176,55 +175,6 @@ func TestEmbyRemoveLabel(t *testing.T) {
 	}
 	if len(payload.Tags) != 1 || payload.Tags[0].Name != "capacitarr-sunset" {
 		t.Errorf("Expected [{Name: capacitarr-sunset}], got %+v", payload.Tags)
-	}
-}
-
-// TestPlexAddLabel verifies the Plex PUT-based label API.
-func TestPlexAddLabel(t *testing.T) {
-	var lastRequest *http.Request
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		lastRequest = r
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	client := NewPlexClient(srv.URL, "test-token")
-	if err := client.AddLabel("12345", "capacitarr-sunset"); err != nil {
-		t.Fatalf("AddLabel failed: %v", err)
-	}
-
-	if lastRequest == nil {
-		t.Fatal("Expected a request to be made")
-	}
-	if lastRequest.Method != "PUT" {
-		t.Errorf("Expected PUT, got %s", lastRequest.Method)
-	}
-	if !strings.Contains(lastRequest.URL.RawQuery, "label") {
-		t.Errorf("Expected label in query, got %s", lastRequest.URL.RawQuery)
-	}
-}
-
-// TestPlexRemoveLabel verifies the Plex PUT-based label removal.
-func TestPlexRemoveLabel(t *testing.T) {
-	var lastRequest *http.Request
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		lastRequest = r
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	client := NewPlexClient(srv.URL, "test-token")
-	if err := client.RemoveLabel("12345", "capacitarr-sunset"); err != nil {
-		t.Fatalf("RemoveLabel failed: %v", err)
-	}
-
-	if lastRequest == nil {
-		t.Fatal("Expected a request to be made")
-	}
-	if lastRequest.Method != "PUT" {
-		t.Errorf("Expected PUT, got %s", lastRequest.Method)
 	}
 }
 

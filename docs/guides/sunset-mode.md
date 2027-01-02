@@ -110,7 +110,7 @@ Rules are checked once more right before each item is deleted, in every mode. An
 |--------|-------------|
 | **Cancel** | Remove a single item from the queue. Restores the original poster and removes the sunset label. If the item is waiting in the deletion queue, that deletion is cancelled too. |
 | **Reschedule** | Change the deletion date for a single item. If the item is waiting in the deletion queue, that deletion is cancelled and the item waits for the new date. Once its media is being deleted, it can no longer be rescheduled. |
-| **Clear All** | Cancel all items in the queue, including those waiting in the deletion queue. Restores all posters and removes all labels. |
+| **Clear All** | Cancel all items in the queue, including those waiting in the deletion queue. Restores all posters and removes the sunset label from all items. |
 
 ## Media Server Labels
 
@@ -121,7 +121,7 @@ Labels are automatically applied to items in the sunset queue so they are visibl
 | **Sunset label** | `capacitarr-sunset` | When an item enters the sunset queue |
 | **Saved label** | `capacitarr-saved` | When an item is saved |
 
-Labels are removed when items are cancelled or when the saved marker duration elapses. They stay on an item that is waiting to be deleted.
+Labels are removed when items are cancelled or when the saved marker duration elapses. They stay on an item that is waiting to be deleted. Your own labels are never changed.
 
 Custom rules see these labels like any other. That only matters for a "Media Server Label" rule if it names one of them, but the deprecated "Has Label" field matches any label. A "Has Label" rule that always keeps media can therefore keep everything in the queue. See [Media Server Labels](scoring.md#media-server-labels).
 

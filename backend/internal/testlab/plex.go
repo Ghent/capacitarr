@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -89,6 +90,7 @@ func NewPlex(libraries ...PlexLibrary) *Plex {
 		"GET /library/sections/{id}/all":      p.listItems,
 		"PUT /library/sections/{id}/all":      p.editLibrary,
 		"GET /library/sections/{id}/label":    p.listLabels,
+		"GET /library/metadata/{id}":          p.getItem,
 		"PUT /library/metadata/{id}":          p.editItem,
 		"PUT /library/metadata/{id}/thumb":    p.selectPoster,
 		"POST /library/metadata/{id}/posters": p.uploadPoster,
@@ -142,11 +144,23 @@ func (p *Plex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (p *Plex) State(title string, year int) PlexState {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	item := p.named(title, year)
+	return PlexState{
+		RatingKey: item.key, Labels: slices.Clone(item.labels), Poster: item.poster, PosterLocked: item.posterLocked,
+	}
+}
+
+// Label adds a label to the first item with the title and year, like a user does in Plex.
+func (p *Plex) Label(title string, year int, label string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.addLabels(p.named(title, year), []string{label})
+}
+
+func (p *Plex) named(title string, year int) *plexItem {
 	for _, item := range p.items {
 		if item.Title == title && item.Year == year {
-			return PlexState{
-				RatingKey: item.key, Labels: slices.Clone(item.labels), Poster: item.poster, PosterLocked: item.posterLocked,
-			}
+			return item
 		}
 	}
 	panic(fmt.Sprintf("testlab: Plex has no item %s (%d)", title, year))
@@ -258,6 +272,19 @@ func (i *plexItem) metadata(withGUIDs bool) object {
 	return m
 }
 
+// getItem shows one item. It leaves out the labels and collections, because no client reads
+// them here and the recording of Plex has none.
+func (p *Plex) getItem(r *http.Request) (any, error) {
+	item, err := p.item(r)
+	if err != nil {
+		return nil, err
+	}
+	m := item.metadata(true)
+	m["librarySectionID"] = item.library
+	delete(m, "Collection")
+	return plexList("Metadata", []object{m}), nil
+}
+
 func (p *Plex) listLabels(r *http.Request) (any, error) {
 	if _, err := p.library(r); err != nil {
 		return nil, err
@@ -274,7 +301,8 @@ type plexEdit struct {
 	editsLabels  bool
 	add, remove  []string
 	clearsPoster bool
-	hasField     bool // Whether it names any field that Plex has
+	posterLock   string // "0", "1", or empty if the lock stays as it is
+	hasField     bool   // Whether it names any field that Plex has
 }
 
 var plexAddsLabel = regexp.MustCompile(`^label\[\d+]\.tag\.tag$`)
@@ -294,9 +322,16 @@ func parsePlexEdit(r *http.Request) (plexEdit, error) {
 			e.add = append(e.add, value)
 		case name == "label[].tag.tag-":
 			e.hasField, e.editsLabels = true, true
-			e.remove = append(e.remove, strings.Split(value, ",")...)
+			for _, part := range strings.Split(value, ",") { // Plex decodes each part once more
+				if decoded, err := url.PathUnescape(part); err == nil {
+					part = decoded
+				}
+				e.remove = append(e.remove, part)
+			}
 		case name == "thumb" && value == "":
 			e.hasField, e.clearsPoster = true, true
+		case name == "thumb.locked":
+			e.hasField, e.posterLock = true, value
 		default:
 			return e, apiError{http.StatusNotImplemented, "testlab: editing " + name + " is not implemented"}
 		}
@@ -325,6 +360,9 @@ func (p *Plex) editItem(r *http.Request) (any, error) {
 	if edit.clearsPoster { // The lock stays as it is, so a refresh may not find a new one
 		item.poster = nil
 	}
+	if edit.posterLock != "" {
+		item.posterLocked = edit.posterLock == "1"
+	}
 	return nil, nil
 }
 
@@ -340,7 +378,7 @@ func (p *Plex) editLibrary(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if edit.clearsPoster {
+	if edit.clearsPoster || edit.posterLock != "" {
 		return nil, apiError{http.StatusNotImplemented, "testlab: editing posters of a library is not implemented"}
 	}
 	query := r.URL.Query()
