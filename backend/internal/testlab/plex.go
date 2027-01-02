@@ -22,6 +22,8 @@ type PlexLibrary struct {
 	Title string
 	Type  string // "movie" or "show"
 	Items []PlexItem
+	// SmartCollections are saved filters. In the lab, they match every item.
+	SmartCollections []string
 }
 
 // PlexItem describes a movie or show in a fake Plex. It stays when Radarr or Sonarr
@@ -65,7 +67,16 @@ type Plex struct {
 	users     []string // The ID of an account is its position, from 1
 	// labels are all that were ever used. Plex lists them for every library, even when
 	// no item has them any more. The key of a label is its position, from 1.
-	labels []string
+	labels      []string
+	collections []*plexCollection
+}
+
+type plexCollection struct {
+	key     string // Plex calls it ratingKey, like those of items
+	library int
+	title   string // RenameCollection changes only this one. The items keep the old name.
+	smart   bool
+	items   []*plexItem
 }
 
 type plexItem struct {
@@ -84,12 +95,16 @@ func NewPlex(libraries ...PlexLibrary) *Plex {
 	p := &Plex{mux: http.NewServeMux(), libraries: libraries}
 	p.mux.HandleFunc("/", unsupported)
 	for pattern, fn := range map[string]endpoint{
-		"GET /identity":                       p.identity,
-		"GET /accounts":                       p.listAccounts,
-		"GET /library/sections":               p.listLibraries,
-		"GET /library/sections/{id}/all":      p.listItems,
-		"PUT /library/sections/{id}/all":      p.editLibrary,
-		"GET /library/sections/{id}/label":    p.listLabels,
+		"GET /identity":                    p.identity,
+		"GET /accounts":                    p.listAccounts,
+		"GET /library/sections":            p.listLibraries,
+		"GET /library/sections/{id}/all":   p.listItems,
+		"PUT /library/sections/{id}/all":   p.editLibrary,
+		"GET /library/sections/{id}/label": p.listLabels,
+
+		"GET /library/sections/{id}/collections": p.listCollections,
+		"GET /library/collections/{id}/children": p.listCollectionItems,
+
 		"GET /library/metadata/{id}":          p.getItem,
 		"PUT /library/metadata/{id}":          p.editItem,
 		"PUT /library/metadata/{id}/thumb":    p.selectPoster,
@@ -123,7 +138,34 @@ func NewPlex(libraries ...PlexLibrary) *Plex {
 			p.items = append(p.items, added)
 		}
 	}
+	p.addCollections()
 	return p
+}
+
+// addCollections creates the collections that the items name, and the smart ones.
+func (p *Plex) addCollections() {
+	add := func(library int, title string) *plexCollection {
+		c := &plexCollection{key: strconv.Itoa(len(p.items) + len(p.collections) + 1), library: library, title: title}
+		p.collections = append(p.collections, c)
+		return c
+	}
+	for _, item := range p.items {
+		for _, title := range item.Collections {
+			i := slices.IndexFunc(p.collections, func(c *plexCollection) bool { return c.library == item.library && c.title == title })
+			if i < 0 {
+				add(item.library, title)
+				i = len(p.collections) - 1
+			}
+			p.collections[i].items = append(p.collections[i].items, item)
+		}
+	}
+	for i, library := range p.libraries {
+		for _, title := range library.SmartCollections {
+			c := add(i+1, title)
+			c.smart = true
+			c.items = slices.DeleteFunc(slices.Clone(p.items), func(item *plexItem) bool { return item.library != i+1 })
+		}
+	}
 }
 
 // Type implements Service.
@@ -155,6 +197,18 @@ func (p *Plex) Label(title string, year int, label string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.addLabels(p.named(title, year), []string{label})
+}
+
+// RenameCollection gives the collections with a name another one. As in Plex, the lists of
+// items keep the old name.
+func (p *Plex) RenameCollection(from, to string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range p.collections {
+		if c.title == from {
+			c.title = to
+		}
+	}
 }
 
 func (p *Plex) named(title string, year int) *plexItem {
@@ -283,6 +337,40 @@ func (p *Plex) getItem(r *http.Request) (any, error) {
 	m["librarySectionID"] = item.library
 	delete(m, "Collection")
 	return plexList("Metadata", []object{m}), nil
+}
+
+func (p *Plex) listCollections(r *http.Request) (any, error) {
+	library, err := p.library(r)
+	if err != nil {
+		return nil, err
+	}
+	var found []object
+	for _, c := range p.collections {
+		if c.library != library {
+			continue
+		}
+		collection := object{
+			"ratingKey": c.key, "key": "/library/collections/" + c.key + "/children", "guid": "collection://" + c.key,
+			"type": "collection", "title": c.title, "subtype": p.libraries[library-1].Type, "childCount": len(c.items),
+		}
+		if c.smart {
+			collection["smart"] = "1"
+		}
+		found = append(found, collection)
+	}
+	return plexList("Metadata", found), nil
+}
+
+func (p *Plex) listCollectionItems(r *http.Request) (any, error) {
+	i := slices.IndexFunc(p.collections, func(c *plexCollection) bool { return c.key == r.PathValue("id") })
+	if i < 0 {
+		return nil, apiError{http.StatusNotFound, "Not Found"}
+	}
+	found := make([]object, 0, len(p.collections[i].items))
+	for _, item := range p.collections[i].items {
+		found = append(found, item.metadata(r.URL.Query().Get("includeGuids") == "1"))
+	}
+	return plexList("Metadata", found), nil
 }
 
 func (p *Plex) listLabels(r *http.Request) (any, error) {

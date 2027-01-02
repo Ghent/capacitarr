@@ -161,10 +161,10 @@ docker exec plex-probe curl -sg -H 'Accept: application/json' http://127.0.0.1:3
 docker rm -f -v plex-probe
 ```
 
-Create its libraries with the agent `tv.plex.agents.none`, which needs no internet. The first request for a new item can take over 20 seconds, because Plex tries to download a video decoder. The fake follows these results, except that it has no smart or renamed collections yet:
+Create its libraries with the agent `tv.plex.agents.none`, which needs no internet. The first request for a new item can take over 20 seconds, because Plex tries to download a video decoder. The fake follows these results:
 
 - **Labels:** `PUT /library/metadata/{id}` replaces all labels of an item, even if the request only adds or removes one. `PUT /library/sections/{id}/all?type=1&id={id}` keeps the others. Without an `id`, it changes the whole library, and an unknown `id` is not an error. To remove a label with a comma, encode its name twice.
-- **Collections:** the library list shows at most two collections of an item, and never smart ones. After a collection is renamed, it still shows the old name.
+- **Collections:** the library list shows at most two collections of an item, and never smart ones. After a collection is renamed, it still shows the old name. `GET /library/sections/{id}/collections` has all of them with their current names and marks smart ones with `smart="1"`. `GET /library/collections/{id}/children` has all items of one.
 - **Posters:** an upload selects the picture and locks the field `thumb`. An empty `thumb` leaves the item without a poster. `PUT /library/metadata/{id}/thumb?url=default://` goes back to the one that Plex found.
 
 ## Scale and failure visibility
