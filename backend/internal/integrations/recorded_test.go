@@ -41,10 +41,7 @@ func TestClientsReadWhatAppsSend(t *testing.T) {
 		{app: "plex", answers: []string{"/library/sections/{movies}/label"}, into: plexLabelResponse{}},
 		{app: "plex", answers: []string{"/library/sections/{shows}/label"}, into: plexLabelResponse{}},
 		{app: "plex", answers: []string{"/accounts"}, into: plexAccountsResponse{}},
-		{app: "plex", answers: []string{history}, into: plexHistoryResponse{}, known: map[string]string{
-			"MediaContainer.Metadata[].grandparentRatingKey": "Plex sends grandparentKey, so plays of episodes are not counted for their show",
-			"MediaContainer.Metadata[].parentRatingKey":      "Not used. Plex sends parentKey",
-		}},
+		{app: "plex", answers: []string{history}, into: plexHistoryResponse{}},
 	} {
 		compareClient(t, tt.app, tt.answers, tt.into, tt.known)
 	}

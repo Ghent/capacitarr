@@ -1507,53 +1507,16 @@ func TestPlexClient_fetchAllHistory_FirstPageError(t *testing.T) {
 }
 
 func TestPlexClient_fetchAllHistory_EntryDeserialization(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == testPlexPathHistory {
-			entries := []plexHistoryEntry{
-				{
-					RatingKey:            "301",
-					ParentRatingKey:      "300",
-					GrandparentRatingKey: "200",
-					Type:                 "episode",
-					ViewedAt:             1712700000,
-					AccountID:            42,
-				},
-			}
-			encodePlexHistory(t, w, 1, entries)
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
-
-	client := NewPlexClient(srv.URL, "test-token")
+	client := servePlex(t, map[string]string{testPlexPathHistory + "?X-Plex-Container-Start=0&X-Plex-Container-Size=1000": `{"MediaContainer":{"size":1,"totalSize":1,"Metadata":[
+		{"historyKey":"/status/sessions/history/9","key":"/library/metadata/301","ratingKey":"301","parentKey":"/library/metadata/300",
+		 "grandparentKey":"/library/metadata/200","type":"episode","viewedAt":1712700000,"accountID":42}]}}`})
 	history, err := client.fetchAllHistory()
 	if err != nil {
 		t.Fatalf("fetchAllHistory should succeed: %v", err)
 	}
-	if len(history) != 1 {
-		t.Fatalf("Expected 1 entry, got %d", len(history))
-	}
-
-	entry := history[0]
-	if entry.RatingKey != "301" {
-		t.Errorf("Expected ratingKey '301', got %q", entry.RatingKey)
-	}
-	if entry.ParentRatingKey != "300" {
-		t.Errorf("Expected parentRatingKey '300', got %q", entry.ParentRatingKey)
-	}
-	if entry.GrandparentRatingKey != "200" {
-		t.Errorf("Expected grandparentRatingKey '200', got %q", entry.GrandparentRatingKey)
-	}
-	if entry.Type != "episode" {
-		t.Errorf("Expected type 'episode', got %q", entry.Type)
-	}
-	if entry.ViewedAt != 1712700000 {
-		t.Errorf("Expected viewedAt 1712700000, got %d", entry.ViewedAt)
-	}
-	if entry.AccountID != 42 {
-		t.Errorf("Expected accountID 42, got %d", entry.AccountID)
+	want := plexHistoryEntry{RatingKey: "301", GrandparentKey: "/library/metadata/200", Type: "episode", ViewedAt: 1712700000, AccountID: 42}
+	if len(history) != 1 || history[0] != want {
+		t.Errorf("history = %+v, want only %+v", history, want)
 	}
 }
 
@@ -1668,50 +1631,41 @@ func TestPlexClient_GetBulkWatchData_MultiUserAggregation(t *testing.T) {
 	}
 }
 
+// Plex names the show of an episode only in grandparentKey, and sends no keys for media
+// that is no longer in its libraries.
 func TestPlexClient_GetBulkWatchData_EpisodeAggregation(t *testing.T) {
-	// Library has one show: Firefly (ratingKey=200, TMDb=1437)
-	metadata := []plexMetadata{
-		{
-			RatingKey: "200",
-			Title:     "Firefly",
-			Year:      2002,
-			Type:      "show",
-			GUIDs:     []plexGUID{{ID: "tmdb://1437"}},
-		},
-	}
-	// Episode watches should aggregate under grandparentRatingKey (the show)
-	history := []plexHistoryEntry{
-		{RatingKey: "301", ParentRatingKey: "210", GrandparentRatingKey: "200", Type: "episode", ViewedAt: 1700000001, AccountID: 1},
-		{RatingKey: "302", ParentRatingKey: "210", GrandparentRatingKey: "200", Type: "episode", ViewedAt: 1700000002, AccountID: 1},
-		{RatingKey: "303", ParentRatingKey: "220", GrandparentRatingKey: "200", Type: "episode", ViewedAt: 1700000003, AccountID: 2},
-	}
-	accounts := []plexAccount{
-		{ID: 1, Name: "mal"},
-		{ID: 2, Name: "wash"},
-	}
-
-	srv := newPlexMultiUserMockServer(t, "show", "2", metadata, history, accounts)
-	defer srv.Close()
-
-	client := NewPlexClient(srv.URL, "test-token")
+	client := servePlex(t, map[string]string{
+		testPlexPathSections: `{"MediaContainer":{"Directory":[{"key":"2","title":"TV Shows","type":"show"}]}}`,
+		"/library/sections/2/all?includeGuids=1": `{"MediaContainer":{"Metadata":[
+			{"ratingKey":"200","title":"Firefly","year":2002,"type":"show","Guid":[{"id":"tmdb://1437"}]},
+			{"ratingKey":"400","title":"Firefly","year":2024,"type":"show","Guid":[{"id":"tmdb://9999"}]}]}}`,
+		testPlexPathHistory + "?X-Plex-Container-Start=0&X-Plex-Container-Size=1000": `{"MediaContainer":{"size":4,"totalSize":4,"Metadata":[
+			{"key":"/library/metadata/301","ratingKey":"301","parentKey":"/library/metadata/210","grandparentKey":"/library/metadata/200","type":"episode","viewedAt":1700000001,"accountID":1},
+			{"key":"/library/metadata/303","ratingKey":"303","parentKey":"/library/metadata/220","grandparentKey":"/library/metadata/200","type":"episode","viewedAt":1700000003,"accountID":2},
+			{"key":"/library/metadata/302","ratingKey":"302","parentKey":"/library/metadata/210","grandparentKey":"/library/metadata/200","type":"episode","viewedAt":1700000002,"accountID":1},
+			{"grandparentTitle":"Firefly","type":"episode","viewedAt":1700000004,"accountID":1}]}}`,
+		testPlexPathAccounts: `{"MediaContainer":{"Account":[{"id":1,"name":"mal"},{"id":2,"name":"wash"}]}}`,
+	})
 	watchMap, err := client.GetBulkWatchData()
 	if err != nil {
 		t.Fatalf("GetBulkWatchData should succeed: %v", err)
 	}
 
-	wd, ok := watchMap[showKey(1437)]
-	if !ok {
-		t.Fatal("Expected TMDb ID 1437 (Firefly) in watch map")
+	watched := watchMap[showKey(1437)]
+	if watched == nil {
+		t.Fatal("Expected Firefly (2002) in watch map")
 	}
-
-	// Total episode plays: 3 (all under grandparent show ratingKey 200)
-	if wd.PlayCount != 3 {
-		t.Errorf("Expected PlayCount 3 (episodes aggregated under show), got %d", wd.PlayCount)
+	if watched.PlayCount != 3 {
+		t.Errorf("PlayCount = %d, want the 3 plays of its episodes", watched.PlayCount)
 	}
-
-	// Two unique users watched episodes
-	if len(wd.Users) != 2 {
-		t.Fatalf("Expected 2 users, got %d: %v", len(wd.Users), wd.Users)
+	if watched.LastPlayed == nil || watched.LastPlayed.Unix() != 1700000003 {
+		t.Errorf("LastPlayed = %v, want the newest play", watched.LastPlayed)
+	}
+	if !slices.Equal(watched.Users, []string{"mal", "wash"}) {
+		t.Errorf("Users = %v, want mal and wash", watched.Users)
+	}
+	if other := watchMap[showKey(9999)]; other == nil || other.PlayCount != 0 {
+		t.Errorf("Firefly (2024) = %+v, want no plays", other)
 	}
 }
 
