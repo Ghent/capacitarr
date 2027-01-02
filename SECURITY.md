@@ -180,7 +180,7 @@ In addition to static analysis, Capacitarr is tested with [OWASP ZAP](https://ww
 
 Run locally: `make security:zap`. It logs in to a throwaway build with seeded data, attacks every operation in the OpenAPI spec, and fails if an operation was missed or returned a server error. Follow [`docs/security/zap-scan.md`](docs/security/zap-scan.md) to interpret and record the results.
 
-**Latest baseline (2027-01-01, before v4.2.2):** 120 rules, **120 PASS, 0 FAIL, 0 WARN**, with 88 of 94 API operations attacked. The other six are listed with reasons in `scripts/zap/check_coverage.py`. OIDC was not configured, so its sign-in flow is covered by Go tests instead.
+**Latest baseline (2027-01-02, before v4.2.3):** 120 rules, **120 PASS, 0 FAIL, 0 WARN**, with 88 of 94 API operations attacked. The other six are listed with reasons in `scripts/zap/check_coverage.py`. OIDC was not configured, so its sign-in flow is covered by Go tests instead.
 
 Baselines before 2026-12-23 did not log in or load the OpenAPI spec, so they covered little of the API.
 
@@ -202,7 +202,7 @@ Baselines before 2026-12-23 did not log in or load the OpenAPI spec, so they cov
 | Cross-Site & Redirect Attacks (Passive) | 8 | ✅ All PASS |
 | Unexpected Content-Type | 1 | Excluded outside `/api/v1/` (SPA fallback) |
 
-The full test-by-test breakdown with rule IDs is in [`docs/security/zap-baseline-20270101-2.md`](docs/security/zap-baseline-20270101-2.md). Previous baselines: [2027-01-01, before v4.2.1](docs/security/zap-baseline-20270101.md), [2026-12-31](docs/security/zap-baseline-20261231.md), [2026-12-29](docs/security/zap-baseline-20261229.md), [2026-12-23](docs/security/zap-baseline-20261223.md), [2026-05-29](docs/security/zap-baseline-20260529.md), [2026-04-06](docs/security/zap-baseline-20260406.md), [2026-03-24](docs/security/zap-baseline-20260324.md), [2026-03-23](docs/security/zap-baseline-20260323.md), [2026-03-16](docs/security/zap-baseline-20260316.md), [2026-03-10](docs/security/zap-baseline-20260310.md).
+The full test-by-test breakdown with rule IDs is in [`docs/security/zap-baseline-20270102.md`](docs/security/zap-baseline-20270102.md). Previous baselines: [2027-01-01, before v4.2.2](docs/security/zap-baseline-20270101-2.md), [2027-01-01, before v4.2.1](docs/security/zap-baseline-20270101.md), [2026-12-31](docs/security/zap-baseline-20261231.md), [2026-12-29](docs/security/zap-baseline-20261229.md), [2026-12-23](docs/security/zap-baseline-20261223.md), [2026-05-29](docs/security/zap-baseline-20260529.md), [2026-04-06](docs/security/zap-baseline-20260406.md), [2026-03-24](docs/security/zap-baseline-20260324.md), [2026-03-23](docs/security/zap-baseline-20260323.md), [2026-03-16](docs/security/zap-baseline-20260316.md), [2026-03-10](docs/security/zap-baseline-20260310.md).
 
 **Testing cadence:** Run DAST scanning (`make security:zap`) before each release, after significant code changes affecting HTTP handlers or authentication, and periodically as part of routine security hygiene. The baseline should be updated in this document after each scan.
 
