@@ -3,6 +3,7 @@ package poller
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"capacitarr/internal/db"
 	"capacitarr/internal/integrations"
@@ -66,16 +67,66 @@ func TestLab_PlexDataProtectsMovies(t *testing.T) {
 	}
 }
 
-// Items have the sunset label in Plex exactly as long as they wait.
-func TestLab_SunsetLabelsWaitingItemsInPlex(t *testing.T) {
+// setUpPlexSunset is a lab with Plex in sunset mode. Its disk is 90% full, and not critically.
+func setUpPlexSunset(t *testing.T) (*Poller, *services.Registry, *testlab.Plex) {
+	t.Helper()
 	p, reg, lab := setupLab(t, "plex", db.ModeDryRun)
-	plex := labPlex(t, lab)
 	group := onlyDiskGroup(t, p, reg)
 	waitForEmptyQueue(t, reg)
-	sunsetPct := 80.0 // The disk is 90% full, and not critically
+	sunsetPct := 80.0
 	if _, err := reg.DiskGroup.UpdateThresholds(group.ID, 95, 85, nil, db.ModeSunset, &sunsetPct); err != nil {
 		t.Fatal(err)
 	}
+	return p, reg, labPlex(t, lab)
+}
+
+// plexSunsetDeps is what the daily job and the API pass to the sunset service.
+func plexSunsetDeps(t *testing.T, reg *services.Registry) services.SunsetDeps {
+	t.Helper()
+	clients, err := reg.Integration.BuildIntegrationRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return services.SunsetDeps{Registry: clients, Settings: reg.Settings, Mapping: reg.Mapping}
+}
+
+// A label in Plex can save a waiting movie. Capacitarr must not take it away when it
+// changes its own labels, or the movie loses its protection (#269).
+func TestLab_LabelsOfUsersStay(t *testing.T) {
+	p, reg, plex := setUpPlexSunset(t)
+	addMovieRule(t, reg, "label", "==", "Keep", "always_keep")
+	labels := func() []string { return plex.State("Serenity", 2005).Labels }
+	waits := func() bool { return slices.Contains(waitingTitles(t, reg), "Serenity") }
+
+	plex.Label("Serenity", 2005, "Favorite")
+	p.poll()
+	if !waits() || !slices.Contains(labels(), "Favorite") {
+		t.Errorf("waiting %v with the labels %q, want it to wait and keep the label of the user", waits(), labels())
+	}
+
+	plex.Label("Serenity", 2005, "Keep")
+	p.poll()
+	if waits() || !slices.Contains(labels(), "Keep") {
+		t.Errorf("waiting %v with the labels %q, want it saved by its label", waits(), labels())
+	}
+
+	// A week later, the mark for saved items goes away.
+	if err := reg.DB.Model(&db.SunsetQueueItem{}).Where("status = ?", db.SunsetStatusSaved).
+		Update("saved_at", time.Now().AddDate(0, 0, -30)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if cleaned, err := reg.Sunset.CleanupSaved(plexSunsetDeps(t, reg)); err != nil || cleaned != 1 {
+		t.Fatalf("cleaned up %d saved items (error %v), want 1", cleaned, err)
+	}
+	p.poll()
+	if want := []string{"Favorite", "Keep"}; waits() || !slices.Equal(labels(), want) {
+		t.Errorf("waiting %v with the labels %q, want only %q and no countdown", waits(), labels(), want)
+	}
+}
+
+// Items have the sunset label in Plex exactly as long as they wait.
+func TestLab_SunsetLabelsWaitingItemsInPlex(t *testing.T) {
+	p, reg, plex := setUpPlexSunset(t)
 	prefs, err := reg.Settings.GetPreferences()
 	if err != nil {
 		t.Fatal(err)
@@ -103,18 +154,13 @@ func TestLab_SunsetLabelsWaitingItemsInPlex(t *testing.T) {
 		t.Errorf("%d items have the label, want the %d that are waiting", len(got), len(waiting))
 	}
 
-	clients, err := reg.Integration.BuildIntegrationRegistry()
-	if err != nil {
-		t.Fatal(err)
-	}
-	deps := services.SunsetDeps{Registry: clients, Settings: reg.Settings, Mapping: reg.Mapping}
 	first := waiting[0]
 	key, err := reg.Mapping.Resolve(
 		integrations.TMDbKeyOf(integrations.MediaType(first.MediaType), *first.TmdbID), integrationNamed(t, reg, "plex").ID)
 	if err != nil || !labelled()[key] {
 		t.Fatalf("%s has no label in Plex (key %q, error %v)", first.MediaName, key, err)
 	}
-	if err := reg.Sunset.Cancel(first.ID, deps); err != nil {
+	if err := reg.Sunset.Cancel(first.ID, plexSunsetDeps(t, reg)); err != nil {
 		t.Fatal(err)
 	}
 	if got := labelled(); got[key] || len(got) != len(waiting)-1 {

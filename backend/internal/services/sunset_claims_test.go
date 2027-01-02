@@ -17,6 +17,8 @@ import (
 	"capacitarr/internal/config"
 	"capacitarr/internal/db"
 	"capacitarr/internal/integrations"
+	"capacitarr/internal/testlab"
+	"capacitarr/internal/testlab/labtest"
 )
 
 // sunsetClaimsFixture is a registry with one due sunset item, "Serenity", on a
@@ -403,25 +405,23 @@ func TestSunsetClaims_DeletionAuditHasIdentity(t *testing.T) {
 // labels and posters by itself.
 func TestSunsetClaims_DeletionQueueCancelRestoresLabelAndPoster(t *testing.T) {
 	f := newSunsetClaimsFixture(t)
-	var labels, posters atomic.Int32
-	plex := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodPut && r.URL.Query().Get("label[].tag.tag-") == "capacitarr-sunset":
-			labels.Add(1)
-		case r.Method == http.MethodPut && r.URL.Query().Get("poster.locked") == "0",
-			r.Method == http.MethodPost && r.URL.Path == "/library/metadata/99/posters":
-			posters.Add(1)
-		}
-	}))
-	t.Cleanup(plex.Close)
+	plex := testlab.Entry{Name: "plex", Service: testlab.NewPlex(testlab.PlexLibrary{
+		Title: "Movies", Type: "movie",
+		Items: []testlab.PlexItem{{Title: "Serenity", Year: 2005, TmdbID: 16320, Labels: []string{"Keep", "capacitarr-sunset"}}},
+	})}
+	url := labtest.Start(t, testlab.New(plex)) + plex.Path()
+	state := func() testlab.PlexState { return plex.Service.(*testlab.Plex).State("Serenity", 2005) }
+	if err := integrations.NewPlexClient(url, testlab.APIKey).UploadPosterImage(state().RatingKey, []byte("overlay"), "image/jpeg"); err != nil {
+		t.Fatalf("upload overlay: %v", err)
+	}
 
 	tmdbID := 16320
-	server := db.IntegrationConfig{Type: "plex", Name: "Plex", URL: plex.URL, APIKey: "key", Enabled: true}
+	server := db.IntegrationConfig{Type: "plex", Name: "Plex", URL: url, APIKey: testlab.APIKey, Enabled: true}
 	if err := f.db.Create(&server).Error; err != nil {
 		t.Fatalf("seed Plex: %v", err)
 	}
 	if err := f.reg.Mapping.BulkUpsert([]db.MediaServerMapping{
-		{TmdbID: tmdbID, IntegrationID: server.ID, NativeID: "99", MediaType: "movie", Title: "Serenity"},
+		{TmdbID: tmdbID, IntegrationID: server.ID, NativeID: state().RatingKey, MediaType: "movie", Title: "Serenity"},
 	}); err != nil {
 		t.Fatalf("seed mapping: %v", err)
 	}
@@ -436,11 +436,11 @@ func TestSunsetClaims_DeletionQueueCancelRestoresLabelAndPoster(t *testing.T) {
 	if f.current(t) != nil {
 		t.Error("hold was not removed")
 	}
-	if labels.Load() != 1 {
-		t.Errorf("label removed %d times, want once", labels.Load())
+	if got := state().Labels; !slices.Equal(got, []string{"Keep"}) {
+		t.Errorf("labels = %q, want only the user's own", got)
 	}
-	if posters.Load() != 1 {
-		t.Errorf("poster restored %d times, want once", posters.Load())
+	if got := state().Poster; string(got) == "overlay" {
+		t.Error("the poster still has the overlay")
 	}
 }
 

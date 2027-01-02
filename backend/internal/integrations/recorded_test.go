@@ -40,6 +40,7 @@ func TestClientsReadWhatAppsSend(t *testing.T) {
 		}},
 		{app: "plex", answers: []string{"/library/sections/{movies}/label"}, into: plexLabelResponse{}},
 		{app: "plex", answers: []string{"/library/sections/{shows}/label"}, into: plexLabelResponse{}},
+		{app: "plex", answers: []string{"/library/metadata/{movie}", "/library/metadata/{show}"}, into: plexItemResponse{}},
 		{app: "plex", answers: []string{"/accounts"}, into: plexAccountsResponse{}},
 		{app: "plex", answers: []string{history}, into: plexHistoryResponse{}},
 	} {

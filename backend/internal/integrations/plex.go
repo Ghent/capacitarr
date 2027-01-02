@@ -874,20 +874,54 @@ func (p *PlexClient) doRequestWithMethod(method, endpoint string) error {
 	return DoAPIRequestWithBody(method, fullURL, nil, "Accept", "application/json")
 }
 
-// AddLabel applies a label to a Plex item identified by ratingKey.
-// Uses the Plex metadata endpoint: PUT /library/metadata/{ratingKey}?label[0].tag.tag={label}&label.locked=1
-func (p *PlexClient) AddLabel(itemID string, label string) error {
-	endpoint := fmt.Sprintf("/library/metadata/%s?label[0].tag.tag=%s&label.locked=1",
-		url.PathEscape(itemID), url.QueryEscape(label))
-	return p.doRequestWithMethod("PUT", endpoint)
+// plexItemResponse maps /library/metadata/{ratingKey} response
+type plexItemResponse struct {
+	MediaContainer struct {
+		Metadata []struct {
+			Type             string `json:"type"`
+			LibrarySectionID int    `json:"librarySectionID"`
+		} `json:"Metadata"`
+	} `json:"MediaContainer"`
 }
 
-// RemoveLabel removes a label from a Plex item identified by ratingKey.
-// Uses the Plex metadata endpoint: PUT /library/metadata/{ratingKey}?label[].tag.tag-={label}&label.locked=1
+// plexTypeNumbers are the types that Plex expects in an edit of a library.
+var plexTypeNumbers = map[MediaType]int{MediaTypeMovie: 1, MediaTypeShow: 2}
+
+// AddLabel adds a label to a movie or show, identified by its ratingKey.
+func (p *PlexClient) AddLabel(itemID string, label string) error {
+	return p.editLabels(itemID, "label[0].tag.tag="+url.QueryEscape(label))
+}
+
+// RemoveLabel removes a label from a movie or show, identified by its ratingKey.
 func (p *PlexClient) RemoveLabel(itemID string, label string) error {
-	endpoint := fmt.Sprintf("/library/metadata/%s?label[].tag.tag-=%s&label.locked=1",
-		url.PathEscape(itemID), url.QueryEscape(label))
-	return p.doRequestWithMethod("PUT", endpoint)
+	// Plex splits the value at commas and then decodes each part once more.
+	name := strings.ReplaceAll(url.QueryEscape(label), "+", "%20")
+	return p.editLabels(itemID, "label[].tag.tag-="+url.QueryEscape(name))
+}
+
+// editLabels changes the labels of an item through its library, which keeps its other
+// labels. An edit of the item itself replaces them all (#269).
+func (p *PlexClient) editLabels(itemID, edit string) error {
+	// An edit of the library does not report an item that is gone, but this does.
+	body, err := p.doRequest("/library/metadata/" + url.PathEscape(itemID))
+	if err != nil {
+		return fmt.Errorf("fetch item %s: %w", itemID, err)
+	}
+	var resp plexItemResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return fmt.Errorf("parse item %s: %w", itemID, err)
+	}
+	items := resp.MediaContainer.Metadata
+	// Without an ID, Plex changes every item of the library.
+	if itemID == "" || len(items) != 1 || items[0].LibrarySectionID == 0 {
+		return fmt.Errorf("plex does not tell the library of item %q", itemID)
+	}
+	typeNumber, ok := plexTypeNumbers[MediaType(items[0].Type)]
+	if !ok {
+		return fmt.Errorf("cannot label item %s, which is a %s", itemID, items[0].Type)
+	}
+	return p.doRequestWithMethod("PUT", fmt.Sprintf("/library/sections/%d/all?type=%d&id=%s&%s&label.locked=1",
+		items[0].LibrarySectionID, typeNumber, url.QueryEscape(itemID), edit))
 }
 
 // GetPosterImage downloads the current primary poster for a Plex item.

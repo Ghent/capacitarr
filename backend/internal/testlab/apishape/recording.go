@@ -75,7 +75,7 @@ func Record(ctx context.Context, name, url, key string) (Recording, error) {
 	if !ok {
 		return Recording{}, fmt.Errorf("cannot record %q, only %s", name, strings.Join(Apps(), ", "))
 	}
-	c := client{url: strings.TrimRight(url, "/"), header: app.keyHeader, key: key}
+	c := client{url: strings.TrimRight(url, "/"), header: app.keyHeader, key: key, answers: map[string][][]byte{}}
 
 	answer, err := c.get(ctx, app.version.path)
 	if err != nil {
@@ -100,7 +100,10 @@ func Record(ctx context.Context, name, url, key string) (Recording, error) {
 	return r, nil
 }
 
-type client struct{ url, header, key string }
+type client struct {
+	url, header, key string
+	answers          map[string][][]byte // Earlier answers, by the path of their request
+}
 
 // shapeOf merges the answers for several items if the request needs an ID.
 func (c client) shapeOf(ctx context.Context, r request) (Shape, error) {
@@ -110,16 +113,17 @@ func (c client) shapeOf(ctx context.Context, r request) (Shape, error) {
 		if err != nil {
 			return nil, err
 		}
+		c.answers[r.path] = [][]byte{answer}
 		return shape, shape.add(answer)
 	}
 
-	list, err := c.get(ctx, r.ids.path)
-	if err != nil {
-		return nil, err
-	}
-	ids, err := r.ids.pick(list)
-	if err != nil {
-		return nil, err
+	var ids []string
+	for _, list := range c.answers[r.ids.path] {
+		found, err := r.ids.pick(list)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, found...)
 	}
 	samples := 0
 	for _, id := range ids[:min(len(ids), maxTries)] {
@@ -127,6 +131,7 @@ func (c client) shapeOf(ctx context.Context, r request) (Shape, error) {
 		if err != nil {
 			return nil, err
 		}
+		c.answers[r.path] = append(c.answers[r.path], answer)
 		if err := shape.add(answer); err != nil {
 			return nil, err
 		}

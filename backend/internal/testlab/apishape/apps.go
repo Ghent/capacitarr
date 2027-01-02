@@ -19,7 +19,8 @@ type request struct {
 	ids  source
 }
 
-// source is a request, and what to use from its answer.
+// source is a request, and what to use from its answer. For IDs, it must be an earlier
+// request of the same app.
 type source struct {
 	path string
 	pick func(answer []byte) ([]string, error)
@@ -52,6 +53,8 @@ var apps = map[string]app{
 			{path: "/library/sections"},
 			{"/library/sections/{movies}/all?includeGuids=1", source{"/library/sections", plexLibraries("movie")}},
 			{"/library/sections/{shows}/all?includeGuids=1", source{"/library/sections", plexLibraries("show")}},
+			{"/library/metadata/{movie}", source{"/library/sections/{movies}/all?includeGuids=1", plexItems}},
+			{"/library/metadata/{show}", source{"/library/sections/{shows}/all?includeGuids=1", plexItems}},
 			{"/library/sections/{movies}/label", source{"/library/sections", plexLibraries("movie")}},
 			{"/library/sections/{shows}/label", source{"/library/sections", plexLibraries("show")}},
 			{path: "/library/onDeck?includeGuids=1"},
@@ -104,6 +107,22 @@ func plexVersion(answer []byte) ([]string, error) {
 	}
 	err := json.Unmarshal(answer, &identity)
 	return []string{identity.MediaContainer.Version}, err
+}
+
+func plexItems(answer []byte) ([]string, error) {
+	var items struct {
+		MediaContainer struct {
+			Metadata []struct {
+				RatingKey string `json:"ratingKey"`
+			} `json:"Metadata"`
+		} `json:"MediaContainer"`
+	}
+	err := json.Unmarshal(answer, &items)
+	keys := make([]string, len(items.MediaContainer.Metadata))
+	for i, item := range items.MediaContainer.Metadata {
+		keys[i] = item.RatingKey
+	}
+	return keys, err
 }
 
 // plexLibraries picks the libraries of one type.

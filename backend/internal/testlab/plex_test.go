@@ -53,6 +53,7 @@ func TestPlex_LabelEdits(t *testing.T) {
 		{"library: remove", library + "id=1&label[].tag.tag-=Sunset", 200, []string{"Keep", "Kids"}},
 		{"library: remove in another case", library + "id=1&label[].tag.tag-=SUNSET", 200, []string{"Keep", "Kids"}},
 		{"library: remove a label that it does not have", library + "id=1&label[].tag.tag-=Other", 200, before},
+		{"library: remove several", library + "id=1&label[].tag.tag-=Kids,Sunset", 200, []string{"Keep"}},
 		{"library: unknown item", library + "id=99&label[0].tag.tag=New", 200, before},
 		{"library: item of another library", "/library/sections/2/all?type=1&id=1&label[0].tag.tag=New", 200, before},
 		{"library: another type", "/library/sections/1/all?type=2&id=1&label[0].tag.tag=New", 200, before},
@@ -138,6 +139,19 @@ func TestPlex_PosterEdits(t *testing.T) {
 				t.Errorf("the poster is answered with %d, want %d", got, wantStatus)
 			}
 		})
+	}
+}
+
+// Plex splits at commas first and then decodes, as seen on a real one.
+func TestPlex_RemovesLabelWithComma(t *testing.T) {
+	for uri, want := range map[string]int{"Movies,%20Shows": 1, "Movies%252C%2520Shows": 0} { // Encoded once and twice
+		p := NewPlex(PlexLibrary{Title: "Movies", Type: "movie", Items: []PlexItem{
+			{Title: "Serenity", Year: 2005, Labels: []string{"Movies, Shows"}},
+		}})
+		plexSend(t, p, "PUT", "/library/sections/1/all?type=1&id=1&label[].tag.tag-="+uri, "", nil)
+		if got := p.State("Serenity", 2005).Labels; len(got) != want {
+			t.Errorf("%s: labels = %q, want %d", uri, got, want)
+		}
 	}
 }
 

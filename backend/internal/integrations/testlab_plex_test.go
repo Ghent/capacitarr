@@ -1,7 +1,10 @@
 package integrations
 
 import (
+	"encoding/json"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 
@@ -77,18 +80,70 @@ func TestLab_PlexLabels(t *testing.T) {
 	keep := map[TMDbKey][]string{NewTMDbKey(MediaTypeMovie, 1003): {"Keep"}}
 	wantLabels(keep)
 
-	key := plex.State("Serenity", 2005).RatingKey
-	if err := client().AddLabel(key, "Leaving & soon"); err != nil {
-		t.Fatal(err)
-	}
-	with := maps.Clone(keep)
-	with[labSerenity] = []string{"Leaving & soon"}
-	wantLabels(with)
+	// The comma and the percent sign have a meaning for Plex.
+	const label = "Leaving, 50% & soon"
+	for _, movie := range []struct {
+		year   int
+		tmdbID int
+		own    []string // Labels of the user, which must stay (#269)
+	}{{2005, 1001, nil}, {2019, 1003, []string{"Keep"}}} {
+		key := plex.State("Serenity", movie.year).RatingKey
+		for range 2 { // Twice is the same as once
+			if err := client().AddLabel(key, label); err != nil {
+				t.Fatal(err)
+			}
+		}
+		with := maps.Clone(keep)
+		with[NewTMDbKey(MediaTypeMovie, movie.tmdbID)] = append(slices.Clone(movie.own), label)
+		wantLabels(with)
 
-	if err := client().RemoveLabel(key, "Leaving & soon"); err != nil {
+		for range 2 {
+			if err := client().RemoveLabel(key, label); err != nil {
+				t.Fatal(err)
+			}
+		}
+		wantLabels(keep)
+	}
+
+	show := plex.State("Firefly", 2002).RatingKey
+	if err := client().AddLabel(show, label); err != nil {
 		t.Fatal(err)
 	}
-	wantLabels(keep)
+	if got := plex.State("Firefly", 2002).Labels; !slices.Equal(got, []string{label}) {
+		t.Errorf("labels of the show = %q, want %q", got, label)
+	}
+}
+
+// Without the ID or library of the item, Plex would change others too.
+func TestPlexClient_LabelsOnlyOneItem(t *testing.T) {
+	for name, tt := range map[string]struct{ itemID, answer string }{
+		"no ID":      {"", `{"MediaContainer":{"Metadata":[{"type":"movie","librarySectionID":1}]}}`},
+		"no library": {"1", `{"MediaContainer":{"Metadata":[{"type":"movie"}]}}`},
+		"no item":    {"1", `{"MediaContainer":{}}`},
+		"two items":  {"1,2", `{"MediaContainer":{"Metadata":[{"type":"movie","librarySectionID":1},{"type":"movie","librarySectionID":1}]}}`},
+		"an episode": {"1", `{"MediaContainer":{"Metadata":[{"type":"episode","librarySectionID":1}]}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			changes := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					changes++
+				}
+				_ = json.NewEncoder(w).Encode(json.RawMessage(tt.answer)) // The client notices if this fails
+			}))
+			defer server.Close()
+			client := NewPlexClient(server.URL, "token")
+			if err := client.AddLabel(tt.itemID, "New"); err == nil {
+				t.Error("AddLabel reported no error")
+			}
+			if err := client.RemoveLabel(tt.itemID, "New"); err == nil {
+				t.Error("RemoveLabel reported no error")
+			}
+			if changes != 0 {
+				t.Errorf("sent %d changes, want none", changes)
+			}
+		})
+	}
 }
 
 func TestLab_PlexPosters(t *testing.T) {
