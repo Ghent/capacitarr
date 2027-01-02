@@ -330,7 +330,11 @@ func TestScenarios(t *testing.T) {
 			t.Errorf("scenario %q has no services", s.Name)
 		}
 		for _, e := range lab.Entries() {
-			if got := send(t, lab, "GET", e.Path()+"/api/v3/diskspace", "", nil); got != http.StatusOK {
+			uri := "/api/v3/diskspace"
+			if e.Type() == "plex" {
+				uri = "/library/sections?X-Plex-Token=" + APIKey
+			}
+			if got := send(t, lab, "GET", e.Path()+uri, "", nil); got != http.StatusOK {
 				t.Errorf("scenario %q: %s returned %d", s.Name, e.Name, got)
 			}
 		}

@@ -85,10 +85,15 @@ type apiError struct {
 func (e apiError) Error() string { return e.message }
 
 func (a *arr) handle(method, path string, fn endpoint) {
-	a.mux.HandleFunc(method+" "+a.prefix+path, func(w http.ResponseWriter, r *http.Request) {
-		a.mu.Lock()
+	a.mux.HandleFunc(method+" "+a.prefix+path, answer(&a.mu, fn))
+}
+
+// answer serves an endpoint, and holds the lock while it runs.
+func answer(mu sync.Locker, fn endpoint) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		body, err := fn(r)
-		a.mu.Unlock()
+		mu.Unlock()
 
 		status := http.StatusOK
 		if err != nil {
@@ -106,7 +111,7 @@ func (a *arr) handle(method, path string, fn endpoint) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(body) // The client is gone if this fails
-	})
+	}
 }
 
 // reply is an endpoint that always returns the same response.

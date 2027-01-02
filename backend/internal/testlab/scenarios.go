@@ -63,6 +63,11 @@ func Scenarios() []Scenario {
 			Summary: "Like shared-disk, but Radarr moves deleted files to a recycle bin on the same disk, which frees nothing. See #180.",
 			Build:   recycleBin,
 		},
+		{
+			Name:    "plex",
+			Summary: "Like shared-disk, with a Plex that has the same movies and shows, collections, a label, and plays.",
+			Build:   withPlex,
+		},
 	}
 }
 
@@ -96,6 +101,10 @@ func recycleBin() *Lab {
 	lab := sharedDisk()
 	lab.SetRecycleBin("radarr", "/media/.recycle")
 	return lab
+}
+
+func withPlex() *Lab {
+	return New(append(sharedDisk().Entries(), Entry{"plex", NewPlex(sampleLibraries()...)})...)
 }
 
 func differentDisks() *Lab {
@@ -185,6 +194,27 @@ func sampleShows() []Show {
 			Title: "Firefly", Year: 2024, Rating: 3.2, Added: date(2024, 9),
 			Seasons: []Season{{Number: 1, Episodes: 8, EpisodeSize: 5 * GB}},
 		},
+	}
+}
+
+// sampleLibraries has the movies and shows of sampleMovies and sampleShows. Radarr does
+// not know the collection "Movie Night".
+func sampleLibraries() []PlexLibrary {
+	return []PlexLibrary{
+		{Title: "Movies", Type: "movie", Items: []PlexItem{
+			{Title: "Serenity", Year: 2005, TmdbID: 1001, Added: date(2021, 3), Collections: []string{"Serenity Collection", "Movie Night"}},
+			{Title: "Serenity 2", Year: 2009, TmdbID: 1002, Added: date(2021, 3), Collections: []string{"Serenity Collection"}},
+			{Title: "Serenity", Year: 2019, TmdbID: 1003, Added: date(2022, 8), Collections: []string{"Movie Night"}, Labels: []string{"Keep"}},
+			{Title: "Serenity Rising", Year: 2023, TmdbID: 1004, Added: date(2025, 11), Plays: []PlexPlay{
+				{User: "Mal", At: date(2026, 5)}, {User: "Zoe", At: date(2026, 6)},
+			}},
+		}},
+		{Title: "Shows", Type: "show", Items: []PlexItem{
+			{Title: "Firefly", Year: 2002, TmdbID: 3001, Added: date(2020, 6), Plays: []PlexPlay{
+				{User: "Mal", At: date(2024, 1), Season: 1, Episode: 1}, {User: "Mal", At: date(2024, 2), Season: 2, Episode: 1},
+			}},
+			{Title: "Firefly", Year: 2024, TmdbID: 3002, Added: date(2024, 9)},
+		}},
 	}
 }
 

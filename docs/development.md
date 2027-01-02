@@ -120,6 +120,7 @@ Keep these rules when extending `backend/internal/testlab/`:
 - To add a scenario, add it to `Scenarios()`. Tests and `make lab:up` can both use it at once.
 - Use only the standard library, so that every package can use the lab in its tests.
 - Never add a field from memory. Tests compare the fakes with real apps, as described below.
+- If a service is closed source, like Plex, try each request on a throwaway server first, as described below.
 
 ### Comparing with real apps
 
@@ -149,6 +150,22 @@ make lab:record APP=radarr
 - Look at the changes before you commit them, and update the table above.
 - When a client sends a new GET request, add it to `apishape/apps.go`, and its type to `backend/internal/integrations/recorded_test.go`.
 - If a difference is intended or cannot be fixed yet, add it to the known differences in the test, with the reason. The test fails when the difference is gone, so the list stays correct.
+
+### Trying requests on a real Plex
+
+The recordings only cover GET requests. To see what a change does, use a throwaway server with dummy files. It has no network, so it cannot reach your real server, your LAN, or the internet:
+
+```bash
+docker run -d --name plex-probe --network none -v "$PWD/media:/data" plexinc/pms-docker:1.43.6.11212-fa660d0cd
+docker exec plex-probe curl -sg -H 'Accept: application/json' http://127.0.0.1:32400/library/sections
+docker rm -f -v plex-probe
+```
+
+Create its libraries with the agent `tv.plex.agents.none`, which needs no internet. The fake follows these results, except that it has no smart or renamed collections yet:
+
+- **Labels:** `PUT /library/metadata/{id}` replaces all labels of an item, even if the request only adds or removes one. `PUT /library/sections/{id}/all?type=1&id={id}` keeps the others. Without an `id`, it changes the whole library.
+- **Collections:** the library list shows at most two collections of an item, and never smart ones. After a collection is renamed, it still shows the old name.
+- **Posters:** an upload selects the picture and locks the field `thumb`. An empty `thumb` leaves the item without a poster. `PUT /library/metadata/{id}/thumb?url=default://` goes back to the one that Plex found.
 
 ## Scale and failure visibility
 

@@ -19,7 +19,7 @@ func TestFakesMatchRealApps(t *testing.T) {
 		},
 	}
 
-	scenario, err := testlab.FindScenario("shared-disk")
+	scenario, err := testlab.FindScenario("plex")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestFakesMatchRealApps(t *testing.T) {
 			}
 		})
 	}
-	if !compared["radarr"] || !compared["sonarr"] {
-		t.Errorf("compared %v, want Radarr and Sonarr", compared)
+	if !compared["radarr"] || !compared["sonarr"] || !compared["plex"] {
+		t.Errorf("compared %v, want Radarr, Sonarr, and Plex", compared)
 	}
 }
