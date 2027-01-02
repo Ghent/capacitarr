@@ -24,7 +24,7 @@ By submitting a pull request or otherwise contributing to this project, you agre
 ### Submitting Changes
 
 1. Fork the repository
-2. Create a feature branch from `main` following branch naming conventions:
+2. Create a branch from `main` following branch naming conventions. For work that belongs to a milestone branch, see [Milestone Branches](#milestone-branches):
    - `feature/` — New features
    - `fix/` — Bug fixes
    - `refactor/` — Code refactoring
@@ -40,6 +40,18 @@ By submitting a pull request or otherwise contributing to this project, you agre
    ```
 5. Ensure all tests pass
 6. Submit a pull request with a clear description of your changes
+
+### Milestone Branches
+
+Work for a major release is collected on a milestone branch, such as `milestone/5.0`, while `main` stays ready for fixes to the current version. Only maintainers create milestone branches.
+
+- **Pull requests:** create your branch from the milestone branch, and open the pull request against it. CI runs the same checks as for `main`.
+- **Commits:** make one commit for each change that makes sense alone. The tests must pass at every commit, and each one keeps its own message in the history.
+- **Changelog:** give a change that users notice its own `feat` or `fix` commit. Mark breaking changes with `!`, as in `feat(api)!: remove the old approval calls`. They always appear in the changelog.
+- **Mistakes made on the milestone branch:** do not use `fix`, because users never had them. Correct the original commit before its pull request is merged, or use `refactor` afterwards.
+- **Updates from `main`:** merge `main` into the milestone branch regularly. Never rebase the milestone branch.
+- **Final merge:** merge the milestone branch into `main` with "Create a merge commit". Squashing would reduce the changelog to one line, and rebasing would change every commit.
+- **Issues:** GitHub closes an issue when the commit with `Closes #N` reaches `main`. Until then, the checklist in the issue shows the progress.
 
 ### Architecture
 

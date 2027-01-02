@@ -1,6 +1,7 @@
 # Capacitarr CI Pipeline (GitHub Actions)
 #
-# Runs on every push to main and every pull request targeting main.
+# Runs on every push to main or a milestone branch, and on every pull request
+# targeting one of them.
 # Mirrors the local `make ci` checks using the same tool versions.
 #
 # Stages (parallelism):
@@ -11,9 +12,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "milestone/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "milestone/**"]
 
 concurrency:
   group: ci-${{ github.ref }}

@@ -1,5 +1,9 @@
-// Package dbtest makes chosen database operations fail in tests, so that error
-// handling can be tested without test hooks in production code.
+// Package dbtest helps tests outside the db package to work with a database.
+// New creates one like that of a new install. Fail makes chosen operations fail,
+// so that error handling can be tested without test hooks in production code.
+//
+// It imports only the db package, so tests in any other package can use it
+// without an import cycle.
 package dbtest
 
 import (

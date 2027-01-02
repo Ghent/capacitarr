@@ -17,15 +17,13 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
-	_ "github.com/ncruces/go-sqlite3/embed" // load the embedded SQLite WASM binary
 
 	"capacitarr/internal/integrations"
-	"github.com/ncruces/go-sqlite3/gormlite"
 	"gorm.io/gorm"
-	gormlogger "gorm.io/gorm/logger"
 
 	"capacitarr/internal/config"
 	"capacitarr/internal/db"
+	"capacitarr/internal/db/dbtest"
 	"capacitarr/internal/engine"
 	"capacitarr/internal/events"
 	"capacitarr/internal/services"
@@ -76,50 +74,13 @@ const TestUserHash = "test-user-hash"
 // TestUsername is the default username used in authenticated requests.
 const TestUsername = "testadmin"
 
-// SetupTestDB creates an in-memory SQLite database with all Goose
-// migrations applied and the default PreferenceSet seeded. It calls
-// t.Fatal if anything fails.
+// SetupTestDB returns a database like that of a new install, including the
+// default factor weights. It calls t.Fatal if anything fails.
 func SetupTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	SilenceLogs(t)
 
-	database, err := gorm.Open(gormlite.Open(":memory:"), &gorm.Config{
-		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
-	})
-	if err != nil {
-		t.Fatalf("Failed to open in-memory SQLite: %v", err)
-	}
-
-	sqlDB, err := database.DB()
-	if err != nil {
-		t.Fatalf("Failed to get underlying sql.DB: %v", err)
-	}
-
-	// Force a single connection so every operation uses the same in-memory
-	// database.  Without this, the connection pool may hand out different
-	// connections, each with its own (empty) :memory: database, causing
-	// "no such table" errors.
-	sqlDB.SetMaxOpenConns(1)
-
-	if err := db.RunMigrations(sqlDB); err != nil {
-		t.Fatalf("Failed to run migrations: %v", err)
-	}
-
-	// Seed default preferences (mirrors db.Init behaviour)
-	pref := db.PreferenceSet{
-		ID:                    1,
-		DefaultDiskGroupMode:  db.ModeDryRun,
-		LogLevel:              db.LogLevelInfo,
-		AuditLogRetentionDays: 30,
-		PollIntervalSeconds:   300,
-		TiebreakerMethod:      db.TiebreakerSizeDesc,
-		DeletionsEnabled:      true,
-		SnoozeDurationHours:   24,
-		CheckForUpdates:       true,
-	}
-	if err := database.FirstOrCreate(&pref, db.PreferenceSet{ID: 1}).Error; err != nil {
-		t.Fatalf("Failed to seed preferences: %v", err)
-	}
+	database := dbtest.New(t)
 
 	// Seed default factor weights from the engine's canonical factor list.
 	// This ensures tests always use the same factor set as production —

@@ -42,6 +42,9 @@ media, so correctness and data safety matter more than speed.
 - Name branches with the prefixes in `CONTRIBUTING.md`: `feature/`, `fix/`,
   `refactor/`, `docs/`, `test/`, or `chore/`. Do not use `cursor/` as a
   branch category.
+- Work for a major release goes into its milestone branch, such as
+  `milestone/5.0`, not into `main`. Follow "Milestone Branches" in
+  `CONTRIBUTING.md`, including its rules for commits.
 - Prepare releases with `npm run release`, following `docs/releasing.md`. Do not
   generate the changelog or set version numbers another way.
 - For issue fixes, end the commit message with `Closes #N`, a blank line, then

@@ -4,14 +4,9 @@ import (
 	"testing"
 
 	"capacitarr/internal/config"
-	"capacitarr/internal/db"
+	"capacitarr/internal/db/dbtest"
 	"capacitarr/internal/events"
 	"capacitarr/internal/services"
-
-	_ "github.com/ncruces/go-sqlite3/embed" // load the embedded SQLite WASM binary
-	"github.com/ncruces/go-sqlite3/gormlite"
-	"gorm.io/gorm"
-	gormlogger "gorm.io/gorm/logger"
 )
 
 // setupCronTestDB creates an in-memory SQLite database with migrations applied,
@@ -19,34 +14,7 @@ import (
 func setupCronTestDB(t *testing.T) *services.Registry {
 	t.Helper()
 
-	database, err := gorm.Open(gormlite.Open(":memory:"), &gorm.Config{
-		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
-	})
-	if err != nil {
-		t.Fatalf("Failed to open in-memory SQLite: %v", err)
-	}
-
-	sqlDB, err := database.DB()
-	if err != nil {
-		t.Fatalf("Failed to get underlying sql.DB: %v", err)
-	}
-
-	sqlDB.SetMaxOpenConns(1)
-
-	if err := db.RunMigrations(sqlDB); err != nil {
-		t.Fatalf("Failed to run migrations: %v", err)
-	}
-
-	pref := db.PreferenceSet{
-		ID:                    1,
-		DefaultDiskGroupMode:  db.ModeDryRun,
-		LogLevel:              db.LogLevelInfo,
-		AuditLogRetentionDays: 30,
-		PollIntervalSeconds:   300,
-	}
-	if err := database.FirstOrCreate(&pref, db.PreferenceSet{ID: 1}).Error; err != nil {
-		t.Fatalf("Failed to seed preferences: %v", err)
-	}
+	database := dbtest.New(t)
 
 	bus := events.NewEventBus()
 	t.Cleanup(func() { bus.Close() })

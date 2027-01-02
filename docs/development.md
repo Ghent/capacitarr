@@ -77,7 +77,8 @@ The `DefaultDiskGroupMode` field on `PreferenceSet` serves only as a **template 
 - Do not edit a migration that has been released, except for its comments. Databases that already ran it would not get the change. Add a new migration instead.
 - Write migrations in SQL. Use Go only for logic SQL cannot express, such as renaming a column only if it exists. See `00025_rename_execution_mode.go`.
 - Default preferences are declared on the `PreferenceSet` model. A migration that adds a preference must use the same default. The seed code must not repeat them.
-- Tests create their database with `db.RunMigrations`, so they get the same schema as a real install.
+- Keep every migration that has been released, and do not merge them into one. Users can upgrade directly from any version since 2.0.0, and the app runs each migration their database does not have yet.
+- Tests create their database with `dbtest.New`. It runs the real migrations once per package and gives each test its own copy, so tests get what a new install has. Do not create a test database from a schema file, because it could differ from the migrations. Only the tests in `backend/internal/db/` run the migrations themselves.
 
 ## Database errors
 

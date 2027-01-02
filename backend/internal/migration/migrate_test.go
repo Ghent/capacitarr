@@ -11,6 +11,7 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 
 	"capacitarr/internal/db"
+	"capacitarr/internal/db/dbtest"
 )
 
 // createV1Database creates a minimal 1.x-like source database with the tables
@@ -108,39 +109,7 @@ func createV1Database(t *testing.T, dir string) string {
 func openDestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 
-	database, err := gorm.Open(gormlite.Open(":memory:"), &gorm.Config{
-		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
-	})
-	if err != nil {
-		t.Fatalf("Failed to open in-memory v2 database: %v", err)
-	}
-
-	sqlDB, err := database.DB()
-	if err != nil {
-		t.Fatalf("Failed to get sql.DB: %v", err)
-	}
-	sqlDB.SetMaxOpenConns(1)
-
-	// Run Goose migrations to create v2 schema
-	if err := db.RunMigrations(sqlDB); err != nil {
-		t.Fatalf("Failed to run v2 migrations: %v", err)
-	}
-
-	// Seed default preferences (mirrors db.Init FirstOrCreate)
-	pref := db.PreferenceSet{
-		ID:                    1,
-		DefaultDiskGroupMode:  db.ModeDryRun,
-		LogLevel:              db.LogLevelInfo,
-		AuditLogRetentionDays: 30,
-		PollIntervalSeconds:   300,
-		TiebreakerMethod:      db.TiebreakerSizeDesc,
-		DeletionsEnabled:      true,
-		SnoozeDurationHours:   24,
-		CheckForUpdates:       true,
-	}
-	if err := database.FirstOrCreate(&pref, db.PreferenceSet{ID: 1}).Error; err != nil {
-		t.Fatalf("Failed to seed default preferences: %v", err)
-	}
+	database := dbtest.New(t)
 
 	// Seed scoring factor weights (mirrors db.SeedFactorWeights)
 	defaults := []db.FactorDefault{
