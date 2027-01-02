@@ -151,14 +151,14 @@ type plexHistoryResponse struct {
 	} `json:"MediaContainer"`
 }
 
-// plexHistoryEntry represents a single play event from Plex session history.
+// plexHistoryEntry represents a single play event from Plex session history. Plex leaves
+// out the keys of media that is no longer in its libraries.
 type plexHistoryEntry struct {
-	RatingKey            string `json:"ratingKey"`
-	ParentRatingKey      string `json:"parentRatingKey"`
-	GrandparentRatingKey string `json:"grandparentRatingKey"`
-	Type                 string `json:"type"`     // movie, episode, track
-	ViewedAt             int64  `json:"viewedAt"` // Unix epoch timestamp
-	AccountID            int    `json:"accountID"`
+	RatingKey      string `json:"ratingKey"`
+	GrandparentKey string `json:"grandparentKey"` // The show of an episode, such as "/library/metadata/123"
+	Type           string `json:"type"`           // movie, episode, track
+	ViewedAt       int64  `json:"viewedAt"`       // Unix epoch timestamp
+	AccountID      int    `json:"accountID"`
 }
 
 // plexAccountsResponse maps /accounts response for resolving account IDs to usernames.
@@ -537,8 +537,8 @@ func (p *PlexClient) GetBulkWatchData() (map[TMDbKey]*WatchData, error) {
 
 	// Aggregate history entries by effective ratingKey.
 	// Movies: use ratingKey directly.
-	// Episodes: use grandparentRatingKey (the show's key) to aggregate all
-	//           episode watches under the parent show.
+	// Episodes: use the ratingKey of the show, so that all episode watches count
+	//           for it. Unlike the library, the history only has it as a path.
 	type historyAgg struct {
 		playCount  int
 		lastPlayed int64 // Unix epoch of most recent play
@@ -550,10 +550,7 @@ func (p *PlexClient) GetBulkWatchData() (map[TMDbKey]*WatchData, error) {
 		var key string
 		switch MediaType(entry.Type) { //nolint:exhaustive // History only contains movie, episode, track types
 		case MediaTypeEpisode:
-			key = entry.GrandparentRatingKey
-			if key == "" {
-				key = entry.RatingKey // fallback for missing grandparent
-			}
+			key = strings.TrimPrefix(entry.GrandparentKey, "/library/metadata/")
 		default:
 			key = entry.RatingKey
 		}

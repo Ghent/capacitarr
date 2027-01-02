@@ -75,7 +75,7 @@ func plexWithSharedID(t *testing.T) *PlexClient {
 		"/library/onDeck": `{"MediaContainer":{"Metadata":[
 			{"ratingKey":"301","type":"episode","grandparentRatingKey":"show-id"}]}}`,
 		"/status/sessions/history/all": `{"MediaContainer":{"size":1,"totalSize":1,"Metadata":[
-			{"ratingKey":"301","grandparentRatingKey":"show-id","type":"episode","viewedAt":1700000000,"accountID":1}]}}`,
+			{"ratingKey":"301","grandparentKey":"/library/metadata/show-id","type":"episode","viewedAt":1700000000,"accountID":1}]}}`,
 		"/accounts": `{"MediaContainer":{"Account":[{"id":1,"name":"mal"}]}}`,
 		"/hubs/search": `{"MediaContainer":{"Hub":[{"Metadata":[
 			{"ratingKey":"movie-id","type":"movie","Guid":[{"id":"tmdb://500"}]},
