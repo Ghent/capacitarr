@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,10 +14,12 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"capacitarr/internal/testlab"
+	"capacitarr/internal/testlab/apishape"
 )
 
 const usage = `Usage: testlab <command> [flags]
@@ -25,6 +28,7 @@ Commands:
   serve      Serve a scenario's fake services, and relay Capacitarr's web UI
   seed       Set up a new Capacitarr to use a scenario
   scenarios  List the scenarios
+  record     Save which fields a real app sends, with GET requests only
 
 Run "testlab <command> -h" for a command's flags.
 `
@@ -50,6 +54,10 @@ func run(ctx context.Context, command string, args []string) error {
 	app := flags.String("app", "http://app:2187", "Capacitarr's URL")
 
 	switch command {
+	case "record":
+		kind := flags.String("type", "", "app to record: "+strings.Join(apishape.Apps(), ", "))
+		_ = flags.Parse(args) // Exits on an error
+		return record(ctx, *kind)
 	case "serve":
 		addr := flags.String("listen", ":8080", "address of the fake services")
 		uiAddr := flags.String("ui", ":2187", "address that relays Capacitarr's web UI")
@@ -73,6 +81,18 @@ func run(ctx context.Context, command string, args []string) error {
 	default:
 		return fmt.Errorf("unknown command %q", command)
 	}
+}
+
+// record writes the recording of a real app to the standard output. Its address and key
+// come from the environment, so that they do not show up in the list of processes.
+func record(ctx context.Context, app string) error {
+	recording, err := apishape.Record(ctx, app, os.Getenv("RECORD_URL"), os.Getenv("RECORD_KEY"))
+	if err != nil {
+		return err
+	}
+	encoder := json.NewEncoder(os.Stdout)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(recording)
 }
 
 // serve runs until the context ends. It relays the web UI because Capacitarr's own
