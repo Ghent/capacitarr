@@ -1,3 +1,35 @@
+## [4.2.3] - 2027-01-02
+
+<sub>*"Oh, God, oh, God, we're all gonna die?" — Wash*</sub>
+
+This release fixes a bug that made watched shows look unwatched if Plex is your only source of plays. If you use Plex without Tautulli or Tracearr, check your rules for plays before you upgrade, because they can now change what is deleted. Cleanup runs as soon as Capacitarr starts.
+
+### Plays of Shows in Plex
+
+Capacitarr did not count any plays of episodes in Plex, so every show looked as if nobody had ever watched it. Watched shows ranked too high for deletion, and an "always keep" rule for recently watched media did not protect them. All versions since v3.2.2 are affected. Movies are not, and neither are shows with plays in Tautulli or Tracearr. To see whether shows were deleted, open the History tab in the Library.
+
+Shows now have their plays. Watched shows move down the list, so the next run can select other shows or movies instead.
+
+Some "always keep" rules protect less than before. With "Last Watched" set to "never", "Play Count" set to 0, or "Watched by Requestor" set to "No", they kept every show. Now they only keep what they describe. Rules that favor deletion and use "Watched by Requestor" set to "Yes" did not match any show, and now they do.
+
+To see the effect first, go to Settings, open Advanced, and turn off Enable Actual Deletions before you upgrade. Capacitarr then only simulates deletions.
+
+### Upgrading From Earlier Versions
+
+If you use Plex labels in your rules and upgrade from v4.2.1 or earlier, also read the [notes for v4.2.2](https://github.com/Ghent/capacitarr/releases/tag/v4.2.2). From v4.1.0 or earlier, read the [notes for v4.2.0](https://github.com/Ghent/capacitarr/releases/tag/v4.2.0) first. That release changes the database and can also pause cleanup for other reasons. Upgrading from v4.2.0 or later does not change the database.
+
+## Highlights in v4.2.3
+
+### Watched Shows in the Library
+
+The "Dead" filter in the Library no longer lists shows that people have watched in Plex, and the score details show how often and when a show was played.
+
+## What's Changed in v4.2.3
+
+### 🐛 Bug Fixes
+
+- *(plex)* Count the plays of episodes for their show ([c03c2f9](https://github.com/Ghent/capacitarr/commit/c03c2f9a0c42f8e5b7a2e37acd8fee47d322f4ef)) ([#265](https://github.com/Ghent/capacitarr/issues/265))
+
 ## [4.2.2] - 2027-01-01
 
 <sub>*"Can't stop the signal, Mal. Everything goes somewhere, and I go everywhere." — Mr. Universe*</sub>
