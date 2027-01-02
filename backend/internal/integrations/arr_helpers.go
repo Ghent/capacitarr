@@ -27,6 +27,11 @@ type arrRootFolder struct {
 	Path string `json:"path"`
 }
 
+// arrMediaManagement has the file settings of any *arr service that matter for deletions.
+type arrMediaManagement struct {
+	RecycleBin *string `json:"recycleBin"`
+}
+
 // arrQualityProfile is the shared JSON shape for quality profiles across all *arr services.
 type arrQualityProfile struct {
 	ID   int    `json:"id"`
@@ -46,7 +51,7 @@ type arrImage struct {
 	URL       string `json:"url"`
 }
 
-// arrLanguage represents the nested originalLanguage object in *arr API responses.
+// arrLanguage is a language in *arr API responses, in the list of languages and in originalLanguage.
 // Both Sonarr and Radarr return language as {"id": 1, "name": "English"}.
 type arrLanguage struct {
 	ID   int    `json:"id"`
@@ -144,9 +149,7 @@ func arrFetchUsesRecycleBin(doReq doRequestFunc, apiPrefix string) (bool, error)
 		return false, err
 	}
 
-	var config struct {
-		RecycleBin *string `json:"recycleBin"`
-	}
+	var config arrMediaManagement
 	if err := json.Unmarshal(body, &config); err != nil {
 		return false, fmt.Errorf("failed to parse media management settings: %w", err)
 	}
@@ -196,10 +199,7 @@ func arrFetchLanguages(doReq doRequestFunc, apiPrefix string) ([]NameValue, erro
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch languages: %w", err)
 	}
-	var langs []struct {
-		ID   int    `json:"id"`
-		Name string `json:"name"`
-	}
+	var langs []arrLanguage
 	if err := json.Unmarshal(body, &langs); err != nil {
 		return nil, fmt.Errorf("failed to parse languages: %w", err)
 	}

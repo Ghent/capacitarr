@@ -1,6 +1,6 @@
 .PHONY: lint format check build build\:frontend build\:backend down clean clean\:all help
 .PHONY: ci lint\:ci test\:ci security\:ci cache\:clean api\:generate api\:check
-.PHONY: lab\:up lab\:reset lab\:down lab\:logs lab\:scenarios
+.PHONY: lab\:up lab\:reset lab\:down lab\:logs lab\:scenarios lab\:record
 
 # ─── Docker Cache Volumes ──────────────────────────────────────────────────────
 # Named volumes persist Go/Node downloads across ephemeral 'docker run --rm'
@@ -211,7 +211,7 @@ cache\:clean:
 # touches a running instance or its data. See docs/development.md.
 # Options: SCENARIO=shared-disk MODE=approval LAB_PORT=2188
 
-export SCENARIO MODE LAB_PORT
+export SCENARIO MODE LAB_PORT APP
 
 ## Build this checkout and start it in the test lab
 lab\:up:
@@ -232,6 +232,11 @@ lab\:logs:
 ## List the test lab's scenarios
 lab\:scenarios:
 	./scripts/testlab/run.sh scenarios
+
+## Save which fields a real app sends, such as APP=radarr. Sends only GET requests.
+## Needs RECORD_URL and RECORD_KEY in the environment
+lab\:record:
+	@./scripts/testlab/run.sh record
 
 # ─── Help ─────────────────────────────────────────────────────────────────────
 
@@ -272,5 +277,6 @@ help:
 	@echo "  make lab:logs       - Follow what Capacitarr deletes"
 	@echo "  make lab:scenarios  - List the scenarios"
 	@echo "  make lab:down       - Stop and remove it"
+	@echo "  make lab:record     - Save which fields a real app sends (APP=radarr, see docs/development.md)"
 	@echo ""
 	@echo "Workflow: make lint format → make ci → commit → push"

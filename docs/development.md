@@ -119,6 +119,36 @@ Keep these rules when extending `backend/internal/testlab/`:
 - To add a service, implement `testlab.Service` and use it in a scenario. Another *arr app can embed `arr`, which has the shared endpoints.
 - To add a scenario, add it to `Scenarios()`. Tests and `make lab:up` can both use it at once.
 - Use only the standard library, so that every package can use the lab in its tests.
+- Never add a field from memory. Tests compare the fakes with real apps, as described below.
+
+### Comparing with real apps
+
+`encoding/json` ignores a field that an app does not send. If a client reads a wrong name, the value is just empty, and a fake with the same mistake hides it. Tests therefore compare our fakes and clients with recordings of real apps in `backend/internal/testlab/apishape/recorded/`:
+
+- A fake may only send fields that the real app sends, in the same place and with the same type.
+- A client may only read fields that the real app sends, with a type that fits.
+
+A recording holds the app's version and the names and types of its fields. It has no values, such as titles, addresses, or keys. `make ci` needs no real app.
+
+| App | Tested with |
+|---|---|
+| Radarr | 7.1.2 |
+| Sonarr | 4.0.20 |
+| Plex | 1.43.6 |
+
+Other versions are not known to have problems. They are just not compared.
+
+To record an app again, for example after an upgrade, read the address and key into the environment and run the command. It sends only GET requests:
+
+```bash
+read -r RECORD_URL && read -rs RECORD_KEY && export RECORD_URL RECORD_KEY
+make lab:record APP=radarr
+```
+
+- Record an app with a varied library. A field that none of its items has is missing from the recording.
+- Look at the changes before you commit them, and update the table above.
+- When a client sends a new GET request, add it to `apishape/apps.go`, and its type to `backend/internal/integrations/recorded_test.go`.
+- If a difference is intended or cannot be fixed yet, add it to the known differences in the test, with the reason. The test fails when the difference is gone, so the list stays correct.
 
 ## Scale and failure visibility
 
