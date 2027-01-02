@@ -301,7 +301,8 @@ type plexEdit struct {
 	editsLabels  bool
 	add, remove  []string
 	clearsPoster bool
-	hasField     bool // Whether it names any field that Plex has
+	posterLock   string // "0", "1", or empty if the lock stays as it is
+	hasField     bool   // Whether it names any field that Plex has
 }
 
 var plexAddsLabel = regexp.MustCompile(`^label\[\d+]\.tag\.tag$`)
@@ -329,6 +330,8 @@ func parsePlexEdit(r *http.Request) (plexEdit, error) {
 			}
 		case name == "thumb" && value == "":
 			e.hasField, e.clearsPoster = true, true
+		case name == "thumb.locked":
+			e.hasField, e.posterLock = true, value
 		default:
 			return e, apiError{http.StatusNotImplemented, "testlab: editing " + name + " is not implemented"}
 		}
@@ -357,6 +360,9 @@ func (p *Plex) editItem(r *http.Request) (any, error) {
 	if edit.clearsPoster { // The lock stays as it is, so a refresh may not find a new one
 		item.poster = nil
 	}
+	if edit.posterLock != "" {
+		item.posterLocked = edit.posterLock == "1"
+	}
 	return nil, nil
 }
 
@@ -372,7 +378,7 @@ func (p *Plex) editLibrary(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if edit.clearsPoster {
+	if edit.clearsPoster || edit.posterLock != "" {
 		return nil, apiError{http.StatusNotImplemented, "testlab: editing posters of a library is not implemented"}
 	}
 	query := r.URL.Query()

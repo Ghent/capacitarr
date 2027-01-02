@@ -949,12 +949,14 @@ func (p *PlexClient) UploadPosterImage(itemID string, imageData []byte, _ string
 	return DoMultipartUpload(fullURL, imageData, "file", "poster.jpg", nil)
 }
 
-// RestorePosterImage removes any custom poster from a Plex item, reverting to
-// the default agent-sourced poster. Achieved by unlocking the poster field.
+// RestorePosterImage goes back to the poster that Plex found itself. Selecting it locks
+// it, so it is unlocked afterwards and Plex can update it again.
 func (p *PlexClient) RestorePosterImage(itemID string) error {
-	endpoint := fmt.Sprintf("/library/metadata/%s?thumb=&poster.locked=0",
-		url.PathEscape(itemID))
-	return p.doRequestWithMethod("PUT", endpoint)
+	item := "/library/metadata/" + url.PathEscape(itemID)
+	if err := p.doRequestWithMethod("PUT", item+"/thumb?url="+url.QueryEscape("default://")); err != nil {
+		return err
+	}
+	return p.doRequestWithMethod("PUT", item+"?thumb.locked=0")
 }
 
 // SearchByTMDbID searches Plex for an item matching the given TMDb ID.

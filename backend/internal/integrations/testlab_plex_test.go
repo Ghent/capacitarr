@@ -159,6 +159,13 @@ func TestLab_PlexPosters(t *testing.T) {
 	if !plex.State("Serenity", 2005).PosterLocked {
 		t.Error("the poster is not locked, so Plex may replace it")
 	}
+
+	if err := client().RestorePosterImage(key); err != nil {
+		t.Fatal(err)
+	}
+	if got := plex.State("Serenity", 2005); string(got.Poster) != "The poster of Serenity" || got.PosterLocked {
+		t.Errorf("poster = %q, locked %v, want the first one, unlocked", got.Poster, got.PosterLocked)
+	}
 }
 
 // The plays of all users count, and those of episodes count for their show.
@@ -201,9 +208,10 @@ func TestLab_PlexSearch(t *testing.T) {
 func TestLab_PlexReportsUnknownItems(t *testing.T) {
 	_, client := startPlex(t)
 	for name, err := range map[string]error{
-		"AddLabel":          client().AddLabel("999", "New"),
-		"RemoveLabel":       client().RemoveLabel("999", "New"),
-		"UploadPosterImage": client().UploadPosterImage("999", []byte("overlay"), "image/jpeg"),
+		"AddLabel":           client().AddLabel("999", "New"),
+		"RemoveLabel":        client().RemoveLabel("999", "New"),
+		"UploadPosterImage":  client().UploadPosterImage("999", []byte("overlay"), "image/jpeg"),
+		"RestorePosterImage": client().RestorePosterImage("999"),
 	} {
 		if !IsNotFoundError(err) {
 			t.Errorf("%s: error = %v, want not found", name, err)

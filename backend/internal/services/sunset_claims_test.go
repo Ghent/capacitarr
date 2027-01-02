@@ -439,8 +439,8 @@ func TestSunsetClaims_DeletionQueueCancelRestoresLabelAndPoster(t *testing.T) {
 	if got := state().Labels; !slices.Equal(got, []string{"Keep"}) {
 		t.Errorf("labels = %q, want only the user's own", got)
 	}
-	if got := state().Poster; string(got) == "overlay" {
-		t.Error("the poster still has the overlay")
+	if got := state(); string(got.Poster) != "The poster of Serenity" || got.PosterLocked {
+		t.Errorf("poster = %q, locked %v, want the one before the overlay, unlocked", got.Poster, got.PosterLocked)
 	}
 }
 

@@ -120,6 +120,7 @@ func TestPlex_PosterEdits(t *testing.T) {
 		{"default", "PUT", item + "/thumb?url=default://", "", nil, 200, original, true},
 		// There is no field called poster, so this only removes the poster.
 		{"clear", "PUT", item + "?thumb=&poster.locked=0", "", nil, 200, "", false},
+		{"lock", "PUT", item + "?thumb.locked=1", "", nil, 200, original, true},
 		{"unknown field", "PUT", item + "?poster.locked=0", "", nil, 400, original, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
