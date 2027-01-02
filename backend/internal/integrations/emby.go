@@ -462,72 +462,13 @@ func (e *EmbyClient) GetCollectionNames() ([]string, error) {
 	return names, nil
 }
 
-// GetCollectionMemberships fetches all Box Sets from Emby, then fetches their
-// child items to build a TMDb ID → box set name mapping. Emby's API is
-// structurally identical to Jellyfin (forked codebase). Implements CollectionDataProvider.
+// GetCollectionMemberships implements CollectionDataProvider with the box sets.
 func (e *EmbyClient) GetCollectionMemberships() (map[TMDbKey][]string, error) {
-	// Find an admin user for API queries
-	users, err := e.getAllUsers()
+	collections, err := e.GetCollections()
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch Emby users for collection memberships: %w", err)
+		return nil, err
 	}
-	var adminUserID string
-	for _, u := range users {
-		if u.Policy.IsAdministrator {
-			adminUserID = u.ID
-			break
-		}
-	}
-	if adminUserID == "" && len(users) > 0 {
-		adminUserID = users[0].ID
-	}
-	if adminUserID == "" {
-		return nil, fmt.Errorf("no Emby users found for collection memberships")
-	}
-
-	// Fetch all Box Sets
-	endpoint := fmt.Sprintf("/Users/%s/Items?IncludeItemTypes=BoxSet&Recursive=true&Fields=ProviderIds", adminUserID)
-	body, err := e.doRequest(endpoint)
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch Emby box sets: %w", err)
-	}
-
-	var boxSetResp struct {
-		Items []struct {
-			ID   string `json:"Id"`
-			Name string `json:"Name"`
-		} `json:"Items"`
-	}
-	if err := json.Unmarshal(body, &boxSetResp); err != nil {
-		return nil, fmt.Errorf("failed to parse Emby box sets: %w", err)
-	}
-
-	result := make(map[TMDbKey][]string)
-
-	// For each Box Set, fetch its children and map their TMDb IDs
-	for _, boxSet := range boxSetResp.Items {
-		childEndpoint := fmt.Sprintf("/Users/%s/Items?ParentId=%s&Fields=ProviderIds", adminUserID, boxSet.ID)
-		childBody, childErr := e.doRequest(childEndpoint)
-		if childErr != nil {
-			return nil, fmt.Errorf("failed to fetch Emby box set %q: %w", boxSet.Name, childErr)
-		}
-
-		var childResp struct {
-			Items []embyItem `json:"Items"`
-		}
-		if childErr := json.Unmarshal(childBody, &childResp); childErr != nil {
-			return nil, fmt.Errorf("failed to parse Emby box set %q: %w", boxSet.Name, childErr)
-		}
-
-		for _, child := range childResp.Items {
-			key := mediaServerTMDbKey(child.Type, child.ProviderIDs)
-			if !key.IsZero() {
-				result[key] = append(result[key], boxSet.Name)
-			}
-		}
-	}
-
-	return result, nil
+	return collectionNames(collections), nil
 }
 
 // GetLabelMemberships implements LabelDataProvider by fetching all items with

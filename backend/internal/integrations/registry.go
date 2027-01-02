@@ -22,6 +22,7 @@ type IntegrationRegistry struct {
 	ruleValueFetchers       map[uint]RuleValueFetcher
 	collectionResolvers     map[uint]CollectionResolver
 	collectionDataProviders map[uint]CollectionDataProvider
+	collectionProviders     map[uint]CollectionProvider
 	labelDataProviders      map[uint]LabelDataProvider
 	labelManagers           map[uint]LabelManager
 	posterManagers          map[uint]PosterManager
@@ -41,6 +42,7 @@ func NewIntegrationRegistry() *IntegrationRegistry {
 		ruleValueFetchers:       make(map[uint]RuleValueFetcher),
 		collectionResolvers:     make(map[uint]CollectionResolver),
 		collectionDataProviders: make(map[uint]CollectionDataProvider),
+		collectionProviders:     make(map[uint]CollectionProvider),
 		labelDataProviders:      make(map[uint]LabelDataProvider),
 		labelManagers:           make(map[uint]LabelManager),
 		posterManagers:          make(map[uint]PosterManager),
@@ -106,6 +108,10 @@ func (r *IntegrationRegistry) Register(integrationID uint, client interface{}) {
 		r.collectionDataProviders[integrationID] = c
 		registered++
 	}
+	if c, ok := client.(CollectionProvider); ok {
+		r.collectionProviders[integrationID] = c
+		registered++
+	}
 	if c, ok := client.(LabelDataProvider); ok {
 		r.labelDataProviders[integrationID] = c
 		registered++
@@ -142,6 +148,7 @@ func (r *IntegrationRegistry) Unregister(integrationID uint) {
 	delete(r.ruleValueFetchers, integrationID)
 	delete(r.collectionResolvers, integrationID)
 	delete(r.collectionDataProviders, integrationID)
+	delete(r.collectionProviders, integrationID)
 	delete(r.labelDataProviders, integrationID)
 	delete(r.labelManagers, integrationID)
 	delete(r.posterManagers, integrationID)
@@ -163,6 +170,7 @@ func (r *IntegrationRegistry) Clear() {
 	r.ruleValueFetchers = make(map[uint]RuleValueFetcher)
 	r.collectionResolvers = make(map[uint]CollectionResolver)
 	r.collectionDataProviders = make(map[uint]CollectionDataProvider)
+	r.collectionProviders = make(map[uint]CollectionProvider)
 	r.labelDataProviders = make(map[uint]LabelDataProvider)
 	r.labelManagers = make(map[uint]LabelManager)
 	r.posterManagers = make(map[uint]PosterManager)

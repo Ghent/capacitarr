@@ -70,7 +70,8 @@ type radarrMovieFile struct {
 
 // radarrCollection maps the Radarr API collection object.
 type radarrCollection struct {
-	Name   string `json:"name"`
+	Title  string `json:"title"`
+	Name   string `json:"name"` // Radarr has no such field (#216). Runs start to use Title with the new engine.
 	TmdbID int    `json:"tmdbId"`
 }
 
