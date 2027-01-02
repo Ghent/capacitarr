@@ -78,6 +78,15 @@ type plexMediaResponse struct {
 	} `json:"MediaContainer"`
 }
 
+// plexSearchResponse maps /hubs/search response
+type plexSearchResponse struct {
+	MediaContainer struct {
+		Hub []struct {
+			Metadata []plexMetadata `json:"Metadata"`
+		} `json:"Hub"`
+	} `json:"MediaContainer"`
+}
+
 // plexLabelResponse maps /library/sections/{key}/label response
 type plexLabelResponse struct {
 	MediaContainer struct {
@@ -933,13 +942,7 @@ func (p *PlexClient) SearchByTMDbID(title string, key TMDbKey) (string, error) {
 	}
 
 	// Plex search returns hubs containing metadata arrays
-	var resp struct {
-		MediaContainer struct {
-			Hub []struct {
-				Metadata []plexMetadata `json:"Metadata"`
-			} `json:"Hub"`
-		} `json:"MediaContainer"`
-	}
+	var resp plexSearchResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return "", fmt.Errorf("plex search unmarshal: %w", err)
 	}
